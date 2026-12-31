@@ -1,5 +1,12 @@
 # RightKitSwift changelog
 
+## 0.24.0 - 2026-12-31
+
+- Added (`RightKitVaultProvider`): `VaultPhoneAccount.checkRecoveryCode(_:)` and `strength(of:about:)`, both usable before there is a vault.
+- Added (`RightKitVaultProvider`): `favorite` on item rows, item detail and `VaultItemDraft`.
+- Added (`RightKitVaultProvider`): `VaultPhoneSync.waitingToUpload`, `lastSyncedAt` and `blockedBy`.
+- Needs `rightkit-vault-provider-ffi` 0.6.2 for these. ABI 10 is unchanged.
+
 ## 0.23.1 - 2026-12-31
 
 - Fixed (`RightKitVaultProvider`): a rotated root key that a sync pass brings while Face ID or a set-up is still in flight now wins over the old key; before, the session could open with a key that opened nothing. A lock or sign-out still beats both.

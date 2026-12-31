@@ -1945,6 +1945,32 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(phoneLib.syncRequests.count, 3)
         let thirdObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: phoneLib.syncRequests[2]) as? [String: Any])
         XCTAssertNil(thirdObj["recovery"])
+
+        // A failed pass keeps the last success and says why; so does a restart.
+        let synced = try XCTUnwrap(phoneSync.lastSyncedAt)
+        phoneLib.nextSyncReply = #"{"code":"auth","message":"no","revoked":false,"blocked_by":"offline","waiting_to_upload":2}"#
+        await phoneSync.sync(manual: true)
+        XCTAssertEqual(phoneSync.blockedBy, .offline)
+        XCTAssertEqual(phoneSync.waitingToUpload, 2)
+        XCTAssertEqual(phoneSync.lastSyncedAt, synced)
+        let restarted = VaultPhoneSync(library: phoneLib, vaultURL: vaultURL, session: session,
+                                       deviceKeys: deviceStore, defaults: defaults)
+        XCTAssertEqual(restarted.lastSyncedAt, synced)
+    }
+
+    func testQuestionsBeforeAVaultChangeNothingOnScreen() async throws {
+        let library = FakePhoneVaultLibrary()
+        let (account, _) = try makePhoneAccount(library)
+        library.accountReplies = [
+            #"{"screen":"code_checked","check":"wrong_form"}"#,
+            #"{"screen":"strength","score":1,"weak":true,"reasons":[],"master":false}"#,
+        ]
+        let check = try await account.checkRecoveryCode("made-up")
+        XCTAssertEqual(check, .wrongForm)
+        let strength = try await account.strength(of: "made-up")
+        XCTAssertTrue(strength.weak)
+        XCTAssertNil(account.screen)
+        XCTAssertNil(account.error)
     }
 }
 

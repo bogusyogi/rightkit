@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5
+
+- `signin::is_recovery_code` and `items::password_strength`: the recovery code's form and the `strength` op's scoring, with no vault.
+- `items`: a `save` draft takes `favorite` (absent keeps it); `browse` rows and `item` answer it.
+- A phone pass answers `waiting_to_upload`. `phone::blocked_by` words why a pass did not finish.
+- Requires `rightkit-vault-sync` 0.3.9.
+
 ## 0.2.4
 
 - A passkey assertion that saves a counter takes the vault's write lock and reads the vault again under it; after a sign-out it answers `no_vault` and writes nothing.

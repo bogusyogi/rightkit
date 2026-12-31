@@ -45,6 +45,8 @@ struct Log {
     late: Vec<RosterEntry>,
     /// The code every new device list entry is refused with.
     refuse_roster: Option<&'static str>,
+    /// Sent changes are not taken: the server cannot be reached for them.
+    push_down: bool,
 }
 
 impl Log {
@@ -115,6 +117,11 @@ impl SyncServer for MemServer {
     }
     fn ops_push(&self, items: &[PushItem]) -> Answer<Vec<PushOutcome>> {
         let mut log = held(&self.0);
+        if log.push_down {
+            return Err(TransportError::Unavailable {
+                retry_after_ms: None,
+            });
+        }
         let mut out = Vec::new();
         for item in items {
             let id = item.op.compute_id();
@@ -423,6 +430,43 @@ fn a_write_after_the_last_pass_stops_the_wipe_of_a_sign_out() -> R {
     assert!(wipe_if_sent(&phone.vault, &phone.state, &phone.seeds)?);
     assert!(!phone.vault.exists() && !phone.state.exists());
     Ok(())
+}
+
+#[test]
+fn a_pass_tells_how_many_changes_still_wait_to_be_sent() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    run(&phone, &server, &desktop.account, &root, codes())?;
+    let mut vault = open(&phone, &root)?;
+    save(&mut vault, "made on the phone", "https://example.com")?;
+    drop(vault);
+
+    held(&server.0).push_down = true;
+    let status = run(&phone, &server, &desktop.account, &root, None)?;
+    assert_eq!(status.get("code"), Some(&json!("offline")), "{status}");
+    assert_eq!(status.get("waiting_to_upload"), Some(&json!(1)), "{status}");
+
+    held(&server.0).push_down = false;
+    let status = run(&phone, &server, &desktop.account, &root, None)?;
+    assert_eq!(status.get("waiting_to_upload"), Some(&json!(0)), "{status}");
+    Ok(())
+}
+
+#[test]
+fn offline_an_unwell_server_and_a_refused_device_are_told_apart() {
+    use ServerTrouble::{Unanswered, Unavailable};
+    // A sign-in that got nothing reads as a refusal for want of a token.
+    assert_eq!(blocked_by("auth", Some(Unanswered)), Some("offline"));
+    assert_eq!(
+        blocked_by("auth", Some(Unavailable)),
+        Some("server_unavailable")
+    );
+    assert_eq!(blocked_by("auth", None), Some("sign_in_needed"));
+    assert_eq!(blocked_by("offline", Some(Unanswered)), Some("offline"));
+    assert_eq!(blocked_by("offline", None), Some("server_unavailable"));
+    assert_eq!(blocked_by("server_refused", None), None);
+    assert_eq!(blocked_by("ok", Some(Unavailable)), None);
 }
 
 #[test]

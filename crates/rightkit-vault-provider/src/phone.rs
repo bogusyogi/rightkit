@@ -23,8 +23,8 @@ use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::mirror::{Door, Fail, Mirror};
 use rightkit_vault_sync::wire::base64_encode;
 use rightkit_vault_sync::{
-    header_body, recovery_device_keys, Config, DeviceKeys, HttpSyncServer, SignInState, Snapshot,
-    SyncClient, SyncServer,
+    header_body, recovery_device_keys, Config, DeviceKeys, HttpSyncServer, ServerTrouble,
+    SignInState, Snapshot, SyncClient, SyncServer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -262,8 +262,22 @@ pub struct Pass<'a> {
     pub recovery: Option<Recovery>,
 }
 
+/// Why a pass of status `code` did not reach the end, when the connection or the sign-in is why: `offline`,
+/// `server_unavailable` or `sign_in_needed`.
+pub fn blocked_by(code: &str, trouble: Option<ServerTrouble>) -> Option<&'static str> {
+    match (code, trouble) {
+        ("offline" | "auth", Some(ServerTrouble::Unanswered)) => Some("offline"),
+        ("offline" | "auth", Some(ServerTrouble::Unavailable)) | ("offline", None) => {
+            Some("server_unavailable")
+        }
+        ("auth", None) => Some("sign_in_needed"),
+        _ => None,
+    }
+}
+
 /// One pass of this device's vault against `server`. The answer is the mirror's status plus `revoked`, true only when
-/// the signed device list proves this device was removed, and `recovered`, true when a recovery's keys moved over.
+/// the signed device list proves this device was removed, `recovered`, true when a recovery's keys moved over, and
+/// `waiting_to_upload`, the changes of this device that the server does not have, as far as the pass saw.
 /// A failed request is reported in the status, not as an error.
 pub fn sync(
     vault_path: &Path,
@@ -355,7 +369,10 @@ pub fn sync(
     if revoked {
         wipe(vault_path, state_path)?;
     }
+    let count = |name: &str| status.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let waiting = count("pending_ops") + count("deferred_exports");
     if let Some(map) = status.as_object_mut() {
+        map.insert("waiting_to_upload".to_string(), json!(waiting));
         map.insert("revoked".to_string(), json!(revoked));
         map.insert("recovered".to_string(), json!(recovered));
     }

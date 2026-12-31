@@ -23,8 +23,9 @@ public struct VaultItemsPage: Decodable, Sendable, Equatable {
         public let origin: String?
         public let collection: String
         public let updatedAt: UInt64
+        public let favorite: Bool?
         enum CodingKeys: String, CodingKey {
-            case id, kind, title, username, origin, collection
+            case id, kind, title, username, origin, collection, favorite
             case updatedAt = "updated_at"
         }
     }
@@ -59,8 +60,9 @@ public struct VaultItemDetail: Decodable, Sendable, Equatable, Identifiable {
     public let editable: Bool
     public let fields: [Field]
     public let secrets: [Secret]
+    public let favorite: Bool?
     enum CodingKeys: String, CodingKey {
-        case id, template, title, kind, username, origins, folder, editable, fields, secrets
+        case id, template, title, kind, username, origins, folder, editable, fields, secrets, favorite
         case updatedAt = "updated_at"
     }
 }
@@ -100,9 +102,12 @@ public struct VaultItemDraft: Encodable, Sendable {
     public var origins: [String]
     public var fields: [String: String]
     public var secrets: [String: String]
+    /// nil keeps what the item has.
+    public var favorite: Bool?
 
     public init(id: String? = nil, collection: String? = nil, kind: String, template: String? = nil,
-                title: String, username: String? = nil, origins: [String] = [], fields: [String: String] = [:], secrets: [String: String] = [:]) {
+                title: String, username: String? = nil, origins: [String] = [], fields: [String: String] = [:],
+                secrets: [String: String] = [:], favorite: Bool? = nil) {
         self.id = id
         self.collection = collection
         self.kind = kind
@@ -112,6 +117,7 @@ public struct VaultItemDraft: Encodable, Sendable {
         self.origins = origins
         self.fields = fields
         self.secrets = secrets
+        self.favorite = favorite
     }
 }
 
