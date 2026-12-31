@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.5
+
+- Fixed (bogusyogi/prana#1010): takes `rightkit-send-core` 0.1.1, so every send made while the service is starting goes out or is shown as not sent.
+
 ## 0.6.4
 
 - Fixed (bogusyogi/prana#562): after the other device was updated, a Send was still refused as older for up to 10 minutes. The hello is now asked again before refusing (`BatchHost::hello_again`, `MeshLink::peer_hello_now`; both default to the cached answer).

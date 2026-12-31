@@ -245,3 +245,145 @@ fn a_service_that_names_no_requests_is_followed_by_the_next_send() {
     assert_eq!(shown_transfer(&model), Some("1"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn every_send_made_during_start_up_goes_out() {
+    let dir = std::env::temp_dir().join(format!("rk-send-card-{}-held", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let mut model = Model::new(Fake {
+        dir: Some(dir.clone()),
+        ..Fake::default()
+    });
+    model.send(Vec::new(), Some("first".into()), false);
+    model.send(Vec::new(), Some("second".into()), false);
+    model.apply(fetched(&format!(
+        r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},
+            "devices":[{{"fingerprint":"other","alias":"Other","state":"allow"}}]}}"#,
+        wall_ms()
+    )));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join(super::super::COMMANDS_DIR))
+        .expect("commands")
+        .map(|entry| entry.expect("a command").path())
+        .collect();
+    files.sort();
+    let sent: Vec<(String, String)> = files
+        .iter()
+        .map(|path| {
+            let body = std::fs::read(path).expect("a command");
+            let body: serde_json::Value = serde_json::from_slice(&body).expect("json");
+            let field = |name: &str| body[name].as_str().unwrap_or_default().to_string();
+            (field("text"), field("to"))
+        })
+        .collect();
+    let to = |text: &str| (text.to_string(), "other".to_string());
+    assert_eq!(sent, [to("first"), to("second")]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn held_sends_that_need_a_device_are_each_asked_about() {
+    let mut model = Model::new(Fake::default());
+    model.paste(Some("gone"), Paste::Text("first".into()));
+    model.paste(Some("gone"), Paste::Text("second".into()));
+    model.apply(running_with_one_other_device());
+    assert!(matches!(model.prompt(), Some(Prompt::Choose(_))));
+    model.perform(Command::Close);
+    assert!(matches!(model.prompt(), Some(Prompt::Choose(_))));
+    model.perform(Command::Close);
+    assert_eq!(model.prompt(), None);
+}
+
+#[test]
+fn a_held_send_that_got_too_old_is_reported_as_not_sent() {
+    let mut model = Model::new(Fake::default());
+    model.send(Vec::new(), Some("hello".into()), false);
+    let aged = model.held.iter_mut().map(|send| send.3 -= 61_000.0).count();
+    assert_eq!(aged, 1);
+    model.apply(running_with_one_other_device());
+    assert!(matches!(
+        model.prompt(),
+        Some(Prompt::Note {
+            note: Note::Failed { sending: true, .. },
+            retry: false
+        })
+    ));
+    assert!(model.send_request.is_none());
+}
+
+#[test]
+fn a_send_queued_behind_a_held_one_is_asked_about_after_a_pick() {
+    let dir = std::env::temp_dir().join(format!("rk-send-card-{}-queued", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let mut model = Model::new(Fake {
+        dir: Some(dir.clone()),
+        ..Fake::default()
+    });
+    model.paste(Some("gone"), Paste::Text("first".into()));
+    model.apply(fetched(&format!(
+        r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},
+            "devices":[{{"fingerprint":"other","alias":"Other","state":"allow"}}]}}"#,
+        wall_ms()
+    )));
+    model.paste(Some("gone"), Paste::Text("second".into()));
+    model.paste(Some("gone"), Paste::Text("third".into()));
+    for _ in 0..3 {
+        assert!(matches!(model.prompt(), Some(Prompt::Choose(_))));
+        model.perform(Command::SendTo("other".into()));
+        model.perform(Command::Close);
+        model.tick();
+    }
+    assert_eq!(model.prompt(), None);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join(super::super::COMMANDS_DIR))
+        .expect("commands")
+        .map(|entry| entry.expect("a command").path())
+        .collect();
+    files.sort();
+    let sent: Vec<String> = files
+        .iter()
+        .filter_map(|path| {
+            let body = std::fs::read(path).expect("a command");
+            let body: serde_json::Value = serde_json::from_slice(&body).expect("json");
+            body["text"].as_str().map(str::to_string)
+        })
+        .collect();
+    assert_eq!(sent, ["first", "second", "third"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_not_sent_note_comes_back_after_another_note_covered_it() {
+    let mut model = Model::new(Fake::default());
+    model.send(Vec::new(), Some("hello".into()), false);
+    model.held.iter_mut().for_each(|send| send.3 -= 61_000.0);
+    model.apply(running_with_one_other_device());
+    model.paste(None, Paste::Empty);
+    model.perform(Command::Close);
+    model.tick();
+    assert!(matches!(
+        model.prompt(),
+        Some(Prompt::Note {
+            note: Note::Failed { sending: true, .. },
+            ..
+        })
+    ));
+    model.perform(Command::Close);
+    model.tick();
+    assert_eq!(model.prompt(), None);
+}
+
+#[test]
+fn a_released_send_does_not_cover_an_incoming_request() {
+    let mut model = Model::new(Fake::default());
+    model.paste(Some("gone"), Paste::Text("first".into()));
+    model.apply(fetched(&format!(
+        r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},
+            "incoming":[{{"id":"1","from":"A","verified":true}}]}}"#,
+        wall_ms()
+    )));
+    assert_eq!(model.card(), &Card::Incoming("1".into()));
+    model.apply(running_with_one_other_device());
+    model.tick();
+    assert!(matches!(model.prompt(), Some(Prompt::Choose(_))));
+}
