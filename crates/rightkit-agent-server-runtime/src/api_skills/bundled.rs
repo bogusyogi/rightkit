@@ -114,7 +114,7 @@ mod bundled_tests {
             .body(axum::body::Body::from(body.to_string()))
             .unwrap();
         let answer = skills_routes()
-            .with_state(state.clone())
+            .with_state(state.skills_ctx())
             .oneshot(request)
             .await
             .unwrap();

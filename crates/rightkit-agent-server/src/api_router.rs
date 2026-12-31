@@ -64,7 +64,8 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(mcp_routes())
         .merge(lsp_routes())
         .merge(plugin_routes())
-        .merge(skills_routes())
+        .merge(skills_routes().with_state(state.skills_ctx()))
+        .merge(skill_benchmark_routes())
         .merge(coordination_routes())
         .merge(crate::api_fs_watch::router().with_state(state.fs_watch_ctx()))
         .merge(crate::api_external_observations::routes())
@@ -295,6 +296,12 @@ mod leaf_route_tests {
         for path in ["/runtime/skillopt/runs", "/skills/training-runs"] {
             stays_behind_the_token(&router, Method::GET, path, StatusCode::OK).await;
         }
+    }
+
+    #[tokio::test]
+    async fn skills_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        stays_behind_the_token(&router, Method::GET, "/skills", StatusCode::OK).await;
     }
 
     #[tokio::test]

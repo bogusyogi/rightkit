@@ -8,6 +8,7 @@ use axum::{
     Router,
 };
 pub use rightkit_agent_server_launch::skills::*;
+use rightkit_agent_server_stores::skills_ctx::SkillsCtx;
 use rightkit_agent_skills::{SkillCategory, SkillLifecycle, SkillManifest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};

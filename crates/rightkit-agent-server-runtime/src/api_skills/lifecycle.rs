@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn quarantine_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(slug): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SkillLifecycleRequest>,
@@ -19,7 +19,7 @@ pub(super) async fn quarantine_skill_handler(
 }
 
 pub(super) async fn activate_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(slug): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SkillLifecycleRequest>,
@@ -37,7 +37,7 @@ pub(super) async fn activate_skill_handler(
 }
 
 pub(super) async fn retire_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(slug): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SkillLifecycleRequest>,

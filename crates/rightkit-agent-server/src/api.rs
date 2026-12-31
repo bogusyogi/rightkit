@@ -117,7 +117,7 @@ use crate::api_runtime::{runtime_routes, skillopt_routes};
 use crate::api_session_handoff::session_handoff_routes;
 use crate::api_settings::settings_routes;
 use crate::api_side_question::side_question_routes;
-use crate::api_skills::skills_routes;
+use crate::api_skills::{skill_benchmark_routes, skills_routes};
 use crate::api_specs::spec_routes;
 use crate::api_tool_invocations::tool_invocation_routes;
 use crate::api_tool_schemas::tool_schema_routes;
