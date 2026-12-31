@@ -87,6 +87,7 @@ final class SyncedCredentialPolicyTests: XCTestCase {
         let cloud: InMemoryAppleCredentialBackend
         let own = InMemoryAppleCredentialBackend()
         var failsCloudRecords = false
+        var failsDates = false
         init(_ cloud: InMemoryAppleCredentialBackend) { self.cloud = cloud }
         private func at(_ scope: AppleCredentialScope) -> InMemoryAppleCredentialBackend { scope == .synced ? cloud : own }
         func status() -> Result<String?, AppleCredentialError> { .success(nil) }
@@ -104,7 +105,8 @@ final class SyncedCredentialPolicyTests: XCTestCase {
             at(scope).delete(service: service, account: account, scope: scope)
         }
         func modificationDate(service: String, account: String, scope: AppleCredentialScope) -> Result<Date?, AppleCredentialError> {
-            at(scope).modificationDate(service: service, account: account, scope: scope)
+            if failsDates { return .failure(.unavailable("offline")) }
+            return at(scope).modificationDate(service: service, account: account, scope: scope)
         }
     }
 
@@ -173,5 +175,59 @@ final class SyncedCredentialPolicyTests: XCTestCase {
         let (_, b, _) = try deletedOnTheOtherDevice()
         try b.deletionRecords.write("deleted", account: "openai", scope: .synced).get()
         XCTAssertNil(b.read("openai"))
+    }
+
+    /// B turns sync off before A's deletion has reached it: the copying down makes no newer credential.
+    func testTurningSyncOffBeforeTheDeletionArrivesDoesNotRenewTheKey() throws {
+        let cloud = InMemoryAppleCredentialBackend()
+        let (b, backend) = device(cloud)
+        cloud.now = { Date(timeIntervalSinceNow: -3600) }
+        b.setSyncEnabled(true, accounts: [])
+        try b.write("old-key", account: "openai").get()
+        // A deleted it half an hour ago; the deletion is still on its way.
+        b.setSyncEnabled(false, accounts: ["openai"])
+        XCTAssertEqual(b.read("openai"), "old-key")
+        try b.store.delete("openai", scope: .synced).get()
+        let deleted = SyncedCredentialReconciler.deletionRecord(at: Date(timeIntervalSinceNow: -1800))
+        try b.deletionRecords.write(deleted, account: "openai", scope: .synced).get()
+        XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .erased)
+        XCTAssertNil(b.read("openai"))
+        // A key saved since, with sync off, is a new one.
+        b.setSyncEnabled(false, accounts: ["openai"])
+        try b.write("new-key", account: "openai").get()
+        XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .seededRemote)
+        XCTAssertNotNil(backend)
+    }
+
+    /// The same text, typed in again after the deletion, is a credential saved after it.
+    func testTheSameKeyEnteredAgainAfterTheDeletionStays() throws {
+        for removedFirst in [false, true] {
+            let cloud = InMemoryAppleCredentialBackend()
+            let (b, _) = device(cloud)
+            cloud.now = { Date(timeIntervalSinceNow: -3600) }
+            b.setSyncEnabled(true, accounts: [])
+            try b.write("same-key", account: "openai").get()
+            b.setSyncEnabled(false, accounts: ["openai"])
+            if removedFirst { try b.write("", account: "openai").get() }
+            try b.store.delete("openai", scope: .synced).get()
+            let deleted = SyncedCredentialReconciler.deletionRecord(at: Date(timeIntervalSinceNow: -1800))
+            try b.deletionRecords.write(deleted, account: "openai", scope: .synced).get()
+            try b.write("same-key", account: "openai").get()
+            XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .seededRemote)
+            XCTAssertEqual(b.read("openai"), "same-key")
+        }
+    }
+
+    func testSyncStaysOnWhenTheTimeOfTheSyncedCopyCannotBeRead() throws {
+        let (b, backend) = device(InMemoryAppleCredentialBackend())
+        b.setSyncEnabled(true, accounts: [])
+        try b.write("key", account: "openai").get()
+        backend.failsDates = true
+        XCTAssertEqual(b.setSyncEnabled(false, accounts: ["openai"])["openai"], .unavailable)
+        XCTAssertTrue(b.isSyncEnabled)
+        XCTAssertNil(try b.store.read("openai", scope: .device).get())
+        backend.failsDates = false
+        XCTAssertTrue(b.setSyncEnabled(false, accounts: ["openai"]).isEmpty)
+        XCTAssertEqual(b.read("openai"), "key")
     }
 }
