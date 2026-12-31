@@ -11750,7 +11750,6 @@ dependencies = [
  "rightkit-agent-server-context",
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
- "rightkit-agent-server-services",
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
  "rightkit-agent-server-supervision",
@@ -11790,7 +11789,6 @@ dependencies = [
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
  "rightkit-agent-server-log",
- "rightkit-agent-server-services",
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
  "rightkit-agent-server-tools",
@@ -11861,10 +11859,11 @@ dependencies = [
  "rightkit-agent-server-context",
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
- "rightkit-agent-server-services",
+ "rightkit-agent-server-log",
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
  "rightkit-agent-server-supervision",
+ "rightkit-agent-server-workspace",
  "rightkit-agent-skills",
  "rightkit-agents",
  "rightkit-bot-messaging",
@@ -12041,10 +12040,12 @@ version = "0.1.4"
 dependencies = [
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
+ "rightkit-agent-engine-attention",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-learning",
  "rightkit-agent-orchestration",
  "rightkit-agent-policy",
+ "rightkit-agent-skills",
  "rightkit-child-process",
  "rightkit-evidence",
  "rightkit-fs",
@@ -12053,6 +12054,7 @@ dependencies = [
  "rightkit-scheduler",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -12161,13 +12163,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-log"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "rightkit-agent-coding-tools",
  "rightkit-agent-engine-core",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-storage",
+ "rightkit-agent-learning",
  "rightkit-agent-orchestration",
  "rightkit-agent-server-context",
  "rightkit-agent-server-contract",
@@ -12226,7 +12229,6 @@ dependencies = [
  "rightkit-agent-server-config",
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
- "rightkit-agent-server-services",
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
  "rightkit-agent-server-workspace",
@@ -12273,7 +12275,6 @@ dependencies = [
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
  "rightkit-agent-server-log",
- "rightkit-agent-server-services",
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
  "rightkit-agent-server-supervision",
@@ -12306,45 +12307,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-agent-server-services"
-version = "0.1.3"
-dependencies = [
- "async-trait",
- "http",
- "rightkit-agent-coding-tools",
- "rightkit-agent-config",
- "rightkit-agent-daemon",
- "rightkit-agent-engine-attention",
- "rightkit-agent-engine-core",
- "rightkit-agent-engine-protocol",
- "rightkit-agent-engine-storage",
- "rightkit-agent-learning",
- "rightkit-agent-policy",
- "rightkit-agent-server-contract",
- "rightkit-agent-server-host",
- "rightkit-agent-server-log",
- "rightkit-agent-server-session",
- "rightkit-agent-server-workspace",
- "rightkit-agent-skills",
- "rightkit-db",
- "rightkit-file-watch",
- "rightkit-fs",
- "rightkit-hooks",
- "rightkit-http",
- "rightkit-mcp",
- "rightkit-sandbox",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "rightkit-agent-server-session"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "axum",
+ "http",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
  "rightkit-agent-daemon",
@@ -12365,6 +12333,7 @@ dependencies = [
  "rightkit-agent-server-workspace",
  "rightkit-agent-skills",
  "rightkit-agents",
+ "rightkit-db",
  "rightkit-fs",
  "rightkit-hooks",
  "rightkit-llm",
@@ -12401,7 +12370,6 @@ dependencies = [
  "rightkit-agent-server-driver",
  "rightkit-agent-server-host",
  "rightkit-agent-server-log",
- "rightkit-agent-server-services",
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
  "rightkit-agent-server-tools",
@@ -12454,7 +12422,6 @@ dependencies = [
  "rightkit-agent-server-driver",
  "rightkit-agent-server-host",
  "rightkit-agent-server-log",
- "rightkit-agent-server-services",
  "rightkit-agent-server-session",
  "rightkit-agent-server-supervision",
  "rightkit-agent-server-tools",
@@ -12610,17 +12577,24 @@ dependencies = [
 name = "rightkit-agent-server-workspace"
 version = "0.1.2"
 dependencies = [
+ "async-trait",
  "http",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
+ "rightkit-agent-daemon",
  "rightkit-agent-engine-core",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-policy",
  "rightkit-agent-server-config",
  "rightkit-agent-server-contract",
+ "rightkit-agent-server-host",
  "rightkit-agent-server-log",
  "rightkit-child-process",
+ "rightkit-file-watch",
  "rightkit-fs",
+ "rightkit-hooks",
+ "rightkit-http",
+ "rightkit-mcp",
  "rightkit-sandbox",
  "serde",
  "serde_json",

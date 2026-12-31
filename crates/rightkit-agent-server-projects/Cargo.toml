@@ -19,7 +19,6 @@ route-sources = []
 [dependencies]
 rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-workspace = { version = "0.1.1", path = "../rightkit-agent-server-workspace" }
 rightkit-agent-server-config = { version = "0.2.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-host = { version = "0.7.6", path = "../rightkit-agent-server-host" }

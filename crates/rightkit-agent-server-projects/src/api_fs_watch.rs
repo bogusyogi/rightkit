@@ -7,7 +7,7 @@ use axum::{
     routing::{delete, get, post},
     Router,
 };
-pub use rightkit_agent_server_services::watch::*;
+pub use rightkit_agent_server_workspace::watch::*;
 
 pub fn router() -> Router<FsWatchCtx> {
     Router::new()

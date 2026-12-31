@@ -11,11 +11,11 @@ use rightkit_agent_server_config::inference_runtime::InferenceScheduler;
 use rightkit_agent_server_contract::api_stores::PersistentPermissionRuleStore;
 use rightkit_agent_server_host::license_handle::License;
 use rightkit_agent_server_log::audit::AuditLog;
+use rightkit_agent_server_log::lessons::LearningHarness;
 use rightkit_agent_server_log::observation::ObservationStore;
 use rightkit_agent_server_log::rollout_store::RolloutStore;
 use rightkit_agent_server_log::trajectory::TrajectoryStore;
 use rightkit_agent_server_log::SharedStorage;
-use rightkit_agent_server_services::lessons::LearningHarness;
 use rightkit_agent_server_state::api::{LiveSession, SessionRuntimeOptions, TelegramRemoteStatus};
 use rightkit_agent_server_state::session_control::SessionControl;
 

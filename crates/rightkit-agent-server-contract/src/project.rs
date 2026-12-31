@@ -1,5 +1,5 @@
 //! Consistent persistent project-rule keys and skill activation for each workspace.
-use rightkit_agent_server_contract::api_stores::{
+use crate::api_stores::{
     strip_verbatim_prefix, PersistentPermissionRule, PersistentPermissionRuleStore,
 };
 use std::path::{Path as FsPath, PathBuf};
@@ -15,7 +15,7 @@ pub fn project_rule_key(workspace_root: &str) -> String {
     }
     // An unknown folder on another computer keeps its text as the key; resolving it would contact
     // that computer.
-    let resolved = (!rightkit_agent_server_contract::api_stores::is_unknown_network_root(trimmed))
+    let resolved = (!crate::api_stores::is_unknown_network_root(trimmed))
         .then(|| std::fs::canonicalize(trimmed).ok())
         .flatten()
         .map(|path| strip_verbatim_prefix(&path.to_string_lossy()))

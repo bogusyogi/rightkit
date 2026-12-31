@@ -683,10 +683,10 @@ async fn persist_project_rule(
     for pattern in &rule.patterns {
         let added = rightkit_agent_daemon::enforce_trusted_source_authority(headers)
             .and_then(|()| {
-                rightkit_agent_server_services::permission_rules::add_persistent_permission_rule(
+                rightkit_agent_server_session::permission_rules::add_persistent_permission_rule(
                     &state.permission_rule_store_path,
                     &state.permission_rule_store,
-                    rightkit_agent_server_services::permission_rules::AddPersistentPermissionRule {
+                    rightkit_agent_server_session::permission_rules::AddPersistentPermissionRule {
                         scope: "project".to_string(),
                         pattern: pattern.clone(),
                         effect: "allow".to_string(),

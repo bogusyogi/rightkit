@@ -587,16 +587,6 @@
       ]
     },
     {
-      "package": "rightkit-agent-server-services",
-      "capability": "agent-server-services",
-      "summary": "Daemon resource adapters for compaction, learning, notifications and workspace state.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The concrete daemon uses these adapters without depending on its HTTP handlers. Store formats, host policy and filesystem-watch registrations are shared with the routes."
-      ]
-    },
-    {
       "package": "rightkit-agent-server-session",
       "capability": "agent-server-session",
       "summary": "Sessions: transcript recovery, interrupted tool effects, reminders and turn commands; live session ownership, budgets and rewind; session preparation, skills, defaults and prompts.",

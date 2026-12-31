@@ -73,9 +73,7 @@ pub fn configure_session_hooks(bus: &HookBus, workspace_root: &Path) {
     let config =
         rightkit_agent_config::ConfigLoader::new().load_files_for_workspace(workspace_root);
     let configured = if rightkit_agent_server_host::harness_options::run_tests() {
-        rightkit_agent_server_workspace::completion_tests::with_stop_gate(
-            config.hooks.as_document(),
-        )
+        crate::completion_tests::with_stop_gate(config.hooks.as_document())
     } else {
         config.hooks.as_document()
     };

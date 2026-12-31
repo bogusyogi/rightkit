@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (387)
+## Rust crates (386)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -72,11 +72,10 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
 | `rightkit-agent-server-extensions` | crates.io | 0.3.1 | 0.2.0 | not yet published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
 | `rightkit-agent-server-host` | crates.io | 0.7.9 | 0.7.5 | not yet published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
-| `rightkit-agent-server-log` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
+| `rightkit-agent-server-log` | crates.io | 0.1.1 | 0.1.0 | not yet published | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
 | `rightkit-agent-server-preferences` | crates.io | 0.1.3 | 0.1.1 | not yet published | agent-server-preferences | Local CLI settings, persistent model selection and provider setup |
 | `rightkit-agent-server-projects` | crates.io | 0.2.2 | 0.1.3 | not yet published | agent-server-projects | Workspace files, specifications, worktrees, environments and delivery routes |
 | `rightkit-agent-server-runtime` | crates.io | 0.3.1 | 0.2.0 | not yet published | agent-server-runtime | Daemon health, diagnostics, skills and optional evaluation routes |
-| `rightkit-agent-server-services` | crates.io | 0.1.3 | 0.1.1 | not yet published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
 | `rightkit-agent-server-session` | crates.io | 0.2.0 | 0.1.1 | not yet published | agent-server-session | Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands |
 | `rightkit-agent-server-session-routes` | crates.io | 0.2.1 | 0.1.2 | not yet published | agent-server-session-routes | Session lifecycle, messages, approvals and driver routes |
 | `rightkit-agent-server-state` | crates.io | 0.1.7 | 0.1.3 | not yet published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
@@ -464,4 +463,4 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 ## Version records without a manifest
 
-rightkit-agent-server-client (cargo), rightkit-agent-server-launch (cargo), rightkit-agent-server-live (cargo), rightkit-agent-server-provider (cargo), rightkit-agent-server-run (cargo), rightkit-agent-server-stores (cargo), rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/ax (npm), @rightkit/ci (npm), @rightkit/git (npm), @rightkit/release (npm), @rightkit/shell (npm), @rightkit/updates (npm).
+rightkit-agent-server-client (cargo), rightkit-agent-server-launch (cargo), rightkit-agent-server-live (cargo), rightkit-agent-server-provider (cargo), rightkit-agent-server-run (cargo), rightkit-agent-server-services (cargo), rightkit-agent-server-stores (cargo), rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/ax (npm), @rightkit/ci (npm), @rightkit/git (npm), @rightkit/release (npm), @rightkit/shell (npm), @rightkit/updates (npm).

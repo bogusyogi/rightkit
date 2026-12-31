@@ -1,9 +1,9 @@
 //! Persist compaction archives and validate stored row digests.
+use crate::rehydrate;
 use rightkit_agent_engine_core::compaction_archive::{
     serialize_archive_messages, CompactionArchiveError,
 };
 use rightkit_agent_server_log::SharedStorage;
-use rightkit_agent_server_session::rehydrate;
 
 use rightkit_agent_engine_core::{
     CompactionArchiveInput, CompactionArchiveReceipt, CompactionArchiveSink,

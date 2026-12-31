@@ -31,6 +31,11 @@ tracing = { version = "0.1" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-evidence = { version = "0.1.1", path = "../rightkit-evidence" }
 rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
+rightkit-agent-engine-attention = { version = "0.2.6", path = "../rightkit-agent-engine-attention", features = ["server"] }
+rightkit-agent-skills = { version = "0.3.0", path = "../rightkit-agent-skills" }
 
 [features]
 state-store-env = []
+
+[dev-dependencies]
+tempfile = { version = "3" }

@@ -32,3 +32,11 @@ toml = { version = "1.1" }
 tokio = { workspace = true }
 tracing = { version = "0.1" }
 tempfile = { version = "3" }
+rightkit-agent-server-host = { version = "0.7.3", path = "../rightkit-agent-server-host" }
+rightkit-hooks = { version = "0.5.0", path = "../rightkit-hooks", features = ["agent_hooks", "agent_hooks-host-env"] }
+rightkit-agent-daemon = { version = "0.3.0", path = "../rightkit-agent-daemon" }
+rightkit-http = { version = "0.4.1", path = "../rightkit-http", features = ["async", "gzip", "untrusted"] }
+rightkit-mcp = { version = "0.11.4", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
+async-trait = { version = "0.1" }
+rightkit-file-watch = { version = "0.4.4", path = "../rightkit-file-watch" }
+

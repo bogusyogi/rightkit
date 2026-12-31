@@ -21,7 +21,6 @@ qualification = ["rightkit-agent-engine-core/qualification"]
 rightkit-agent-daemon = { version = "0.3.1", path = "../rightkit-agent-daemon" }
 rightkit-agent-server-workspace = { version = "0.1.1", path = "../rightkit-agent-server-workspace" }
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-services = { version = "0.1.2", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-driver = { version = "0.1.0", path = "../rightkit-agent-server-driver" }

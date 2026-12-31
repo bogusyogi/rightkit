@@ -4,6 +4,8 @@
 pub mod api_stores;
 pub mod host_options;
 pub mod model_policy;
+pub mod notifications;
+pub mod project;
 pub mod project_binding;
 pub mod rewind;
 pub mod session_lease;

@@ -14,6 +14,7 @@
 // the evolution database (write-through after each run) so self-improvement
 // accumulates across daemon restarts. The pipeline is exercised by unit tests.
 
+use crate::{evo_db::EvolutionDb, lock_recover};
 use rightkit_agent_engine_core::{
     set_global_self_review_fork, RestrictedSelfReviewFork, SelfReviewInput,
     SelfReviewProposalDraft, SelfReviewProposalKind,
@@ -22,7 +23,6 @@ use rightkit_agent_learning::{
     EvaluationEngine, LearningProposalStore, PostSessionLearningExtractor, Proposal, ProposalKind,
     ProposalStatus, SessionSummary,
 };
-use rightkit_agent_server_log::{evo_db::EvolutionDb, lock_recover};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

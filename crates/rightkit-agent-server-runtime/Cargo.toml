@@ -21,12 +21,11 @@ benchmarks = ["rightkit-agent-server-session/benchmarks", "rightkit-agent-server
 rightkit-agent-engine-runtime-middleware = { version = "0.1.5", path = "../rightkit-agent-engine-runtime-middleware" }
 rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-tools = { version = "0.1.1", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-supervision = { version = "0.1.1", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-workspace = { version = "0.1.1", path = "../rightkit-agent-server-workspace" }
-rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }
+rightkit-agent-server-log = { version = "0.1.1", path = "../rightkit-agent-server-log" }
 rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-config = { version = "0.2.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-host = { version = "0.7.6", path = "../rightkit-agent-server-host" }

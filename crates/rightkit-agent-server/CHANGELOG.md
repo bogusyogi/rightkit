@@ -6,6 +6,7 @@
 - Follows the merge of `rightkit-agent-server-provider` into `rightkit-agent-server-config` 0.2.0.
 - Follows the merge of `rightkit-agent-server-client` and `rightkit-agent-server-run` into `rightkit-agent-server-cli` 0.2.0.
 - Follows the merge of `rightkit-agent-server-stores` into `rightkit-agent-server-contract` 0.1.4.
+- `rightkit-agent-server-services` is dissolved: its modules now come from `session`, `contract`, `workspace` and `log`.
 
 ## 0.7.8
 

@@ -6,4 +6,6 @@ pub mod changes;
 pub mod completion_tests;
 pub mod file_policy;
 pub mod git_workspace;
+pub mod hooks;
 pub mod managed;
+pub mod watch;

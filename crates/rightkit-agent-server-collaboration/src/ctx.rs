@@ -7,7 +7,7 @@ use rightkit_agent_daemon::EngineConfig;
 use rightkit_agent_server_contract::api_stores::{MessageHistoryRow, WorkspaceTrustStore};
 use rightkit_agent_server_host::license::LicenseGate;
 use rightkit_agent_server_host::license_handle::License;
-use rightkit_agent_server_services::lessons::LearningHarness;
+use rightkit_agent_server_log::lessons::LearningHarness;
 use rightkit_agent_server_session::session_reader::SessionReader;
 use rightkit_agent_server_state::api::{
     LiveSession, SessionRuntimeOptions, SharedStorage, TelegramRemoteStatus,

@@ -8,6 +8,7 @@ use rightkit_agent_server_workspace::git_workspace;
 
 pub mod accounts;
 pub mod agent_roster;
+pub mod archives;
 pub mod async_inbox_feed;
 pub mod budget;
 pub mod context_fold;
@@ -20,6 +21,7 @@ pub mod handoff;
 pub mod invocations;
 pub mod live_commands;
 pub mod live_session;
+pub mod permission_rules;
 pub mod plan_exit;
 pub mod plugin_middleware;
 pub mod pre_gate;

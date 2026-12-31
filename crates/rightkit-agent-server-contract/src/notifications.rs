@@ -1,5 +1,5 @@
 //! Persist desktop notifications with the host quiet-hours policy.
-use rightkit_agent_server_contract::{host_options, store_write};
+use crate::{host_options, store_write};
 use serde::{Deserialize, Serialize};
 use std::path::{Path as FsPath, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
