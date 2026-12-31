@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Faster: parsing plain Markdown takes a tenth of the time or less (1,000 paragraphs: 380 to 700 ms before, 39 ms after; 4,000: 2.8 s before, 0.2 s after). Smart quotes run the natural-language parser only on blocks with a mark that needs it, and the definition-list step no longer reads all later paragraphs again for each paragraph. The tree is the same: 874 documents (11.7 MB) compared.
+
 ## 0.2.4
 
 - Security: `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84). HTML with two low surrogates in a row made the parser throw.
