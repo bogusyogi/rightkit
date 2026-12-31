@@ -206,7 +206,7 @@ public final class VaultPhoneSync {
                 return
             case .failed:
                 failures += 1
-                pause = failures == 1 ? 1 : 10
+                pause = Self.pause(after: failures)
             case .mark(let mark):
                 if mark != liveMark {
                     let started = signOuts
@@ -221,7 +221,7 @@ public final class VaultPhoneSync {
                         pause = 0.5
                     } else {
                         failures += 1
-                        pause = failures == 1 ? 1 : failures < 5 ? 10 : 60
+                        pause = Self.pause(after: failures)
                     }
                 } else if Date().timeIntervalSince(asked) < 5 {
                     pause = 10
@@ -230,6 +230,8 @@ public final class VaultPhoneSync {
             if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
         }
     }
+
+    private static func pause(after failures: Int) -> Double { failures == 1 ? 1 : failures < 5 ? 10 : 60 }
 
     private enum LiveAnswer: Sendable {
         case mark(String), unserved, failed

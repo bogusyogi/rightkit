@@ -3822,6 +3822,23 @@ private final class SyncingController: VaultProviderController {
     }
 }
 
+private actor KeptIdentityStore: IdentityStoreClient {
+    private(set) var kept: Set<IdentityRecord> = []
+    private(set) var saves = 0
+    /// Runs inside a save, before it lands.
+    private var duringSave: (@Sendable () -> Void)?
+    func onSave(_ body: @escaping @Sendable () -> Void) { duringSave = body }
+    func isEnabled() async -> Bool { true }
+    func replaceAll(_ records: [IdentityRecord]) async throws { kept = Set(records) }
+    func removeAll() async throws { kept = [] }
+    func remove(_ records: [IdentityRecord]) async throws { kept.subtract(records) }
+    func save(_ records: [IdentityRecord]) async throws {
+        saves += 1
+        duringSave?()
+        kept.formUnion(records)
+    }
+}
+
 @MainActor
 final class VaultAutoFillSyncTests: XCTestCase {
     private let library = FakePhoneVaultLibrary()
@@ -3910,6 +3927,62 @@ final class VaultAutoFillSyncTests: XCTestCase {
         await eventually { controller.lists.count == 2 }
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertTrue(library.syncRequests.isEmpty && library.prepared.isEmpty)
+    }
+
+    private func coordinator(_ store: KeptIdentityStore) -> IdentitySyncCoordinator {
+        struct Nothing: IdentitySource { func identities() async throws -> [IdentityRecord] { [] } }
+        return IdentitySyncCoordinator(source: Nothing(), store: store)
+    }
+
+    func testASignOutWhileANewerListIsOnItsWayLeavesNoNamesBehind() async throws {
+        let store = KeptIdentityStore()
+        // The app signs out in its own process: all this one sees is that the address is gone.
+        for dismissed in [false, true] {
+            let (controller, shared) = try open()
+            controller.made = ProviderEnvironment(backend: try XCTUnwrap(controller.made).backend,
+                                                  identitySync: coordinator(store), vaultSync: controller.made?.vaultSync)
+            let gate = DispatchSemaphore(value: 0)
+            library.listing = listing(["old"])
+            library.syncHeld = false
+            library.holdNextSync = gate
+            controller.prepareCredentialList(for: site)
+            await eventually { library.syncHeld }
+            if dismissed { controller.cancel(.userCanceled) }
+            VaultSyncAddress.remove(shared)
+            gate.signal()
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let (kept, saves) = await (store.kept, store.saves)
+            XCTAssertTrue(kept.isEmpty)
+            XCTAssertEqual(saves, 0)
+        }
+    }
+
+    func testANewerListJoinsTheSuggestionsWhileTheAccountIsHere() async throws {
+        let store = KeptIdentityStore()
+        let (controller, _) = try open()
+        controller.made = ProviderEnvironment(backend: try XCTUnwrap(controller.made).backend,
+                                              identitySync: coordinator(store), vaultSync: controller.made?.vaultSync)
+        library.listing = listing(["old"])
+        library.onSync = { [library] in library.listing = self.listing(["old", "new"]) }
+        controller.prepareCredentialList(for: site)
+        await eventually { controller.lists.count == 2 }
+        let kept = await store.kept
+        XCTAssertEqual(kept.count, 2)
+    }
+
+    func testNamesWrittenDuringASignOutAreTakenBack() async throws {
+        let store = KeptIdentityStore()
+        let sync = coordinator(store)
+        let (_, shared) = try open()
+        let address = VaultSyncAddress.read(shared)
+        let names = IdentityRecord.records(from: try VaultIdentities.decode(Data(listing(["old"]).utf8)))
+        XCTAssertFalse(names.isEmpty)
+        nonisolated(unsafe) let defaults = shared
+        await store.onSave { VaultSyncAddress.remove(defaults) }
+        await sync.remember(names, since: sync.generation.current) { VaultSyncAddress.read(defaults) == address }
+        let (kept, saves) = await (store.kept, store.saves)
+        XCTAssertEqual(saves, 1)
+        XCTAssertTrue(kept.isEmpty)
     }
 
     func testACancelledRequestDropsWhatWasDownloadedForIt() throws {

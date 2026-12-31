@@ -3,7 +3,7 @@
 
 use std::ffi::c_char;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -145,10 +145,24 @@ struct Prepared {
     until: Instant,
 }
 
+/// Both seeds are held, though only the signing one signs in: a device's id is derived from both public keys, so there are no
+/// `DeviceKeys` without the other. The same process reads both from the Keychain without a person's verification; the root
+/// key is not among them.
 const PREPARED_FOR: Duration = Duration::from_secs(30);
 static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
 /// Moves at every drop: a download under way then keeps nothing.
 static DROPS: AtomicU64 = AtomicU64::new(0);
+/// Ends the waits of `rkvp_phone_live_wait` that began since the last drop.
+static WAITS: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+fn waits() -> std::sync::MutexGuard<'static, Option<Arc<AtomicBool>>> {
+    WAITS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Waiting {
+    wait: LiveWait,
+    stop: Arc<AtomicBool>,
+}
 
 fn prepared() -> std::sync::MutexGuard<'static, Option<Prepared>> {
     PREPARED.lock().unwrap_or_else(PoisonError::into_inner)
@@ -157,7 +171,7 @@ fn prepared() -> std::sync::MutexGuard<'static, Option<Prepared>> {
 /// Signs in at the sync server and downloads what is new, while the person is still being verified. Needs no root key and
 /// changes nothing on the device: the next `rkvp_phone_sync` of the same account uses it. Blocks like that call. A
 /// failure costs nothing but the time it would have saved. It keeps the device's keys for the pass that follows, for half
-/// a minute at most; NULL drops them now, as at a lock or when the person turns away.
+/// a minute at most; NULL drops them now, as at a lock or when the person turns away, and ends the waits for changes.
 ///
 /// # Safety
 ///
@@ -169,6 +183,9 @@ pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 
             let mut prepared = self::prepared();
             DROPS.fetch_add(1, Ordering::SeqCst);
             *prepared = None;
+            if let Some(stop) = waits().take() {
+                stop.store(true, Ordering::SeqCst);
+            }
             return Ok(());
         }
         let drops = DROPS.load(Ordering::SeqCst);
@@ -236,6 +253,8 @@ pub unsafe extern "C" fn rkvp_phone_live_begin(
         if out_live.is_null() {
             return Err(Failure::malformed("argument"));
         }
+        // Before the sign-in, so that a drop meanwhile ends this wait too.
+        let stop = Arc::clone(waits().get_or_insert_with(Arc::default));
         // SAFETY: the caller promises a NUL-terminated string valid for the call.
         let raw = unsafe { text(request_json) }?;
         let mark = if mark.is_null() {
@@ -250,7 +269,7 @@ pub unsafe extern "C" fn rkvp_phone_live_begin(
         let wait: LiveWait = phone::server_for(&input.origin, &input.account, &device_seeds)?
             .live_wait(mark)
             .ok_or_else(|| Failure::new("offline", "the server did not answer"))?;
-        let handle = Box::into_raw(Box::new(wait)).cast::<RkvpLive>();
+        let handle = Box::into_raw(Box::new(Waiting { wait, stop })).cast::<RkvpLive>();
         // SAFETY: not null (checked above) and writable by the caller's promise.
         unsafe { out_live.write(handle) };
         Ok(())
@@ -274,8 +293,8 @@ pub unsafe extern "C" fn rkvp_phone_live_wait(live: *mut RkvpLive, out: *mut Rkv
             return Err(Failure::malformed("argument"));
         }
         // SAFETY: made by `Box::into_raw` in `rkvp_phone_live_begin` and given up by the caller.
-        let wait = unsafe { Box::from_raw(live.cast::<LiveWait>()) };
-        let answer = match wait(Arc::default()) {
+        let Waiting { wait, stop } = *unsafe { Box::from_raw(live.cast::<Waiting>()) };
+        let answer = match wait(stop) {
             Live::Mark(mark) => json!({ "mark": mark }),
             Live::Unserved => json!({ "unserved": true }),
             Live::Failed => return Err(Failure::new("offline", "the server did not answer")),

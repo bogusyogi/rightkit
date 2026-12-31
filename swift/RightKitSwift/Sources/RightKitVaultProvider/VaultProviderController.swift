@@ -389,10 +389,13 @@ open class VaultProviderController: ASCredentialProviderViewController {
     /// `show` gets the vault's list once other devices' changes are in it, if the list on screen is still waiting.
     private func whenNewer(_ asked: UInt64, _ show: @escaping (VaultIdentities) -> Void) {
         guard let environment, let sync = environment.vaultSync else { return }
+        let identities = environment.identitySync
+        let ticket = identities?.generation.current ?? 0
+        let signedIn = sync.signedInCheck()
         Task { @MainActor [weak self] in
-            guard let listing = await sync.newer() else { return }
-            await environment.identitySync?.remember(IdentityRecord.records(from: listing))
-            guard let self, self.requestNumber == asked, self.listOpen else { return }
+            guard let listing = await sync.newer(), let self, self.requestNumber == asked else { return }
+            await identities?.remember(IdentityRecord.records(from: listing), since: ticket, while: signedIn)
+            guard self.requestNumber == asked, self.listOpen else { return }
             show(listing)
         }
     }
@@ -448,7 +451,9 @@ open class VaultProviderController: ASCredentialProviderViewController {
     }
 
     private func remember(_ record: IdentityRecord) async {
-        await environment?.identitySync?.remember([record])
+        guard let identities = environment?.identitySync else { return }
+        await identities.remember([record], since: identities.generation.current,
+                                  while: environment?.vaultSync?.signedInCheck() ?? { true })
     }
 
     // MARK: One-time codes and text

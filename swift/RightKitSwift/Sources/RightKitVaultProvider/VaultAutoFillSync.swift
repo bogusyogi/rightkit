@@ -35,6 +35,7 @@ public final class VaultAutoFillSync: @unchecked Sendable {
     private let lock = NSLock()
     private var held: Data?
     private var preparing: Task<Void, Never>?
+    private var fetching: Task<VaultIdentities?, Never>?
 
     /// `shared` is the App Group's store, where the app's `VaultPhoneSync` keeps the address.
     public init(library: any PhoneVaultLibrary, vaultURL: URL, deviceKeys: any VaultDeviceKeyPersistence,
@@ -72,6 +73,8 @@ public final class VaultAutoFillSync: @unchecked Sendable {
             VaultSensitiveBytes.zeroizeOptional(&held)
             preparing?.cancel()
             preparing = nil
+            fetching?.cancel()
+            fetching = nil
         }
         library.dropPreparedPhoneSync()
     }
@@ -81,12 +84,30 @@ public final class VaultAutoFillSync: @unchecked Sendable {
     /// One pass, then the vault's list as it is now. nil when there was no key, no address or no answer.
     func newer() async -> VaultIdentities? {
         await lock.withLock { preparing }?.value
-        return await Task.detached(priority: .userInitiated) { [self] () -> VaultIdentities? in
+        let fetch = Task.detached(priority: .userInitiated) { [self] () -> VaultIdentities? in
             guard var key = heldKey() else { return nil }
             defer { VaultSensitiveBytes.zeroize(&key) }
-            guard pass(key) else { return nil }
+            // `drop` ends it: a request that is over reads nothing more.
+            guard pass(key), !Task.isCancelled else { return nil }
             return try? Self.listing(library, path: vaultURL.path, key: key)
-        }.value
+        }
+        // Without the key the request is over, and its `drop` came before there was something to end.
+        let over = lock.withLock { () -> Bool in
+            fetching = fetch
+            return held == nil
+        }
+        if over { fetch.cancel() }
+        let listing = await fetch.value
+        return fetch.isCancelled ? nil : listing
+    }
+
+    /// Whether the account that is on this device now is still on it when asked later. A sign-out removes the address first.
+    func signedInCheck() -> @Sendable () -> Bool {
+        let address = VaultSyncAddress.read(shared)
+        return { [self] in
+            address != nil && VaultSyncAddress.read(shared) == address
+                && FileManager.default.fileExists(atPath: vaultURL.path)
+        }
     }
 
     /// Sends what this request wrote. The system may end the extension once it has its answer, so this asks for the time

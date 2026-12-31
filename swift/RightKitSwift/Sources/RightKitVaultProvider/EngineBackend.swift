@@ -237,7 +237,14 @@ public struct FallbackBackend: MasterPasswordBackend {
 
     public func signInChoices(forServiceURLs serviceURLs: [String], rpID: String,
                               allowed: [Data]) async throws -> VaultSignInChoices {
-        try await fallback.signInChoices(forServiceURLs: serviceURLs, rpID: rpID, allowed: allowed)
+        // The vault copy first, unlike the calls around it: the engine has no call that lists passkeys, so its answer would
+        // leave them out. Without a copy its passwords are what there is to offer.
+        do {
+            return try await fallback.signInChoices(forServiceURLs: serviceURLs, rpID: rpID, allowed: allowed)
+        } catch let error as ProviderError where error.allowsFallback || error == .needsApp(.notEnrolled) {
+            try Task.checkCancellation()
+            return try await primary.signInChoices(forServiceURLs: serviceURLs, rpID: rpID, allowed: allowed)
+        }
     }
 
     public func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {

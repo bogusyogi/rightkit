@@ -256,7 +256,7 @@ int32_t rkvp_phone_install(const char *request_json, const uint8_t *root_key, si
 int32_t rkvp_phone_sync(const char *request_json, const uint8_t *root_key, size_t root_key_len, RkvpBuffer *out);
 // The same request, before the person is verified: signs in and downloads what is new for the next rkvp_phone_sync.
 // `autofill: true` in either is the AutoFill extension's pass.
-// NULL drops what it holds.
+// NULL drops what it holds and ends the waits below.
 int32_t rkvp_phone_prepare(const char *request_json);
 // Another device's change. begin signs in (mark: NULL first, then the last answer's); zero the request after it. wait
 // takes up to half a minute, frees the handle and answers {mark} or {unserved: true}. Never on the main thread.
