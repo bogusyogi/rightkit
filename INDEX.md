@@ -409,7 +409,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/agent-ui-core` | npm | 0.2.1 | 0.2.0 | not yet published |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
 | `@rightkit/agent-ui-hooks` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
 | `@rightkit/agent-ui-settings` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-settings | Settings panes for coding-agent UIs. |
-| `@rightkit/agent-ui-web` | npm | 0.2.1 | 0.2.1 | ok |  | agent-ui-web | Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens. |
+| `@rightkit/agent-ui-web` | npm | 0.2.2 | 0.2.1 | not yet published |  | agent-ui-web | Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens. |
 | `@rightkit/agent-ui-workbench` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-workbench | Workbench and runtime panels for coding-agent UIs. |
 | `@rightkit/app-update` | npm | 0.4.14 | 0.4.14 | ok |  | update-policy | Shared runtime update policy helper for Right Suite Tauri apps. |
 | `@rightkit/blender-worker` | npm | 0.1.3 | 0.1.3 | ok |  | blender-render-worker | Blender render worker (Python): job protocol, scene authoring, product review and look development, shipped as source for a host to install. |

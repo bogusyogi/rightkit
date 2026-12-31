@@ -2,6 +2,7 @@
 
 ## 0.2.1
 
+- The protocol event union recognizes the harness replay event `assistantStepRecorded`.
 - Follow daemon request schemas into the crates that mount their routes. The route reader also checks the same source files in a RightKit workspace.
 
 ## 0.2.0
