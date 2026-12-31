@@ -1,4 +1,4 @@
-use crate::api::{lock_recover, DaemonState};
+use crate::api::{lock_recover, AutomationCtx};
 use rightkit_agent_engine_protocol::{ScheduleRunEvent, TranscriptMessage};
 use rightkit_agent_engine_runtime_middleware::{MiddlewarePhase, RuntimeSpan};
 use rightkit_agent_recipes::{render_recipe, RecipeRun, RecipeRunStatus};
@@ -25,7 +25,7 @@ use super::time::{current_epoch_millis, current_epoch_minute};
 /// Execute one bot request with profile metadata supplied by its versioned
 /// workflow definition. No schedule row is required for manual bot runs.
 pub(crate) async fn fire_bot_once(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
     profile: crate::api_schedules::BotProfileV1,

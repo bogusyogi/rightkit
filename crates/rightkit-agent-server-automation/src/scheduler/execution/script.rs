@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn fire_script_only_schedule(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
     session_id: &str,

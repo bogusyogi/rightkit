@@ -2,7 +2,7 @@ pub use super::{
     BotProfileV1, BotTriggerBinding, BrowserPolicy, MisfirePolicy, ScheduleKind,
     ScheduleLifecycleState,
 };
-use crate::api::{require_license_feature, DaemonState};
+use crate::api::{require_license_feature, AutomationCtx};
 use crate::api_permissions::enforce_trusted_source_authority;
 use crate::scheduler::{DeliveryTarget, ScheduleEntry};
 use axum::{

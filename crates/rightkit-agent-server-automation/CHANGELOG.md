@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: routes, the scheduler and the workflow dispatcher take `ctx::AutomationCtx` in place of the daemon state.
+
 ## 0.1.3
 
 - Webhooks: a body that was accepted once is not accepted again under another delivery id. A generic sender that repeats a body signs the whole delivery with the `signature-v2` and `timestamp` headers. The replay window is counted per trigger, so one sender cannot fill it for all.

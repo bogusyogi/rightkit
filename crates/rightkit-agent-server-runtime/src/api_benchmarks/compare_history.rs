@@ -23,7 +23,7 @@ pub struct CompareRequest {
 /// two agent roles running a task. The outputs are returned blinded (labelled A/B/…
 /// with identities withheld) so the operator can judge without bias.
 pub(super) async fn run_compare_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(body): Json<CompareRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -70,7 +70,7 @@ pub(super) fn keep_comparison(
 
 /// Legacy model-based blind comparison using OpenRouter.
 pub(super) async fn run_model_compare(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     body: CompareRequest,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let prompt = body.prompt.ok_or(StatusCode::BAD_REQUEST)?;
@@ -116,11 +116,9 @@ pub(super) async fn run_model_compare(
 
 /// Agent-based blind comparison: run two agent roles on the same task and compare results.
 pub(super) async fn run_agent_compare(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     body: CompareRequest,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    use rightkit_agent_coding_tools::SubagentSpawner;
-
     let task = body.task.ok_or(StatusCode::BAD_REQUEST)?;
     let variant_a = body.variant_a.ok_or(StatusCode::BAD_REQUEST)?;
     let variant_b = body.variant_b.ok_or(StatusCode::BAD_REQUEST)?;
@@ -197,7 +195,7 @@ pub struct JudgeRequest {
 /// Record the winning label for a comparison, reveal the field, and feed the
 /// pick to the audit log as model-selection evidence.
 pub(super) async fn judge_compare_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(body): Json<JudgeRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -246,14 +244,14 @@ pub(super) fn bounded_benchmark_output(text: impl Into<String>) -> String {
 }
 
 pub(crate) async fn record_benchmark_history(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     report: &rightkit_agent_orchestration::coding::BenchmarkReport,
 ) -> Result<(), String> {
     record_benchmark_history_with_detail(state, report, None).await
 }
 
 pub(super) async fn record_benchmark_history_with_detail(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     report: &rightkit_agent_orchestration::coding::BenchmarkReport,
     detail: Option<rightkit_agent_engine_storage::BenchmarkDetail>,
 ) -> Result<(), String> {

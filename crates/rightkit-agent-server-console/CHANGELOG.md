@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Calls session and worktree handlers with their own contexts. Requires `rightkit-agent-server-commands` 0.1.2.
+
 ## 0.1.3
 
 - Requires `rightkit-agent-server-extensions` 0.2.0 and `-runtime` 0.2.0.

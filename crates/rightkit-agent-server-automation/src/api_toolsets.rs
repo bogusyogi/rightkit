@@ -8,9 +8,9 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
-use crate::api::DaemonState;
+use crate::api::AutomationCtx;
 
-pub fn toolset_routes() -> Router<DaemonState> {
+pub fn toolset_routes() -> Router<AutomationCtx> {
     Router::new()
         .route("/toolsets", get(list_toolsets_handler))
         .route("/toolsets/gateways", get(list_toolset_gateways_handler))

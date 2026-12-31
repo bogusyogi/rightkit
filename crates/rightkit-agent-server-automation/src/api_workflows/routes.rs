@@ -47,7 +47,7 @@ use rightkit_workflow::control_plane::{
     trigger::DstResolutionPolicy,
 };
 
-use crate::api::DaemonState;
+use crate::api::AutomationCtx;
 use crate::workflow::admission::{occurrence_policy, trigger_run_admission, unique_suffix};
 
 use super::error::WorkflowApiError;

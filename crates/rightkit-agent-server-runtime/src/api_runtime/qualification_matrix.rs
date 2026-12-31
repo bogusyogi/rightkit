@@ -98,7 +98,7 @@ pub(super) fn qualification_outcome(
 
 pub(super) async fn post_qualification_matrix_run(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Json(body): Json<QualificationMatrixRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;

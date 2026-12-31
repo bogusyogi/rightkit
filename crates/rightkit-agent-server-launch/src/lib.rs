@@ -8,6 +8,7 @@ use rightkit_agent_server_tools::session_tool_catalog;
 pub mod accounts;
 pub mod defaults;
 pub mod execution;
+pub mod plugin_middleware;
 pub mod prompt;
 pub mod session_config;
 pub mod skills;

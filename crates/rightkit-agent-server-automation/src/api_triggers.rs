@@ -21,7 +21,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use crate::api::{now_iso, now_millis, DaemonState, SessionRuntimeOptions};
+use crate::api::{now_iso, now_millis, AutomationCtx, SessionRuntimeOptions};
 use crate::api_permissions::enforce_trusted_source_authority;
 
 const MAX_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
@@ -42,7 +42,7 @@ fn trigger_store_lock() -> &'static Mutex<()> {
     TRIGGER_STORE_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-pub fn trigger_routes() -> Router<DaemonState> {
+pub fn trigger_routes() -> Router<AutomationCtx> {
     Router::new()
         .route("/triggers", get(list_triggers).post(create_trigger))
         .route("/triggers/audit", get(list_trigger_audit))
@@ -188,7 +188,7 @@ fn default_enabled() -> bool {
 }
 
 async fn list_triggers(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
@@ -205,7 +205,7 @@ async fn list_triggers(
 }
 
 async fn list_trigger_audit(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
@@ -217,7 +217,7 @@ async fn list_trigger_audit(
 }
 
 async fn create_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Json(request): Json<CreateTriggerRequest>,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
@@ -268,7 +268,7 @@ async fn create_trigger(
 }
 
 async fn patch_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(request): Json<PatchTriggerRequest>,
@@ -314,7 +314,7 @@ async fn patch_trigger(
 }
 
 async fn delete_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
@@ -338,7 +338,7 @@ async fn delete_trigger(
 }
 
 async fn deliver_github_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     body: Bytes,
@@ -347,7 +347,7 @@ async fn deliver_github_trigger(
 }
 
 async fn deliver_generic_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     body: Bytes,
@@ -356,7 +356,7 @@ async fn deliver_generic_trigger(
 }
 
 async fn deliver_trigger(
-    state: DaemonState,
+    state: AutomationCtx,
     trigger_id: String,
     provider: TriggerProvider,
     headers: HeaderMap,
@@ -666,6 +666,7 @@ async fn deliver_trigger(
     let event = validated_event_name(&headers, provider);
     let prompt = webhook_session_prompt(&entry, provider, &delivery_id, event.as_deref(), &payload);
     if state
+        .control
         .submit_text_with_trust(
             &session_id,
             &prompt,
@@ -707,7 +708,7 @@ async fn deliver_trigger(
 }
 
 fn reserve_delivery(
-    state: &DaemonState,
+    state: &AutomationCtx,
     trigger_id: &str,
     provider: TriggerProvider,
     delivery_id: &str,
@@ -802,7 +803,7 @@ fn trigger_now_millis() -> u64 {
 /// Whether workflow trigger admission runs in shadow mode: workflows are enabled for this process
 /// and `<PREFIX>_WORKFLOW_TRIGGER_SHADOW` is `1` or `true`. With workflows off the variable is
 /// never read.
-fn workflow_trigger_shadow_mode(state: &DaemonState) -> bool {
+fn workflow_trigger_shadow_mode(state: &AutomationCtx) -> bool {
     if !state.workflows_feature.is_enabled() {
         return false;
     }
@@ -819,7 +820,7 @@ fn prune_expired_receipts(receipts: &mut Vec<DeliveryReceipt>, now_millis: u64) 
 }
 
 fn finish_delivery(
-    state: &DaemonState,
+    state: &AutomationCtx,
     trigger_id: &str,
     provider: TriggerProvider,
     delivery_id: &str,
@@ -868,7 +869,7 @@ fn finish_delivery(
     );
 }
 
-fn record_delivery_audit(state: &DaemonState, row: DeliveryAuditRow) {
+fn record_delivery_audit(state: &AutomationCtx, row: DeliveryAuditRow) {
     let summary = format!(
         "provider={} delivery_id={} outcome={} reason={}{}",
         row.provider.label(),
@@ -948,7 +949,7 @@ fn trigger_json(entry: &StoredTrigger) -> Value {
     })
 }
 
-fn trigger_store_path(state: &DaemonState) -> Result<PathBuf, String> {
+fn trigger_store_path(state: &AutomationCtx) -> Result<PathBuf, String> {
     if !state.database_path.trim().is_empty() {
         let db = PathBuf::from(state.database_path.trim());
         return Ok(db
@@ -966,7 +967,7 @@ fn trigger_store_path(state: &DaemonState) -> Result<PathBuf, String> {
         })
 }
 
-fn load_trigger_store(state: &DaemonState) -> Result<TriggerStore, String> {
+fn load_trigger_store(state: &AutomationCtx) -> Result<TriggerStore, String> {
     let path = trigger_store_path(state)?;
     if !path.exists() {
         return Ok(TriggerStore::default());
@@ -976,7 +977,7 @@ fn load_trigger_store(state: &DaemonState) -> Result<TriggerStore, String> {
     serde_json::from_str(&raw).map_err(|error| format!("invalid trigger store: {error}"))
 }
 
-fn save_trigger_store(state: &DaemonState, store: &TriggerStore) -> Result<(), String> {
+fn save_trigger_store(state: &AutomationCtx, store: &TriggerStore) -> Result<(), String> {
     let raw = serde_json::to_string_pretty(store)
         .map_err(|error| format!("failed to serialize trigger store: {error}"))?;
     let path = trigger_store_path(state)?;
@@ -1406,7 +1407,7 @@ mod replay_tests {
         }
     }
 
-    fn reserve(state: &DaemonState, trigger: &str, id: &str, body: Option<&str>) -> StatusCode {
+    fn reserve(state: &AutomationCtx, trigger: &str, id: &str, body: Option<&str>) -> StatusCode {
         reserve_delivery(
             state,
             trigger,
@@ -1421,7 +1422,7 @@ mod replay_tests {
 
     #[test]
     fn a_signed_body_is_accepted_once_whatever_id_it_comes_with() {
-        let state = crate::scratch_state::scratch_daemon();
+        let state = crate::scratch_ctx();
         let trigger = "replay-body";
         assert_eq!(
             reserve(&state, trigger, "one", Some("sha256:a")),
@@ -1457,7 +1458,7 @@ mod replay_tests {
 
     #[test]
     fn a_delivery_that_ran_nothing_may_be_sent_again() {
-        let state = crate::scratch_state::scratch_daemon();
+        let state = crate::scratch_ctx();
         for (outcome, again) in [
             ("rejected", StatusCode::OK),
             ("accepted", StatusCode::CONFLICT),
@@ -1479,7 +1480,7 @@ mod replay_tests {
 
     #[test]
     fn one_full_trigger_does_not_stop_another() {
-        let state = crate::scratch_state::scratch_daemon();
+        let state = crate::scratch_ctx();
         {
             let _guard = trigger_store_lock().lock().unwrap();
             let mut store = load_trigger_store(&state).unwrap();

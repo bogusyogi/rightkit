@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn render_recipe_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Json(body): Json<RenderRecipeRequest>,
 ) -> Result<Json<RenderedRecipe>, RecipeApiError> {
     let recipe = resolve_recipe(&state, body.recipe_id.as_deref(), body.recipe)?;
@@ -11,7 +11,7 @@ pub(super) async fn render_recipe_handler(
 }
 
 pub(super) async fn run_recipe_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<RunRecipeRequest>,
@@ -37,6 +37,7 @@ pub(super) async fn run_recipe_handler(
         clean_optional_recipe_schedule_string(rendered.settings.execution_backend.as_deref());
     let session_id = format!("recipe-run-{}", now_millis());
     let live = state
+        .control
         .create_recipe_session_with_toolset_policy(
             &session_id,
             &workspace_root,
@@ -188,14 +189,14 @@ pub(super) fn recipe_run_artifact(
 }
 
 pub(super) async fn list_recipe_runs_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Json<Vec<RecipeRun>> {
     Json(lock_recover(&state.recipes, "state.recipes").runs(&id))
 }
 
 pub(super) async fn create_recipe_deeplink_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Json(body): Json<CreateRecipeDeeplinkRequest>,
 ) -> Result<Json<RecipeDeeplink>, RecipeApiError> {
@@ -217,7 +218,7 @@ pub(super) async fn create_recipe_deeplink_handler(
 }
 
 pub(super) async fn parse_recipe_deeplink_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Json(body): Json<ParseRecipeDeeplinkRequest>,
 ) -> Result<Json<RecipeDeeplink>, RecipeApiError> {
     let link = parse_recipe_deeplink(&body.url)
@@ -234,7 +235,7 @@ pub(super) async fn parse_recipe_deeplink_handler(
 }
 
 pub(super) async fn schedule_recipe_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ScheduleRecipeRequest>,

@@ -20,7 +20,7 @@ pub(crate) fn take_transient_bot_run(id: &str) -> Option<(ScheduleEntry, BotProf
         .remove(id)
 }
 
-pub fn schedule_routes() -> Router<DaemonState> {
+pub fn schedule_routes() -> Router<AutomationCtx> {
     Router::new()
         .route(
             "/schedules",
@@ -53,7 +53,7 @@ pub fn schedule_routes() -> Router<DaemonState> {
 }
 
 pub(super) async fn admit_schedule_event_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -226,7 +226,7 @@ pub(super) fn bot_content_hash(profile: &BotProfileV1) -> Result<String, StatusC
 }
 
 pub(super) async fn read_bot_profile(
-    state: &DaemonState,
+    state: &AutomationCtx,
     id: &str,
 ) -> Result<BotProfileV1, StatusCode> {
     let storage = state
@@ -250,7 +250,7 @@ pub(super) async fn read_bot_profile(
 }
 
 pub(super) async fn write_bot_profile(
-    state: &DaemonState,
+    state: &AutomationCtx,
     profile: &BotProfileV1,
 ) -> Result<BotProfileV1, StatusCode> {
     profile.validate().map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -305,7 +305,7 @@ pub(super) async fn write_bot_profile(
 }
 
 pub(super) async fn list_bots_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Result<Json<Value>, StatusCode> {
     let storage = state
         .storage
@@ -323,14 +323,14 @@ pub(super) async fn list_bots_handler(
 }
 
 pub(super) async fn show_bot_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<BotProfileV1>, StatusCode> {
     Ok(Json(read_bot_profile(&state, &id).await?))
 }
 
 pub(super) async fn update_bot_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -402,7 +402,7 @@ pub(super) fn bot_trigger_spec(
 }
 
 pub(super) async fn remove_bot_trigger_schedules(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &FsPath,
     bot_id: &str,
 ) -> Result<(), StatusCode> {
@@ -439,7 +439,7 @@ pub(super) fn bot_schedule_ids(records: &Map<String, Value>, bot_id: &str) -> Ve
 }
 
 pub(super) async fn sync_bot_trigger_schedules(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &FsPath,
     profile: &BotProfileV1,
 ) -> Result<(), StatusCode> {
@@ -529,7 +529,7 @@ pub(super) async fn sync_bot_trigger_schedules(
 }
 
 pub(super) async fn create_bot_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Query(q): Query<ScheduleWorkspaceQuery>,
     Json(profile): Json<BotProfileV1>,
@@ -546,7 +546,7 @@ pub(super) async fn create_bot_handler(
 }
 
 pub(super) async fn delete_bot_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -582,7 +582,7 @@ pub(super) async fn delete_bot_handler(
 }
 
 pub(super) async fn import_bot_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<(StatusCode, Json<BotProfileV1>), StatusCode> {
@@ -615,7 +615,7 @@ pub(super) async fn import_bot_handler(
 }
 
 pub(super) async fn export_bot_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let profile = read_bot_profile(&state, &id).await?;
@@ -643,7 +643,7 @@ pub(super) async fn export_bot_handler(
 }
 
 pub(super) async fn run_bot_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,

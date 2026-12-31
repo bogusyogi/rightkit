@@ -17,11 +17,21 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
 
-use crate::api::{lock_recover, now_iso, now_millis, DaemonState};
+use crate::api::{lock_recover, now_iso, now_millis};
+use rightkit_agent_server_state::session_control::SessionControl;
+
+/// What the spec routes hold: the spec store and its file, and the handle that starts the
+/// session implementing a spec.
+#[derive(Clone)]
+pub struct SpecsCtx {
+    pub specs: std::sync::Arc<std::sync::Mutex<rightkit_evidence::SpecStore>>,
+    pub spec_store_path: Option<std::path::PathBuf>,
+    pub control: SessionControl,
+}
 use crate::api_permissions::enforce_trusted_source_authority;
 pub use crate::api_stores::{load_spec_store, write_spec_store};
 
-pub fn spec_routes() -> Router<DaemonState> {
+pub fn spec_routes() -> Router<SpecsCtx> {
     Router::new()
         .route("/specs", get(list_specs_handler).post(create_spec_handler))
         .route(
@@ -42,7 +52,7 @@ pub fn spec_routes() -> Router<DaemonState> {
 }
 
 pub(crate) fn persist_spec_store(
-    state: &DaemonState,
+    state: &SpecsCtx,
     store: &rightkit_evidence::SpecStore,
 ) -> Result<(), SpecError> {
     let Some(path) = state.spec_store_path.as_deref() else {

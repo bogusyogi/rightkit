@@ -1,4 +1,4 @@
-use crate::api::{lock_recover, DaemonState};
+use crate::api::{lock_recover, SessionRoutesCtx};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -90,7 +90,7 @@ pub struct ResolveElicitation {
 }
 
 pub async fn resolve_elicitation(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ResolveElicitation>,

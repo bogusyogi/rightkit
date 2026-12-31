@@ -15,7 +15,7 @@ use rightkit_agent_config::accounts::{account_kind_of, AccountKind, AccountStore
 use super::*;
 
 pub(crate) async fn start_driver(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<StartDriverRequest>,
@@ -398,7 +398,7 @@ impl Drop for PromptTurn {
 }
 
 pub(crate) async fn prompt_driver(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<DriverPromptRequest>,
@@ -496,7 +496,7 @@ pub(crate) async fn prompt_driver(
 }
 
 pub(crate) async fn interrupt_driver(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<DriverInterruptRequest>,
@@ -529,7 +529,7 @@ pub(crate) async fn interrupt_driver(
 }
 
 pub(crate) async fn resume_driver(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<DriverBindingRequest>,
@@ -561,7 +561,7 @@ pub(crate) async fn resume_driver(
 }
 
 pub(crate) async fn stop_driver(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<DriverBindingRequest>,
@@ -681,7 +681,7 @@ pub(crate) fn driver_rate_limit_state(
 }
 
 pub(crate) async fn driver_status(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let storage = state
@@ -857,7 +857,7 @@ pub(crate) fn driver_models_error(
 }
 
 pub(crate) async fn authorize_binding_request(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     binding_id: &str,
     headers: &HeaderMap,
@@ -882,7 +882,7 @@ pub(crate) async fn authorize_binding_request(
 }
 
 pub(crate) fn spawn_driver_event_consumer(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     binding: rightkit_agent_engine_storage::DriverBindingRow,
     mut events: crate::driver_host_runtime::DriverEventReceiver,
 ) {
@@ -987,7 +987,7 @@ pub(crate) fn spawn_driver_event_consumer(
 /// Route one Claude `can_use_tool` request through the approval flow and write the answer back.
 /// A request the CLI withdraws gets its card closed and no answer.
 pub(super) async fn answer_can_use_tool_request(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     binding_id: &str,
     session_id: &str,
     id: Value,
@@ -1045,7 +1045,7 @@ fn close_approval_card(
 /// both launch paths can call it: the driver routes through `apply_normalized_driver_event`,
 /// and the agent-runtime routes through the bridge's event tap (`ensure_runtime_session_events`).
 pub(crate) fn publish_driver_event_to_session(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     binding_id: &str,
     session_id: &str,
     live: &crate::api::LiveSession,
@@ -1192,7 +1192,7 @@ pub(crate) fn publish_driver_event_to_session(
 /// Send the agent-runtime path's driver events to the chats they belong to. That path's events
 /// were only read by the executor to work out the final answer, so nothing reached the chat's
 /// event stream: a desktop chat on Claude Code showed the question and no reply. Installed once.
-pub(crate) fn ensure_runtime_session_events(state: &DaemonState) {
+pub(crate) fn ensure_runtime_session_events(state: &SessionRoutesCtx) {
     let Some(bridge) = state.cli_bridge.as_ref() else {
         return;
     };
@@ -1254,11 +1254,15 @@ fn ends_turn(kind: &NormalizedEventKind) -> bool {
     )
 }
 
-pub(crate) async fn mark_driver_failed(state: &DaemonState, binding_id: &str) {
+pub(crate) async fn mark_driver_failed(state: &SessionRoutesCtx, binding_id: &str) {
     mark_driver_lifecycle(state, binding_id, "failed").await;
 }
 
-pub(crate) async fn mark_driver_lifecycle(state: &DaemonState, binding_id: &str, lifecycle: &str) {
+pub(crate) async fn mark_driver_lifecycle(
+    state: &SessionRoutesCtx,
+    binding_id: &str,
+    lifecycle: &str,
+) {
     let Some(storage) = state.storage.as_ref() else {
         return;
     };
@@ -1278,7 +1282,7 @@ pub(crate) async fn mark_driver_lifecycle(state: &DaemonState, binding_id: &str,
 }
 
 pub(crate) async fn apply_normalized_driver_event(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     binding_id: &str,
     session_id: &str,
     event: NormalizedEvent,
@@ -1566,7 +1570,7 @@ pub(crate) fn driver_status_after_event(
     }
 }
 
-pub(crate) fn publish_driver_failure(state: &DaemonState, session_id: &str, error: String) {
+pub(crate) fn publish_driver_failure(state: &SessionRoutesCtx, session_id: &str, error: String) {
     let Some(live) = state.get_session(session_id) else {
         return;
     };
@@ -1651,7 +1655,7 @@ fn turn_failure_hint(reason: &rightkit_agents::TurnFailureReason) -> String {
 }
 
 pub(crate) fn publish_verification_result(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     result: &ToolResult,
 ) {

@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn list_specs_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     Query(query): Query<ListSpecsQuery>,
 ) -> Json<Vec<FeatureSpec>> {
     let store = lock_recover(&state.specs, "state.specs");
@@ -9,7 +9,7 @@ pub(super) async fn list_specs_handler(
 }
 
 pub(super) async fn create_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Json(body): Json<CreateSpecRequest>,
 ) -> Result<(StatusCode, Json<FeatureSpec>), SpecError> {
@@ -69,7 +69,7 @@ pub(super) async fn create_spec_handler(
 }
 
 pub(super) async fn get_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<SpecEnvelope>, SpecError> {
     let store = lock_recover(&state.specs, "state.specs");
@@ -81,7 +81,7 @@ pub(super) async fn get_spec_handler(
 }
 
 pub(super) async fn patch_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<PatchSpecRequest>,
@@ -159,7 +159,7 @@ pub(super) async fn patch_spec_handler(
 }
 
 pub(super) async fn clarify_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<SpecClarifyResponse>, SpecError> {
     let store = lock_recover(&state.specs, "state.specs");
@@ -208,7 +208,7 @@ pub(super) async fn clarify_spec_handler(
 }
 
 pub(super) async fn plan_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<PlanSpecRequest>,
@@ -266,7 +266,7 @@ pub(super) async fn plan_spec_handler(
 }
 
 pub(super) async fn add_spec_tasks_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<AddTasksRequest>,
@@ -316,7 +316,7 @@ pub(super) async fn add_spec_tasks_handler(
 }
 
 pub(super) async fn list_constitution_decisions_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ConstitutionDecision>>, SpecError> {
     let store = lock_recover(&state.specs, "state.specs");
@@ -327,7 +327,7 @@ pub(super) async fn list_constitution_decisions_handler(
 }
 
 pub(super) async fn record_constitution_decision_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<ConstitutionDecisionRequest>,

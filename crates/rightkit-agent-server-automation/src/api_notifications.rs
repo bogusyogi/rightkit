@@ -15,10 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
-use crate::api::DaemonState;
+use crate::api::AutomationCtx;
 use crate::api_permissions::enforce_trusted_source_authority;
 
-pub fn notification_routes() -> Router<DaemonState> {
+pub fn notification_routes() -> Router<AutomationCtx> {
     Router::new()
         .route("/notifications", get(list_notifications_handler))
         .route(

@@ -24,7 +24,7 @@
 //!   `GET /sessions/{id}/delegation` answers with explicit uncertainty until the result schema is
 //!   agreed; it never reports a terminal status it did not read.
 
-use crate::api::{now_iso, CreateSession, DaemonState, PostMessage};
+use crate::api::{now_iso, CreateSession, PostMessage, SessionRoutesCtx};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -139,7 +139,7 @@ fn status_of(error: &CreateSessionError) -> StatusCode {
 
 /// `POST /delegations/coding`.
 pub(crate) async fn start_delegated_coding(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     headers: HeaderMap,
     Json(body): Json<DelegationRequest>,
 ) -> Result<Json<serde_json::Value>, DelegationRefusal> {
@@ -251,7 +251,7 @@ pub(crate) async fn start_delegated_coding(
 /// Creates the delegated session (or finds the one an earlier partial attempt made) and posts the
 /// intent as its first message, once. Returns the durable receipt.
 async fn start_session_once(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     headers: HeaderMap,
     body: DelegationRequest,
     workspace_root: String,
@@ -340,7 +340,7 @@ async fn start_session_once(
 /// receipt wait on the result schema of Pulse P5; until then each is explicitly unknown, never
 /// guessed from a session that merely stopped talking.
 pub(crate) async fn get_delegation_result(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, DelegationRefusal> {
     if !delegation() {
@@ -401,7 +401,7 @@ mod delegated_rule_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stored_allow_does_not_apply_to_a_delegated_session() {
-        let mut state = crate::scratch_state::scratch_daemon();
+        let mut daemon = crate::scratch_state::scratch_daemon();
         let dir = tempfile::tempdir().unwrap();
         let rules = dir.path().join("rules.json");
         std::fs::write(
@@ -409,7 +409,8 @@ mod delegated_rule_tests {
             r#"{"user":[{"pattern":"write_file","effect":"allow"}],"projects":{}}"#,
         )
         .unwrap();
-        state.permission_rule_store_path = rules;
+        daemon.permission_rule_store_path = rules;
+        let state = crate::ctx_of(&daemon);
         let decision = |id: &str| {
             let live = state.create_session_with_options(
                 id,

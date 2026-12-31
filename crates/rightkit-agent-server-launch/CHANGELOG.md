@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Add `plugin_middleware::sync_plugin_middleware` (moved from `rightkit-agent-server-state`).
+
 ## 0.1.3
 
 - Add `accounts`: the account list, account selection and the account of a new session (moved from `rightkit-agent-server-extensions`).

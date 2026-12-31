@@ -14,13 +14,13 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::items_after_test_module)]
 
-use crate::api::DaemonState;
+use crate::api::AutomationCtx;
 pub use crate::workflow::state::{Ed25519PackageVerifier, WorkflowApiState};
 use axum::Router;
 
 /// Build the full v1 axum router for the workflow control plane.
 ///
-/// The returned `Router` is typed with [`DaemonState`] (the daemon's shared
+/// The returned `Router` is typed with [`AutomationCtx`] (the daemon's shared
 /// state). Handlers reach the workflow per-router state via
 /// `state.workflow_api_state`, and the daemon's [`crate::api_router`]
 /// mounts the router through the same `merge` seam as every other surface.
@@ -36,6 +36,6 @@ use axum::Router;
 ///
 /// This is the single seam the daemon uses to mount the surface into the
 /// main router; the handler bodies live in [`crate::api_workflows::routes`].
-pub fn build_router() -> Router<DaemonState> {
+pub fn build_router() -> Router<AutomationCtx> {
     crate::api_workflows::routes::router()
 }

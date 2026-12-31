@@ -3,13 +3,13 @@ use super::*;
 pub(super) const RECIPE_FILE_LIMIT: usize = 512 * 1024;
 
 pub(super) async fn list_recipes_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Json<Vec<InstalledRecipe>> {
     Json(lock_recover(&state.recipes, "state.recipes").list())
 }
 
 pub(super) async fn install_recipe_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Json(body): Json<InstallRecipeRequest>,
 ) -> Result<(StatusCode, Json<InstalledRecipe>), RecipeApiError> {
@@ -24,7 +24,7 @@ pub(super) async fn install_recipe_handler(
 }
 
 pub(super) async fn install_recipe_file_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Json(body): Json<InstallRecipeFileRequest>,
 ) -> Result<(StatusCode, Json<InstalledRecipe>), RecipeApiError> {
@@ -68,7 +68,7 @@ pub(super) async fn install_recipe_file_handler(
 }
 
 pub(super) async fn install_recipe_url_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Json(body): Json<InstallRecipeUrlRequest>,
 ) -> Result<(StatusCode, Json<InstalledRecipe>), RecipeApiError> {
@@ -120,7 +120,7 @@ pub(super) async fn install_recipe_url_handler(
 }
 
 pub(super) async fn validate_recipe_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Json(body): Json<ValidateRecipeRequest>,
 ) -> Json<rightkit_agent_recipes::RecipeValidationRun> {
     let catalog = recipe_validation_catalog(&state, &body.recipe);
@@ -133,7 +133,7 @@ pub(super) async fn validate_recipe_handler(
 }
 
 pub(super) fn install_recipe_document(
-    state: &DaemonState,
+    state: &AutomationCtx,
     recipe: Recipe,
     source: RecipeSource,
     source_uri: Option<String>,
@@ -295,7 +295,7 @@ pub(super) fn normalized_recipe_github_raw_url(url: &url::Url) -> Result<url::Ur
 }
 
 pub(super) fn recipe_validation_catalog(
-    state: &DaemonState,
+    state: &AutomationCtx,
     recipe: &Recipe,
 ) -> BTreeMap<String, Recipe> {
     let mut catalog = state

@@ -24,8 +24,6 @@ use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::api::DaemonState;
-
 pub use rightkit_agent_server_host::github_api::*;
 
 // ─── Device sign-in state (process-global) ───────────────────────────────────
@@ -76,7 +74,7 @@ fn rfc3339_in(seconds: u64) -> String {
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
-pub fn cloud_forge_routes() -> Router<DaemonState> {
+pub fn cloud_forge_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     // Read the API base now so it is fixed at daemon start, not at first request.
     api_base_state();
     Router::new()

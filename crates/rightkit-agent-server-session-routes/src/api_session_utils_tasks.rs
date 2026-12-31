@@ -160,7 +160,7 @@ fn task_lifecycle_reason(
 }
 
 pub(crate) fn live_shell_statuses_for_workspace(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     root: &FsPath,
 ) -> HashMap<String, String> {
     let sessions: Vec<_> = lock_recover(&state.sessions, "sessions")

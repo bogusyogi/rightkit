@@ -1,5 +1,5 @@
 use crate::api::{
-    lock_recover, now_iso, now_millis, push_session_artifact, trust_envelope, DaemonState,
+    lock_recover, now_iso, now_millis, push_session_artifact, trust_envelope, AutomationCtx,
 };
 use crate::api_permissions::enforce_trusted_source_authority;
 use crate::api_toolsets::resolve_toolset_profile_with_config;
