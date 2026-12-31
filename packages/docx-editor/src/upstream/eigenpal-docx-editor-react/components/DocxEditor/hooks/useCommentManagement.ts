@@ -70,10 +70,10 @@ export function useCommentManagement({
           ? (next as (prev: Comment[]) => Comment[])(commentsRef.current)
           : next;
       if (resolved === commentsRef.current) return;
-      if (!isControlledComments) {
-        commentsRef.current = resolved;
-        setInternalComments(resolved);
-      }
+      // Advanced in both modes: a second update before the next render builds on this one.
+      // A controlled list is read from props again at that render.
+      commentsRef.current = resolved;
+      if (!isControlledComments) setInternalComments(resolved);
       onCommentsChangeRef.current?.(resolved);
     },
     [isControlledComments]
@@ -198,5 +198,6 @@ export function useCommentManagement({
     keepCoveredComments,
     commentPlacesRef,
     hadCommentsRef,
+    commentsRef,
   };
 }

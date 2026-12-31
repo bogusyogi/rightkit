@@ -295,6 +295,21 @@ export const PasteSpecialDialog: React.FC<PasteSpecialDialogProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen, onClose]);
 
+  const handlePaste = useCallback(
+    (option: PasteOption) => {
+      if (!clipboardContent) {
+        setError(t('dialogs.pasteSpecial.noContent'));
+        return;
+      }
+
+      const asPlainText = option === 'plainText';
+      onPaste(clipboardContent, asPlainText);
+      onClose();
+    },
+    [clipboardContent, onPaste, onClose]
+  );
+
+  // The listener follows handlePaste: Enter pastes the clipboard as loaded, not as it was at open.
   // Handle keyboard navigation
   useEffect(() => {
     if (!isOpen) return;
@@ -324,21 +339,7 @@ export const PasteSpecialDialog: React.FC<PasteSpecialDialogProps> = ({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, selectedIndex, onClose]);
-
-  const handlePaste = useCallback(
-    (option: PasteOption) => {
-      if (!clipboardContent) {
-        setError(t('dialogs.pasteSpecial.noContent'));
-        return;
-      }
-
-      const asPlainText = option === 'plainText';
-      onPaste(clipboardContent, asPlainText);
-      onClose();
-    },
-    [clipboardContent, onPaste, onClose]
-  );
+  }, [isOpen, selectedIndex, onClose, handlePaste]);
 
   // Calculate dialog position
   const getDialogStyle = useCallback((): React.CSSProperties => {

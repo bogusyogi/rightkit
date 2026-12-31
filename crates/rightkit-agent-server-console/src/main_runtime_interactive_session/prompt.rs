@@ -822,14 +822,14 @@ pub(in super::super) fn capability_for_route(
 }
 
 /// Effort ids a model actually accepts: `normalize_effort`'s closed set
-/// (`low|medium|high`) intersected with the canonical capability row's
+/// (`low|medium|high|xhigh|max`) intersected with the canonical capability row's
 /// explicit supported_efforts metadata. Reasoning depth never implies effort. `None` means the model has no canonical capability row:
 /// callers may keep the already-committed effort but must never invent
 /// a level.
 pub(in super::super) fn supported_effort_ids(
     capability: Option<&rightkit_llm::agent_providers::model_metadata::ModelCapability>,
 ) -> Option<Vec<&'static str>> {
-    const LEVELS: [&str; 3] = ["low", "medium", "high"];
+    const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
     let capability = capability?;
     capability.supported_efforts.as_ref()?;
     Some(
@@ -856,7 +856,13 @@ pub(in super::super) fn effort_choices(
     committed_effort: Option<&str>,
 ) -> Vec<rightkit_terminal_ui::nav::EffortChoice> {
     use rightkit_terminal_ui::nav::EffortChoice;
-    const LABELS: [(&str, &str); 3] = [("low", "Low"), ("medium", "Medium"), ("high", "High")];
+    const LABELS: [(&str, &str); 5] = [
+        ("low", "Low"),
+        ("medium", "Medium"),
+        ("high", "High"),
+        ("xhigh", "Extra high"),
+        ("max", "Max"),
+    ];
     match supported_effort_ids(capability) {
         Some(ids) => LABELS
             .iter()
@@ -1560,6 +1566,8 @@ pub(in super::super) struct InteractiveLaunch<'a> {
     pub(in super::super) initial_workspace: Option<String>,
     pub(in super::super) initial_effort: Option<String>,
     pub(in super::super) initial_prompt: Option<String>,
+    /// The launch's `--permission-mode` / `--ask`, applied to every turn of the loop.
+    pub(in super::super) initial_permission_mode: Option<rightkit_agent_policy::PermissionMode>,
 }
 
 /// Drive the interactive loop over the given reader/writer pair. Returns
@@ -1584,6 +1592,7 @@ where
         initial_workspace,
         initial_effort,
         initial_prompt,
+        initial_permission_mode,
     } = launch;
     // 13a: the per-turn model is a session field, mutable at turn
     // boundaries only. `/model <id>` queues a switch that takes effect
@@ -1734,15 +1743,14 @@ where
             }
             ReplLine::EffortSelect(rest) => {
                 match crate::api::normalize_effort((!rest.is_empty()).then(|| rest.to_string())) {
-                    Ok(effort) => {
-                        selected_effort = effort.clone();
-                        match effort {
-                            Some(level) => {
-                                println!("Next turn will use effort {level}.")
-                            }
-                            None => println!("Usage: /effort <low|medium|high>"),
+                    // A bare `/effort` names no level: the earlier choice stays in force.
+                    Ok(effort) => match effort {
+                        Some(level) => {
+                            println!("Next turn will use effort {level}.");
+                            selected_effort = Some(level);
                         }
-                    }
+                        None => println!("Usage: /effort <low|medium|high>"),
+                    },
                     Err(reason) => eprintln!("[interactive] {reason}"),
                 }
                 continue;
@@ -1787,7 +1795,7 @@ where
                 // workspace — never the process cwd — and the validated
                 // effort rides into the session-create body at admission
                 // (the canonical route authority's committed value).
-                let _ = run_turn(build_turn_args(
+                let mut turn = build_turn_args(
                     prompt,
                     &active_session_id,
                     turn_model.provider_id(),
@@ -1795,8 +1803,9 @@ where
                     selected_root.clone(),
                     selected_effort.clone(),
                     false,
-                ))
-                .await;
+                );
+                turn.permission_mode = initial_permission_mode;
+                let _ = run_turn(turn).await;
             }
         }
     }
@@ -1878,6 +1887,7 @@ pub async fn run(launch: super::super::LaunchCli) -> i32 {
                 initial_workspace: workspace,
                 initial_effort: effort,
                 initial_prompt: launch.prompt.clone(),
+                initial_permission_mode: launch.permission_mode(),
             },
             super::super::run_session,
         )
@@ -2504,4 +2514,106 @@ pub(in super::super) fn render_registry_help(include_advanced: bool) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod effort_level_tests {
+    use super::*;
+    use rightkit_llm::agent_providers::model_metadata::{ModelCapability, ModelTier};
+
+    fn capability(efforts: Option<&[&str]>) -> ModelCapability {
+        ModelCapability {
+            slug: "openai/gpt-6.1-sol".to_string(),
+            prompt_per_m: 1.25,
+            completion_per_m: 10.0,
+            cache_read_per_m: None,
+            context_window_tokens: 400_000,
+            compaction_trigger_percent: 70,
+            compaction_reserve_tokens: 32_768,
+            compaction_max_output_tokens: 20_000,
+            tier: ModelTier::Capable,
+            reasoning: 3,
+            supported_efforts: efforts.map(|ids| ids.iter().map(|id| id.to_string()).collect()),
+            tool_schema_class: "openai".to_string(),
+            vision: true,
+            long_context_threshold_tokens: None,
+            long_prompt_per_m: None,
+            long_completion_per_m: None,
+        }
+    }
+
+    #[test]
+    fn xhigh_and_max_are_accepted_when_the_model_declares_them() {
+        let declared = capability(Some(&["low", "medium", "high", "xhigh", "max"]));
+        assert_eq!(
+            supported_effort_ids(Some(&declared)),
+            Some(vec!["low", "medium", "high", "xhigh", "max"])
+        );
+        assert_eq!(
+            validate_effort_for_route("openai/gpt-6.1-sol", Some(&declared), None, "max"),
+            Ok("max".to_string())
+        );
+        assert_eq!(
+            validate_effort_for_route("openai/gpt-6.1-sol", Some(&declared), None, "xhigh"),
+            Ok("xhigh".to_string())
+        );
+    }
+
+    #[test]
+    fn an_effort_the_model_does_not_declare_is_still_refused() {
+        let narrow = capability(Some(&["low", "medium", "high"]));
+        assert!(
+            validate_effort_for_route("openai/gpt-6.1-sol", Some(&narrow), None, "max").is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod interactive_loop_tests {
+    use super::*;
+    use rightkit_agent_policy::PermissionMode;
+    use std::sync::{Arc, Mutex};
+
+    type Sent = (Option<String>, Option<PermissionMode>);
+
+    /// What each turn the piped loop runs over `input` would send: (effort, permission mode).
+    async fn piped_turns(input: &str, launch_mode: Option<PermissionMode>) -> Vec<Sent> {
+        let seen: Arc<Mutex<Vec<Sent>>> = Arc::default();
+        let sink = Arc::clone(&seen);
+        run_loop(
+            std::io::Cursor::new(input.as_bytes().to_vec()),
+            InteractiveLaunch {
+                session_id: "effort-loop-test",
+                provider: "openrouter",
+                initial_model: None,
+                initial_workspace: None,
+                initial_effort: None,
+                initial_prompt: None,
+                initial_permission_mode: launch_mode,
+            },
+            move |args| {
+                sink.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push((args.effort, args.permission_mode));
+                async { 0 }
+            },
+        )
+        .await;
+        let turns = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        turns
+    }
+
+    #[tokio::test]
+    async fn a_bare_effort_command_keeps_the_earlier_choice() {
+        let turns = piped_turns("/effort high\n/effort\nhi\n", None).await;
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].0.as_deref(), Some("high"));
+    }
+
+    #[tokio::test]
+    async fn a_piped_session_applies_the_launch_permission_mode_to_its_turns() {
+        let turns = piped_turns("hi\n", Some(PermissionMode::Plan)).await;
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].1, Some(PermissionMode::Plan));
+    }
 }

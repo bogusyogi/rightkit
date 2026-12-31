@@ -11962,7 +11962,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-console"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "rightkit-agent-coding-tools",
@@ -14823,7 +14823,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-engine-host"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
@@ -15479,7 +15479,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-store"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -17222,7 +17222,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.5"
+version = "0.10.7"
 dependencies = [
  "block2",
  "image",
@@ -17458,7 +17458,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tui-markdown"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "itertools 0.15.0",
  "pulldown-cmark",
@@ -17480,7 +17480,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tui-terminal"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crossterm",
  "itertools 0.15.0",

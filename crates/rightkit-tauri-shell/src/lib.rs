@@ -55,6 +55,7 @@ pub use rightkit_tauri_daemon_bridge::companion_tie;
 pub mod consent;
 #[cfg(feature = "viewer")]
 pub mod content_webview;
+mod count_badge;
 #[cfg(feature = "crash")]
 pub mod crash_commands;
 #[cfg(feature = "crash")]
