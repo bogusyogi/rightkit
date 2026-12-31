@@ -151,11 +151,14 @@ function rustSourceFiles(dir) {
 /**
  * `hostGatedExtras` names, as "METHOD /path", routes this host's options remove that the generated
  * client still carries. A name the options do not remove is an error, so the list cannot go stale.
+ * `crateDirs` names the folders of the server crate and of the crates split from it; without it Cargo
+ * is asked for those that `manifestPath` locks.
  */
-export function daemonContract({ manifestPath, optionTablePath, generatorName, refreshCommand, hostGatedExtras = [] }) {
-  let serverCrate = null;
-  function serverCrateDir() {
-    if (serverCrate) return serverCrate;
+export function daemonContract({ manifestPath, optionTablePath, generatorName, refreshCommand, hostGatedExtras = [], crateDirs }) {
+  let serverCrates = null;
+  function serverCrateDirs() {
+    if (serverCrates) return serverCrates;
+    if (crateDirs) return (serverCrates = crateDirs);
     const metadata = JSON.parse(
       execFileSync(
         "cargo",
@@ -163,10 +166,20 @@ export function daemonContract({ manifestPath, optionTablePath, generatorName, r
         { encoding: "utf8", maxBuffer: 1 << 28 },
       ),
     );
-    const crate = metadata.packages.find((pkg) => pkg.name === "rightkit-agent-server");
-    if (!crate) throw new Error("expected rightkit-agent-server in the engine lock");
-    serverCrate = path.dirname(crate.manifest_path);
-    return serverCrate;
+    const dirs = (own) => metadata.packages.filter((pkg) => own(pkg.name)).map((pkg) => path.dirname(pkg.manifest_path));
+    const server = dirs((name) => name === "rightkit-agent-server");
+    if (server.length === 0) throw new Error("expected rightkit-agent-server in the engine lock");
+    serverCrates = [server[0], ...dirs((name) => name.startsWith("rightkit-agent-server-")).sort()];
+    return serverCrates;
+  }
+
+  function serverCrateDir() {
+    return serverCrateDirs()[0];
+  }
+
+  /** Handlers live in the split crates, and their schemas with them. */
+  function serverSources() {
+    return serverCrateDirs().flatMap((dir) => rustSourceFiles(path.join(dir, "src")));
   }
 
   function contractPath() {
@@ -177,7 +190,7 @@ export function daemonContract({ manifestPath, optionTablePath, generatorName, r
   function schemaRefHelpers() {
     if (refHelpers) return refHelpers;
     refHelpers = new Map();
-    for (const file of rustSourceFiles(path.dirname(contractPath()))) {
+    for (const file of serverSources()) {
       for (const match of read(file).matchAll(
         /fn (\w+)\(\) -> Value \{\s*json!\(\{\s*"\$ref":\s*"#\/components\/schemas\/([^"]+)"\s*\}\)\s*\}/g,
       )) {
@@ -194,7 +207,7 @@ export function daemonContract({ manifestPath, optionTablePath, generatorName, r
       `fn \\w+_openapi_${requestOrResponse}_schema\\(method: &str, path: &str\\) -> Option<Value> \\{([\\s\\S]*?)\\n\\}`,
       "g",
     );
-    for (const file of rustSourceFiles(path.dirname(contractPath()))) {
+    for (const file of serverSources()) {
       for (const fn of read(file).matchAll(fnPattern)) {
         for (const arm of fn[1].matchAll(
           /((?:\("[a-z]+",\s*"[^"]+"\)\s*\|?\s*)+)=>\s*\{?\s*Some\((?:json!\(\{\s*"\$ref":\s*"#\/components\/schemas\/([^"]+)"|\w+_schema_ref\(\s*"([^"]+)"\s*\)|(?:[\w:]+::)?(\w+)\(\)\))/g,
