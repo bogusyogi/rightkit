@@ -59,7 +59,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-plugins` | crates.io | 0.2.2 | 0.2.2 | ok | agent-plugins | Agent plugin manifests, discovery and loader |
 | `rightkit-agent-policy` | crates.io | 0.2.7 | 0.2.7 | ok | agent-policy | Agent tool-use policy: permission modes, command classification, path and network rules for agent hosts |
 | `rightkit-agent-recipes` | crates.io | 0.1.5 | 0.1.5 | ok | agent-recipes | Agent recipes: reusable, parameterised task recipes with validation |
-| `rightkit-agent-server` | crates.io | 0.7.5 | 0.7.5 | ok | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
+| `rightkit-agent-server` | crates.io | 0.7.6 | 0.7.5 | not yet published | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
 | `rightkit-agent-server-access` | crates.io | 0.1.5 | 0.1.4 | not yet published | agent-server-access | Agent server authentication, permission checks and client leases |
 | `rightkit-agent-server-automation` | crates.io | 0.1.3 | 0.1.3 | ok | agent-server-automation | Workflow scheduling, triggers, recipes, toolsets and notifications |
 | `rightkit-agent-server-cli` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-cli | Agent CLI declarations, input options, command metadata and dry-run contract |
