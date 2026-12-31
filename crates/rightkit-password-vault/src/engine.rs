@@ -50,7 +50,7 @@
 //! | `vault.edit` | `{id, expected_revision, collection?, kind?, title?, username?, origins?, fields?, set_secrets?, remove_secrets?, meta?}` | summary; the same refusals as `vault.save` |
 //! | `vault.delete` | `{id}` | `{deleted}` |
 //! | `vault.generate` | `{length?, lower?, upper?, digits?, symbols?}` | `{value}` |
-//! | `vault.conflicts` | | `{conflicts: [{id, collection, heads: [head]}]}` |
+//! | `vault.conflicts` | | `{conflicts: [{id, collection, heads: [head], fields: [{name, place, secret, changed, values?}]}]}` (`values` follows `heads` and is absent for a secret) |
 //! | `vault.resolve` | `{id, revision}` | `{resolved, item}` (`item` is a summary, or null when the merge is a delete) |
 //!
 //! `head` is `{revision, parents, epoch, updated_at, tombstone, summary}`: `revision` is the vault's revision id,
@@ -1737,18 +1737,19 @@ impl VaultCommands {
             }
             "vault.conflicts" => {
                 let hidden = agent_collection_id(vault)?;
-                let conflicts = vault.conflicts().map_err(vault_error)?;
-                Ok(json!({
-                    "conflicts": conflicts
-                        .iter()
-                        .filter(|c| hidden.as_deref() != Some(c.collection.as_str()))
-                        .map(|c| json!({
-                            "id": c.item,
-                            "collection": c.collection,
-                            "heads": c.heads.iter().map(head_json).collect::<Vec<_>>(),
-                        }))
-                        .collect::<Vec<_>>()
-                }))
+                let mut listed = Vec::new();
+                for c in vault.conflicts().map_err(vault_error)? {
+                    if hidden.as_deref() == Some(c.collection.as_str()) {
+                        continue;
+                    }
+                    listed.push(json!({
+                        "id": c.item,
+                        "collection": c.collection,
+                        "heads": c.heads.iter().map(head_json).collect::<Vec<_>>(),
+                        "fields": vault.compare_heads(&c.item).map_err(vault_error)?,
+                    }));
+                }
+                Ok(json!({ "conflicts": listed }))
             }
             "vault.resolve" => {
                 let id = text(params, "id")?;

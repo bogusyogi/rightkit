@@ -60,6 +60,7 @@ pub use chooser_index::{
     update_web_chooser_index_for_item, CHOOSER_INDEX_FORMAT_VERSION,
 };
 mod adopt;
+mod compare;
 mod history;
 mod integrity;
 mod meta;
@@ -79,6 +80,7 @@ pub use selected_read::read_login_candidates;
 pub use selected_read::VaultItemReader;
 
 use history::{encode_body, remember, renew_marks_of_changed_secrets, PastVersion};
+pub use compare::{FieldComparison, FieldPlace};
 pub use history::{ItemPatch, TrashedItem, VersionInfo, MAX_VERSIONS, TRASH_RETENTION_SECS};
 pub use meta::{CustomField, FieldKind, ItemMeta, Section};
 pub use recovery::{RecoveryMethod, RecoveryWrap};
