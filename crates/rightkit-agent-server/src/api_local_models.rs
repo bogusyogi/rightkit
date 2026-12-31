@@ -29,7 +29,7 @@ pub(crate) fn local_model_routes() -> Router<DaemonState> {
 
 async fn get_local_model_hardware(
 ) -> Result<Json<rightkit_agent_local_models::HardwareReport>, StatusCode> {
-    let adapter = crate::main_runtime::governed_child_process_launcher()
+    let adapter = rightkit_agent_server_config::governed_child_process_launcher()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let context = rightkit_sandbox::execution::ProcessLaunchContext {
         workspace_root: std::env::current_dir()
@@ -47,7 +47,7 @@ async fn get_local_model_hardware(
 
 async fn get_local_model_catalog(
 ) -> Result<Json<rightkit_agent_local_models::LocalModelCatalog>, StatusCode> {
-    let adapter = crate::main_runtime::governed_child_process_launcher()
+    let adapter = rightkit_agent_server_config::governed_child_process_launcher()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let context = rightkit_sandbox::execution::ProcessLaunchContext {
         workspace_root: std::env::current_dir()
@@ -854,26 +854,26 @@ fn provider_key_redirect_refusal(
 ) -> Option<String> {
     // Round 2 M4: the same binding the runtime applies, so the credential ids outside the
     // registry (`anthropic`, `google`, `mistral`, `antigravity`, `tinyfish`) are covered too.
-    match crate::main_runtime::saved_key_binding(provider_id) {
-        crate::main_runtime::SavedKeyBinding::Origin(origin) => {
-            return (!crate::main_runtime::same_url_origin(&origin, base_url)).then(|| {
+    match rightkit_agent_server_config::saved_key_binding(provider_id) {
+        rightkit_agent_server_config::SavedKeyBinding::Origin(origin) => {
+            return (!rightkit_agent_server_config::same_url_origin(&origin, base_url)).then(|| {
                 format!(
                     "providerId '{provider_id}' is a built-in provider bound to {origin}; register a different providerId for another host"
                 )
             });
         }
-        crate::main_runtime::SavedKeyBinding::NoRoute => {
+        rightkit_agent_server_config::SavedKeyBinding::NoRoute => {
             return Some(format!(
                 "providerId '{provider_id}' names a vendor credential that is never sent to a provider route; register a different providerId"
             ));
         }
-        crate::main_runtime::SavedKeyBinding::Unbound => {}
+        rightkit_agent_server_config::SavedKeyBinding::Unbound => {}
     }
     if !has_saved_key {
         return None;
     }
     let same_origin = existing_route_base_url
-        .is_some_and(|existing| crate::main_runtime::same_url_origin(existing, base_url));
+        .is_some_and(|existing| rightkit_agent_server_config::same_url_origin(existing, base_url));
     (!same_origin).then(|| {
         format!(
             "providerId '{provider_id}' has a saved API key that would be sent to a new host; use a different providerId, or remove that key first"

@@ -667,12 +667,12 @@ pub(super) fn evolution_db_is_readable(path: &std::path::Path) -> bool {
 pub(crate) fn gather() -> Facts {
     let state_dir = rightkit_agent_config::state_root();
 
-    let merged_config = crate::main_runtime::load_current_merged_config();
+    let merged_config = rightkit_agent_server_config::load_current_merged_config();
     let abac_policies = gather_abac_policies(
         merged_config.permissions.abac_yaml.as_deref(),
         &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     );
-    let provider = match crate::main_runtime::default_route_auth(&merged_config) {
+    let provider = match rightkit_agent_server_config::default_route_auth(&merged_config) {
         Some((id, auth)) => ProviderReadiness::Route { id, auth },
         None => ProviderReadiness::OpenRouterFallback {
             key: rightkit_llm::agent_providers::load_api_key("openrouter").is_some(),

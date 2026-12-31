@@ -132,14 +132,17 @@ pub(crate) async fn start_driver(
             rightkit_agents::driver_host::enable_stdio_permission_prompt_for_spec(&mut spec);
             // Explicit account selection only (session, else project default). A selected
             // account that cannot be honoured fails the launch rather than falling back.
-            match crate::main_runtime::resolve_claude_account(&session_id, &live.workspace_root) {
+            match rightkit_agent_server_config::resolve_claude_account(
+                &session_id,
+                &live.workspace_root,
+            ) {
                 Ok(Some(resolved)) => {
                     rightkit_agents::driver_host::apply_claude_account_env(
                         &mut spec,
                         Some(&resolved.launch),
                     );
                     // #344: credential precedence guard (also strips ANTHROPIC_AUTH_TOKEN).
-                    crate::main_runtime::apply_credential_precedence_guard(
+                    rightkit_agent_server_config::apply_credential_precedence_guard(
                         &mut spec,
                         "claude",
                         Some(&resolved.launch),
@@ -761,7 +764,7 @@ pub(crate) async fn driver_status(
         };
         // #347: the active auth method (and any env override warning) for this session.
         let auth = match live_driver_kind.as_str() {
-            "claude" => Some(crate::main_runtime::session_auth_report(
+            "claude" => Some(rightkit_agent_server_config::session_auth_report(
                 "claude",
                 &session_id,
                 &live.workspace_root,

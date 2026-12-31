@@ -316,7 +316,7 @@ pub(crate) fn apply_claude_account(
             .filter(|folder| holds_sign_in(folder))
     };
     let picked = session.map(|(session_id, workspace)| {
-        crate::main_runtime::resolve_claude_account(session_id, workspace)
+        rightkit_agent_server_config::resolve_claude_account(session_id, workspace)
     });
     let folder = match picked {
         Some(Ok(Some(resolved))) => match resolved.launch {

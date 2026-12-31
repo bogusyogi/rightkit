@@ -16,26 +16,11 @@
 //! `--verbose` adds per-dimension evidence; `--clipboard` copies the rendered
 //! report to the OS clipboard via the local selection tool.
 
+pub use rightkit_agent_server_config::RouteAuth;
+
 use std::path::PathBuf;
 
 pub use rightkit_doctor::verdict::{Check, Status, VerdictReport as DiagnosticsReport};
-
-/// How the configured route selected by the default model authenticates.
-/// Presence only — never a credential value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RouteAuth {
-    /// A key resolved from the route's env var or the saved key store.
-    Key,
-    /// The route declares `api-key-required = false`.
-    NotRequired,
-    /// Native OpenAI route without a saved key: ChatGPT sign-in is resolved
-    /// when a turn builds its client, not by this preflight.
-    ChatGptSignIn,
-    /// The route requires a key and none resolved.
-    MissingKey,
-    /// The route has no base-url, so no turn can use it.
-    MissingBaseUrl,
-}
 
 /// The provider a turn uses when none is requested, resolved the same way the
 /// engine resolves it.

@@ -1,13 +1,6 @@
 use super::*;
 
-#[derive(Deserialize, serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Attachment {
-    #[serde(rename = "type")]
-    pub attachment_type: String,
-    pub data: String,
-    pub mime_type: String,
-}
+pub use rightkit_agent_server_contract::Attachment;
 
 #[derive(Deserialize)]
 pub struct PostMessage {

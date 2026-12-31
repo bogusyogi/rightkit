@@ -108,7 +108,7 @@ pub(crate) fn probe_workspace_trust(verbose: bool) -> Dimension {
     let root = std::env::current_dir()
         .map(|dir| dir.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let parsed = crate::main_runtime::workspace_trust_for(&root);
+    let parsed = crate::inline_host_init::workspace_trust_for(&root);
     let (status, detail) = match parsed {
         WorkspaceTrust::Trusted => ("pass", format!("workspace-trust: Trusted ({root})")),
         WorkspaceTrust::Sandboxed => (

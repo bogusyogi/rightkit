@@ -208,40 +208,6 @@ pub(crate) fn validate_execution_backend(
     Ok(Some(backend.to_string()))
 }
 
-pub(crate) fn effective_tool_filter(
-    role_allowed_tools: Option<&Vec<String>>,
-    requested_allowed_tools: &[String],
-    requested_disallowed_tools: &[String],
-) -> Option<Vec<String>> {
-    let mut selected = if let Some(role_allowed) = role_allowed_tools {
-        role_allowed
-            .iter()
-            .filter(|tool| {
-                requested_allowed_tools.is_empty()
-                    || requested_allowed_tools
-                        .iter()
-                        .any(|allowed| allowed == *tool)
-            })
-            .cloned()
-            .collect::<Vec<_>>()
-    } else if !requested_allowed_tools.is_empty() {
-        requested_allowed_tools.to_vec()
-    } else {
-        return None;
-    };
-
-    if !requested_disallowed_tools.is_empty() {
-        selected.retain(|tool| {
-            !requested_disallowed_tools
-                .iter()
-                .any(|denied| denied == tool)
-        });
-    }
-    selected.sort();
-    selected.dedup();
-    Some(selected)
-}
-
 pub(crate) fn build_session_tool_registry_for_plugins(
     request: crate::session_tool_catalog::SessionToolRegistryRequest<'_>,
 ) -> rightkit_agent_coding_tools::ToolRegistry {

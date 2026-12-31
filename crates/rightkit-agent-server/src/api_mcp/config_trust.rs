@@ -408,7 +408,7 @@ pub(crate) async fn mcp_transport_from_config(
             let transport = rightkit_mcp::agent_mcp::StdioTransport::new(c.command, c.args, c.env)
                 .with_launch_context(launch_context)
                 .with_timeouts(c.options.startup_timeout(), c.options.tool_timeout());
-            let transport = match crate::main_runtime::governed_mcp_process_launcher() {
+            let transport = match rightkit_agent_server_config::governed_mcp_process_launcher() {
                 Ok(launcher) => transport.with_process_launch_adapter(launcher),
                 Err(error) => {
                     tracing::warn!(server = %name, error = %error, "MCP management launch denied: process resource authority unavailable");

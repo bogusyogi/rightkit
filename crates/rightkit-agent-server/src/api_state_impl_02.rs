@@ -364,7 +364,7 @@ impl DaemonState {
             thinking_budget_tokens,
             disable_thinking,
         } = overrides;
-        crate::main_runtime::provider_base_url(provider_id)?;
+        rightkit_agent_server_config::provider_base_url(provider_id)?;
         Some(native_provider_fallback_route(
             provider_id,
             model,
@@ -732,4 +732,27 @@ pub(super) fn rfc3339_unix_seconds(value: &str) -> Option<u64> {
         return None;
     }
     u64::try_from(parsed.unix_seconds()).ok()
+}
+
+impl crate::provider_client::RequestContextHost for DaemonState {
+    fn uses_direct_context(&self) -> bool {
+        DaemonState::uses_direct_context(self)
+    }
+
+    fn context_degraded_reason(&self) -> Option<&str> {
+        DaemonState::context_degraded_reason(self)
+    }
+
+    fn session_workspace(&self, session_id: &str) -> Option<String> {
+        self.get_session(session_id)
+            .map(|live| live.workspace_root.clone())
+    }
+
+    fn session_conduit(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<rightkit_agent_engine_core::Conduit>> {
+        self.get_session(session_id)
+            .map(|live| live.conduit.clone())
+    }
 }

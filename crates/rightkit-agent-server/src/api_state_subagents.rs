@@ -36,7 +36,7 @@ pub(crate) fn configured_provider_api_key_without_fallback(
     // Providers R4: on a host with no OS credential store, a route's `api-key-env` that is a
     // `<PREFIX>_<NAME>_API_KEY` name is read (environment, then `.env`); otherwise the key
     // saved under the route id. The same resolution the CLI path uses.
-    crate::main_runtime::route_api_key(provider_id, route).unwrap_or_default()
+    rightkit_agent_server_config::route_api_key(provider_id, route).unwrap_or_default()
 }
 
 /// Daemon-owned implementation of the engine's typed child-control seam.
@@ -1278,7 +1278,7 @@ pub(crate) fn open_subagent_worktree_pool(
 pub(crate) fn governed_workspace_worktree_pool(
     workspace: &std::path::Path,
 ) -> Result<rightkit_agent_coding_tools::worktree_pool::WorktreePool, String> {
-    let process_adapter = crate::main_runtime::governed_child_process_launcher()
+    let process_adapter = rightkit_agent_server_config::governed_child_process_launcher()
         .map_err(|error| format!("worktree pool process authority unavailable: {error}"))?;
     Ok(open_subagent_worktree_pool(workspace)?.with_process_launch(
         process_adapter,
@@ -1366,8 +1366,8 @@ pub(crate) async fn prepare_subagent_workspace(
     let turn = std::time::Duration::from_secs(60);
     let _one_at_a_time = tokio::time::timeout(turn, WORKTREE_ADD.lock()).await.ok();
     if interchangeable {
-        let process_adapter =
-            crate::main_runtime::governed_child_process_launcher().map_err(|error| {
+        let process_adapter = rightkit_agent_server_config::governed_child_process_launcher()
+            .map_err(|error| {
                 format!("sub-agent worktree process authority unavailable: {error}")
             })?;
         let pool = open_subagent_worktree_pool(&parent)?.with_process_launch(

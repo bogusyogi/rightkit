@@ -6,6 +6,7 @@ use axum::{
     Router,
 };
 use rightkit_agent_coding_tools::registry::ToolRegistry;
+use rightkit_agent_server_session::invocations::schema_version;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -100,16 +101,6 @@ fn tool_schema_rows(state: &DaemonState) -> Vec<ToolSchemaRow> {
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| left.name.cmp(&right.name));
     rows
-}
-
-pub(crate) fn schema_version(tool_name: &str, schema: &Value) -> String {
-    let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
-    hasher.update(tool_name.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(serde_json::to_string(schema).unwrap_or_default().as_bytes());
-    // The first 8 bytes of the digest: 16 lowercase hex characters.
-    let digest = hasher.finalize();
-    format!("sha256:{}", &digest[..16])
 }
 
 pub(crate) fn tool_schemas_openapi_components() -> Map<String, Value> {

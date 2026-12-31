@@ -602,7 +602,7 @@ mod file_tests {
         let folder = tempfile::tempdir().unwrap();
         let root = rightkit_fs::canonicalize_plain(folder.path()).unwrap();
         let root_text = root.to_string_lossy().into_owned();
-        crate::main_runtime::trust_workspace(&root_text).unwrap();
+        crate::inline_host_init::trust_workspace(&root_text).unwrap();
 
         // Windows-1252: "café" with one byte for the accented letter.
         let windows_text = b"caf\xe9 = 1\n";
@@ -644,7 +644,7 @@ mod file_tests {
         std::fs::write(folder.path().join("a.txt"), "a\n").unwrap();
         // The terminal records the canonical path, on Windows with its `\\?\` prefix.
         let canonical = std::fs::canonicalize(folder.path()).unwrap();
-        crate::main_runtime::trust_workspace(&canonical.to_string_lossy().replace('\\', "/"))
+        crate::inline_host_init::trust_workspace(&canonical.to_string_lossy().replace('\\', "/"))
             .unwrap();
         let file = read(&state, &folder.path().to_string_lossy(), "a.txt").await;
         assert_eq!(file.content.as_deref(), Some("a\n"));

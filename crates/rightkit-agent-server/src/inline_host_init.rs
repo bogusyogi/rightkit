@@ -23,8 +23,10 @@
 //!   calling async worker thread, so a slow native connect never blocks the
 //!   executor.
 
+use crate::api;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::OnceLock;
 
 type AttemptTx<T> = tokio::sync::watch::Sender<Option<Result<T, String>>>;
 type AttemptRx<T> = tokio::sync::watch::Receiver<Option<Result<T, String>>>;
@@ -177,4 +179,78 @@ async fn wait_for_attempt<T: Clone>(rx: &mut AttemptRx<T>) -> Option<Result<T, S
             return None;
         }
     }
+}
+
+/// The value composed once (per context mode) by `InlineHost::build` and
+/// cached by [`inline_host_initializer`]'s single-flight initializer.
+pub(crate) type InlineHostState = (api::DaemonState, ());
+
+/// The process-wide single-flight initializer for the InlineHost composition. Replaces the permanent-failure-caching
+/// `OnceLock<Result<...>>` this used to be: a failed attempt is never
+/// cached, concurrent callers share one in-flight attempt, and a success
+/// is kept for the life of the process.
+pub(crate) fn inline_host_initializer(
+) -> &'static crate::inline_host_init::InlineHostInitializer<InlineHostState> {
+    static INIT: OnceLock<crate::inline_host_init::InlineHostInitializer<InlineHostState>> =
+        OnceLock::new();
+    INIT.get_or_init(Default::default)
+}
+
+/// Keep an already-built InlineHost's in-memory trust view in step with the
+/// canonical persisted store after an explicit TUI/CLI trust decision.
+pub(crate) fn sync_inline_workspace_trust(workspace_root: &str) {
+    let key = api::workspace_trust_key(workspace_root);
+    if key.is_empty() {
+        return;
+    }
+    let Some((state, _)) = inline_host_initializer().peek() else {
+        return;
+    };
+    let mut store = state
+        .workspace_trust_store
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    store.projects.insert(
+        key,
+        crate::api_stores::WorkspaceTrustRecord {
+            trust: "trusted".to_string(),
+            approved_by: Some("user".to_string()),
+            updated_at: rightkit_agent_engine_protocol::now_iso(),
+        },
+    );
+}
+
+/// Read workspace trust from the canonical persisted trust store. The CLI and
+/// TUI share the same JSON store used by the workspace-trust API.
+pub(crate) fn workspace_trust_for(workspace_root: &str) -> rightkit_agent_policy::WorkspaceTrust {
+    use rightkit_agent_policy::WorkspaceTrust;
+
+    // Rule 60: the nearest recorded ancestor decides.
+    let path = crate::api_stores::default_workspace_trust_store_path();
+    let store = crate::api_stores::load_workspace_trust_store(&path);
+    rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
+        .and_then(|record| crate::api::parse_workspace_trust_label(&record.trust))
+        .unwrap_or(WorkspaceTrust::Untrusted)
+}
+
+/// Persist an explicit user trust decision through the existing workspace
+/// trust store, preserving other workspaces' records (read-modify-write under
+/// the store's cross-process lock; a corrupt store is refused, not replaced).
+pub(crate) fn trust_workspace(workspace_root: &str) -> Result<(), String> {
+    let key = crate::api::workspace_trust_key(workspace_root);
+    if key.is_empty() {
+        return Err("workspace root cannot be empty".to_string());
+    }
+    let path = crate::api_stores::default_workspace_trust_store_path();
+    crate::api_stores::upsert_workspace_trust_record(
+        &path,
+        key,
+        crate::api_stores::WorkspaceTrustRecord {
+            trust: "trusted".to_string(),
+            approved_by: Some("user".to_string()),
+            updated_at: rightkit_agent_engine_protocol::now_iso(),
+        },
+    )?;
+    sync_inline_workspace_trust(workspace_root);
+    Ok(())
 }
