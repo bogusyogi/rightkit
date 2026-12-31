@@ -87,6 +87,7 @@ final class SyncedCredentialPolicyTests: XCTestCase {
         let cloud: InMemoryAppleCredentialBackend
         let own = InMemoryAppleCredentialBackend()
         var failsCloudRecords = false
+        var failsDates = false
         init(_ cloud: InMemoryAppleCredentialBackend) { self.cloud = cloud }
         private func at(_ scope: AppleCredentialScope) -> InMemoryAppleCredentialBackend { scope == .synced ? cloud : own }
         func status() -> Result<String?, AppleCredentialError> { .success(nil) }
@@ -104,7 +105,8 @@ final class SyncedCredentialPolicyTests: XCTestCase {
             at(scope).delete(service: service, account: account, scope: scope)
         }
         func modificationDate(service: String, account: String, scope: AppleCredentialScope) -> Result<Date?, AppleCredentialError> {
-            at(scope).modificationDate(service: service, account: account, scope: scope)
+            if failsDates { return .failure(.unavailable("offline")) }
+            return at(scope).modificationDate(service: service, account: account, scope: scope)
         }
     }
 
@@ -214,5 +216,18 @@ final class SyncedCredentialPolicyTests: XCTestCase {
             XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .seededRemote)
             XCTAssertEqual(b.read("openai"), "same-key")
         }
+    }
+
+    func testSyncStaysOnWhenTheTimeOfTheSyncedCopyCannotBeRead() throws {
+        let (b, backend) = device(InMemoryAppleCredentialBackend())
+        b.setSyncEnabled(true, accounts: [])
+        try b.write("key", account: "openai").get()
+        backend.failsDates = true
+        XCTAssertEqual(b.setSyncEnabled(false, accounts: ["openai"])["openai"], .unavailable)
+        XCTAssertTrue(b.isSyncEnabled)
+        XCTAssertNil(try b.store.read("openai", scope: .device).get())
+        backend.failsDates = false
+        XCTAssertTrue(b.setSyncEnabled(false, accounts: ["openai"]).isEmpty)
+        XCTAssertEqual(b.read("openai"), "key")
     }
 }

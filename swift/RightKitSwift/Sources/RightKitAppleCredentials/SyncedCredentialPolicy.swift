@@ -161,7 +161,11 @@ public struct SyncedCredentialReconciler: Sendable {
 
     private func copyDown(_ synced: String, account: String) -> Result<Void, AppleCredentialError> {
         if case let .failure(error) = deletionRecords.delete(account, scope: .device) { return .failure(error) }
-        if let saved = (try? store.modificationDate(account, scope: .synced).get()).flatMap({ $0 }) {
+        switch store.modificationDate(account, scope: .synced) {
+        case let .failure(error): return .failure(error)
+        // A backend that knows no dates dates no copy either, so nothing is ever compared or erased.
+        case .success(nil): break
+        case let .success(saved?):
             let note = "copied \(SyncedCredentialPolicy.digest(of: synced)) \(saved.timeIntervalSince1970)"
             if case let .failure(error) = deletionRecords.write(note, account: account, scope: .device) {
                 return .failure(error)
