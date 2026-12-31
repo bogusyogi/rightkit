@@ -233,7 +233,7 @@ fn mutation_receipt_records_intent_before_and_after_revision() {
 }
 
 /// The lease is one for the whole program, so the other tests' writes to disk come first on a slow one.
-const STARTS_WITHIN: Duration = Duration::from_secs(30);
+const STARTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[test]
 fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
