@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Added: the diagnostic event name `ui:blocked`.
+
 ## 0.4.3
 
 - Changed: `.cmd` and `.bat` are not document formats any more. Windows runs them on double-click, and an app that registers this table took that over.

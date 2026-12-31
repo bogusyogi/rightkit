@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- Added: `pane:active:paint` carries the time since the click or key that asked for the tab, and `ui:blocked` records each stretch of half a second or more in which the page could not react. Durations only; the diagnostics setting turns both off.
+
 ## 0.4.8
 
 - Fixed: a file opened read-only until the user pressed Edit. Every editable format opens ready to edit again; Edit/Read still switches it.

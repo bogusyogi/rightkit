@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { toast } from "@rightkit/platform-ui/headless";
-import { logEvent, setDiagnosticsEnabled } from "@rightkit/document-core/state/diagnostics";
+import { logEvent, logPerf, setDiagnosticsEnabled } from "@rightkit/document-core/state/diagnostics";
 import { getPersistenceStatus } from "@rightkit/document-core/state/tauriBridge";
 import { scheduleAfterPaint } from "@rightkit/document-core/app/deferredMount";
 import { syncActiveFormatSavers } from "./activeFormatSavers.js";
+import { trackLastPress, watchBlocked } from "./interactionTiming.js";
 import { hostAppName } from "../appName.js";
 import { documentEvent } from "@rightkit/document-core/host";
 import { notices } from "../notices.js";
@@ -54,11 +55,24 @@ export function useAppEffects({
   // Post-paint marker — independent of resource reconciliation. The marker effect's
   // deps are [activePath] only so the cleanup-then-rerun pattern in the deferred-mount effect
   // (which cancels its own rAFs when renderedPaths updates) does not also cancel this log.
-  // Fires for both cold & warm clicks as a "pane became active" latency marker.
+  // Fires for both cold & warm clicks as a "pane became active" latency marker, with the time since
+  // the click or key that asked for it when there was one.
+  const pressRef = useRef<ReturnType<typeof trackLastPress> | null>(null);
+  useEffect(() => {
+    const press = trackLastPress();
+    pressRef.current = press;
+    const stopWatching = watchBlocked((ms) => logPerf("ui:blocked", performance.now() - ms));
+    return () => {
+      press.stop();
+      stopWatching();
+    };
+  }, []);
   useEffect(() => {
     if (!activePath) return;
+    const pressedAt = pressRef.current?.take() ?? null;
     return scheduleAfterPaint(() => {
-      logEvent("pane:active:paint");
+      if (pressedAt === null) logEvent("pane:active:paint");
+      else logPerf("pane:active:paint", pressedAt);
     });
   }, [activePath]);
   // Restore an already-mounted DOCX/image tab's registered saver before paint. Clearing both
