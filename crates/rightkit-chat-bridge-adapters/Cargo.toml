@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-chat-bridge-adapters"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "The middle layer of rightkit-chat-bridge: routing and sends, the hub, the skill and hook installer, transcript reads and calls. Apps depend on rightkit-chat-bridge."
@@ -22,7 +22,7 @@ reply-watch = ["dep:rightkit-notifications", "rightkit-chat-bridge-core/reply-wa
 test-support = ["rightkit-chat-bridge-core/test-support"]
 
 [dependencies]
-rightkit-chat-bridge-core = { version = "0.1.1", path = "../rightkit-chat-bridge-core" }
+rightkit-chat-bridge-core = { version = "0.1.3", path = "../rightkit-chat-bridge-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
@@ -47,4 +47,4 @@ rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../
 windows = { workspace = true }
 
 [dev-dependencies]
-rightkit-chat-bridge-core = { version = "0.1.1", path = "../rightkit-chat-bridge-core", features = ["test-support"] }
+rightkit-chat-bridge-core = { version = "0.1.3", path = "../rightkit-chat-bridge-core", features = ["test-support", "test-overrides"] }

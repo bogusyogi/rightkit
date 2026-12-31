@@ -347,10 +347,9 @@ pub fn local_session_by_id_within(
 /// the listing can say so before anything is sent.
 fn with_inbound(sessions: &mut [LocalSession]) {
     use super::claude_inbound::{Inbound, of_session};
-    for session in sessions
-        .iter_mut()
-        .filter(|s| s.kind == "claude" && s.liveness == "live")
-    {
+    for session in sessions.iter_mut().filter(|s| {
+        s.kind == "claude" && (s.liveness == "live" || s.raw["desktopIdle"].as_bool() == Some(true))
+    }) {
         let inbound = of_session(session);
         if matches!(inbound, Inbound::Hold | Inbound::Refuse)
             && let Some(raw) = session.raw.as_object_mut()
