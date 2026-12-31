@@ -134,8 +134,8 @@ pub(super) async fn command_plugin_ui(
 }
 
 pub(crate) async fn command_benchmarks(state: &crate::api::DaemonState) -> CommandResult {
-    let value = benchmark_history_json(state).await;
-    let proof = benchmark_proof_json(state).await;
+    let value = benchmark_history_json(&crate::composition::benchmarks_ctx(state)).await;
+    let proof = benchmark_proof_json(&crate::composition::benchmarks_ctx(state)).await;
     let rows = value.as_array().cloned().unwrap_or_default();
     let total_repeats = proof["totalRepeats"].as_u64().unwrap_or(0);
     let total_successes = proof["totalSuccesses"].as_u64().unwrap_or(0);
@@ -184,7 +184,7 @@ pub(crate) async fn command_terminal_bench(
                 agent: args[2].clone(),
                 session_id: args[3].clone(),
             };
-            match run_terminal_bench_task(state, body).await {
+            match run_terminal_bench_task(&crate::composition::benchmarks_ctx(state), body).await {
                 Ok(value) => {
                     let passed = value["passed"].as_bool().unwrap_or(false);
                     let task = value["taskId"].as_str().unwrap_or("unknown");

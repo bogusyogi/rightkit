@@ -5,7 +5,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use crate::api::{transcript_for_session, DaemonState};
+use crate::api::{transcript_for_session, SessionRoutesCtx};
 
 #[derive(Debug, Deserialize)]
 pub struct SessionExportQuery {
@@ -13,7 +13,7 @@ pub struct SessionExportQuery {
 }
 
 pub async fn export_session_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(query): Query<SessionExportQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {

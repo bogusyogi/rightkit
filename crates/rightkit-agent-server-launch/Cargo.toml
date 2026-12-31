@@ -17,6 +17,7 @@ path = "src/lib.rs"
 benchmarks = []
 
 [dependencies]
+rightkit-agent-engine-runtime-middleware = { version = "0.1.5", path = "../rightkit-agent-engine-runtime-middleware" }
 rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }

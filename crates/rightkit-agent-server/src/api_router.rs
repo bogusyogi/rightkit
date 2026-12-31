@@ -1,8 +1,12 @@
 use super::*;
+use rightkit_agent_server_commands::composition::{
+    automation_ctx, benchmarks_ctx, health_ctx, runtime_ctx, session_routes_ctx,
+};
 
 pub fn build_router(state: DaemonState) -> Router {
     let auth_token = state.token.clone();
-    let gateway_routes = crate::api_drivers::driver_capability_routes().with_state(state.clone());
+    let gateway_routes =
+        crate::api_drivers::driver_capability_routes().with_state(session_routes_ctx(&state));
     let browser_workspace_routes =
         crate::api_browser_workspace::daemon_browser_workspace_routes(state.clone());
     // Workflow control plane (WP-09 / ADR-0021): the daemon mounts the
@@ -42,7 +46,7 @@ pub fn build_router(state: DaemonState) -> Router {
             crate::api_worktree_pool::worktree_pool_routes()
                 .with_state(projects_session_reader(&state)),
         )
-        .merge(crate::api_drivers::driver_routes())
+        .merge(crate::api_drivers::driver_routes().with_state(session_routes_ctx(&state)))
         .merge(crate::api_environments::environments_routes().with_state(
             crate::api_environments::EnvironmentsCtx {
                 sessions: projects_session_reader(&state),
@@ -54,7 +58,10 @@ pub fn build_router(state: DaemonState) -> Router {
         ))
         .merge(rightkit_agent_engine_attention::attention_routes())
         .merge(browser_workspace_routes)
-        .merge(rightkit_agent_server_session_routes::api_sessions::sessions_routes())
+        .merge(
+            rightkit_agent_server_session_routes::api_sessions::sessions_routes()
+                .with_state(session_routes_ctx(&state)),
+        )
         .merge(
             rightkit_agent_server_session_routes::api_sessions::rewind_routes()
                 .with_state(state.session_control()),
@@ -124,7 +131,10 @@ pub fn build_router(state: DaemonState) -> Router {
     if crate::host_options::cloud_workspaces() {
         management_routes = management_routes
             .merge(crate::api_cloud_forge::cloud_forge_routes())
-            .merge(crate::api_cloud_workspaces::cloud_workspace_routes());
+            .merge(
+                crate::api_cloud_workspaces::cloud_workspace_routes()
+                    .with_state(session_routes_ctx(&state)),
+            );
     }
     if crate::host_options::browser_consent_routes() {
         management_routes =
@@ -186,84 +196,6 @@ pub(crate) fn allowed_origins() -> Vec<&'static str> {
 
 async fn api_not_found() -> StatusCode {
     StatusCode::NOT_FOUND
-}
-
-/// What the health, readiness and diagnostics routes hold.
-fn health_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::HealthCtx {
-    rightkit_agent_server_runtime::ctx::HealthCtx {
-        bound_port: state.bound_port,
-        database_path: state.database_path.clone(),
-        denial_tracker: state.denial_tracker.clone(),
-        permission_rule_store: state.permission_rule_store.clone(),
-        permission_rule_store_path: state.permission_rule_store_path.clone(),
-        storage: state.storage.clone(),
-        engine_cfg: state.engine_cfg.clone(),
-        execution_backends: state.execution_backends.clone(),
-        license: state.license(),
-        license_enforced: state.license_enforced,
-        mcp_user_config_path: state.mcp_user_config_path.clone(),
-        telegram_status: state.telegram_status.clone(),
-        settings: state.settings.clone(),
-    }
-}
-
-/// What the learning, observability, context and resource routes hold.
-pub(crate) fn runtime_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::RuntimeCtx {
-    rightkit_agent_server_runtime::ctx::RuntimeCtx {
-        membrane: state.membrane.clone(),
-        context_degraded: state.context_degraded_reason().map(str::to_string),
-        learning: state.learning.clone(),
-        instincts: state.instincts.clone(),
-        observations: state.observations.clone(),
-        rollouts: state.rollouts.clone(),
-        audit: state.audit.clone(),
-        plugin_dir: state.plugin_dir.clone(),
-        runtime_middleware: state.runtime_middleware.clone(),
-        trajectories: state.trajectories.clone(),
-        inference_scheduler: state.inference_scheduler.clone(),
-        mcp_pool: state.mcp_pool.clone(),
-        sessions: state.sessions.clone(),
-        storage: state.storage.clone(),
-        engine_cfg: state.engine_cfg.clone(),
-        license: state.license(),
-    }
-}
-
-/// What the benchmark, soak and skill-benchmark routes hold.
-fn benchmarks_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::BenchmarksCtx {
-    rightkit_agent_server_runtime::ctx::BenchmarksCtx {
-        audit: state.audit.clone(),
-        comparisons: state.comparisons.clone(),
-        storage: state.storage.clone(),
-        agent_registry: state.agent_registry.clone(),
-        database_path: state.database_path.clone(),
-        deleted_session_ids: state.deleted_session_ids.clone(),
-        engine_cfg: state.engine_cfg.clone(),
-        sessions: state.sessions.clone(),
-        settings: state.settings.clone(),
-        token: state.token.clone(),
-        skill_dirs: state.skill_dirs.clone(),
-        runtime: runtime_ctx(state),
-        control: state.session_control(),
-    }
-}
-
-/// What the automation routes, the scheduler and the workflow dispatcher hold.
-pub(crate) fn automation_ctx(
-    state: &DaemonState,
-) -> rightkit_agent_server_automation::ctx::AutomationCtx {
-    rightkit_agent_server_automation::ctx::AutomationCtx {
-        recipes: state.recipes.clone(),
-        recipe_store_path: state.recipe_store_path.clone(),
-        workflows_feature: state.workflows_feature,
-        workflow_api_state: state.workflow_api_state.clone(),
-        audit: state.audit.clone(),
-        database_path: state.database_path.clone(),
-        storage: state.storage.clone(),
-        runtime_middleware: state.runtime_middleware.clone(),
-        license: state.license(),
-        control: state.session_control(),
-    }
 }
 
 /// The session reader the workspace, worktree-pool and environment routes hold.

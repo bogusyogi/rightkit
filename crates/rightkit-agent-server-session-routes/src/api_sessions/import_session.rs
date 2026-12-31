@@ -17,7 +17,7 @@ use axum::{extract::State, http::HeaderMap, http::StatusCode, response::Json};
 use rightkit_agent_engine_protocol::{now_iso, ProtocolEvent};
 use serde::Deserialize;
 
-use crate::api::DaemonState;
+use crate::api::SessionRoutesCtx;
 use rightkit_agent_daemon::enforce_trusted_source_authority;
 
 /// Most messages one import carries; a longer chat is refused, not cut.
@@ -135,7 +135,7 @@ pub(crate) fn import_events(
 }
 
 pub(crate) async fn import_session_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     headers: HeaderMap,
     Json(body): Json<ImportSessionRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {

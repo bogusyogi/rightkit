@@ -10,7 +10,7 @@ use axum::{
     Router,
 };
 
-use crate::api::DaemonState;
+use crate::api::SessionRoutesCtx;
 use rightkit_agent_server_state::session_control::SessionControl;
 
 use super::approvals::{
@@ -42,7 +42,7 @@ pub fn rewind_routes() -> Router<SessionControl> {
         .layer(middleware::from_fn(normalize_session_error_envelope))
 }
 
-pub fn sessions_routes() -> Router<DaemonState> {
+pub fn sessions_routes() -> Router<SessionRoutesCtx> {
     Router::new()
         // lifecycle
         .route("/sessions", get(list_sessions).post(create_session_route))

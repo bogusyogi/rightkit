@@ -22,7 +22,7 @@ use axum::{
 use rightkit_agent_engine_storage::{GoalRow, GoalStatus, SessionTail};
 use serde::Serialize;
 
-use crate::api::DaemonState;
+use crate::api::SessionRoutesCtx;
 
 /// What the mark beside a chat says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -330,7 +330,7 @@ fn persist_seen(map: &HashMap<String, String>) {
 
 /// `POST /sessions/{id}/seen`: the person opened this chat. Idempotent.
 pub(crate) async fn mark_session_seen(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let known = state.list_sessions().iter().any(|s| s.id == id)

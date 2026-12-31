@@ -18,7 +18,7 @@ use rightkit_agent_engine_protocol::{ProtocolEvent, TranscriptMessage};
 use rightkit_agent_engine_storage::EventRow;
 use serde_json::{json, Map, Value};
 
-use crate::api::DaemonState;
+use crate::api::SessionRoutesCtx;
 
 struct Step {
     turn_index: usize,
@@ -171,7 +171,7 @@ pub(crate) fn build_steps_response(session_id: &str, events: &[EventRow]) -> Val
 }
 
 pub(crate) async fn get_transcript_steps(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state.get_session(&id).is_some();

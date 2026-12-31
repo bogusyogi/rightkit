@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::api::{lock_recover, now_iso, now_millis, DaemonState};
+use crate::api::{lock_recover, now_iso, now_millis, SessionRoutesCtx};
 use crate::refused::Refused;
 use rightkit_agent_daemon::enforce_trusted_source_authority;
 
@@ -68,7 +68,7 @@ pub(crate) fn driver_mcp_secret_environment() -> [String; 2] {
         rightkit_agent_config::env_name("DRIVER_INSTANCE_SECRET"),
     ]
 }
-pub fn driver_routes() -> Router<DaemonState> {
+pub fn driver_routes() -> Router<SessionRoutesCtx> {
     Router::new()
         .route("/cli-providers", get(list_cli_providers))
         .route(
@@ -147,7 +147,7 @@ pub fn driver_routes() -> Router<DaemonState> {
 /// Gateway routes authenticate with a scoped lease plus a per-process secret.
 /// They deliberately remain outside the daemon-bearer router so vendor MCP
 /// processes never receive the daemon master token.
-pub fn driver_capability_routes() -> Router<DaemonState> {
+pub fn driver_capability_routes() -> Router<SessionRoutesCtx> {
     Router::new()
         .route(
             "/sessions/{id}/driver-capabilities/tools",
@@ -160,7 +160,7 @@ pub fn driver_capability_routes() -> Router<DaemonState> {
 }
 
 async fn get_cli_delegation_policy(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     state
@@ -176,7 +176,7 @@ async fn get_cli_delegation_policy(
 }
 
 async fn set_cli_delegation_policy(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(policy): Json<rightkit_agents::driver_host::cli_runtime::CliDelegationPolicy>,
@@ -249,7 +249,7 @@ where
         .collect()
 }
 
-async fn list_cli_providers(State(state): State<DaemonState>) -> Json<Value> {
+async fn list_cli_providers(State(state): State<SessionRoutesCtx>) -> Json<Value> {
     let ids = state
         .cli_registry
         .provider_ids()
@@ -277,7 +277,7 @@ async fn list_cli_providers(State(state): State<DaemonState>) -> Json<Value> {
 
 /// Entry for a provider whose probes did not answer within the cap: same shape as an
 /// installed-but-unreadable provider (no discovery, no auth, no models).
-fn cli_provider_timed_out_entry(state: &DaemonState, id: &str) -> Option<Value> {
+fn cli_provider_timed_out_entry(state: &SessionRoutesCtx, id: &str) -> Option<Value> {
     let provider_id = rightkit_agents::driver_host::cli_runtime::CliProviderId::new(id.to_string());
     let adapter = state.cli_registry.adapter(&provider_id)?;
     Some(json!({
@@ -293,12 +293,12 @@ fn cli_provider_timed_out_entry(state: &DaemonState, id: &str) -> Option<Value> 
 }
 
 async fn cli_provider_entry(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
 ) -> Option<Value> {
     {
         let adapter = state.cli_registry.adapter(&provider_id)?;
-        let profile = match persisted_cli_profile(state, provider_id.clone()).await {
+        let profile = match persisted_cli_profile(&state.control, provider_id.clone()).await {
             Ok(profile) => profile,
             Err(_) => return None,
         };
@@ -333,7 +333,7 @@ async fn cli_provider_entry(
 }
 
 async fn cli_provider_discovery(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(provider): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let provider_id = rightkit_agents::driver_host::cli_runtime::CliProviderId::new(provider);
@@ -341,7 +341,7 @@ async fn cli_provider_discovery(
         .cli_registry
         .adapter(&provider_id)
         .ok_or(StatusCode::NOT_FOUND)?;
-    let profile = persisted_cli_profile(&state, provider_id).await?;
+    let profile = persisted_cli_profile(&state.control, provider_id).await?;
     let value = tokio::time::timeout(CLI_PROVIDER_PROBE_CAP, adapter.discover(&profile))
         .await
         .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
@@ -352,7 +352,7 @@ async fn cli_provider_discovery(
 }
 
 async fn cli_provider_auth_status(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(provider): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let provider_id = rightkit_agents::driver_host::cli_runtime::CliProviderId::new(provider);
@@ -360,7 +360,7 @@ async fn cli_provider_auth_status(
         .cli_registry
         .adapter(&provider_id)
         .ok_or(StatusCode::NOT_FOUND)?;
-    let mut profile = persisted_cli_profile(&state, provider_id).await?;
+    let mut profile = persisted_cli_profile(&state.control, provider_id).await?;
     let value = adapter
         .authentication_status(&profile)
         .await
@@ -369,14 +369,14 @@ async fn cli_provider_auth_status(
     profile.auth_mode = value.auth_mode;
     profile.account_fingerprint = value.account_fingerprint.clone();
     profile.last_verified_at = Some(value.observed_at.clone());
-    persist_cli_profile(&state, &profile).await?;
+    persist_cli_profile(&state.control, &profile).await?;
     Ok(Json(
         serde_json::to_value(value).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
     ))
 }
 
 async fn cli_provider_models(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(provider): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let provider_id = rightkit_agents::driver_host::cli_runtime::CliProviderId::new(provider);
@@ -384,7 +384,7 @@ async fn cli_provider_models(
         .cli_registry
         .adapter(&provider_id)
         .ok_or(StatusCode::NOT_FOUND)?;
-    let profile = persisted_cli_profile(&state, provider_id.clone()).await?;
+    let profile = persisted_cli_profile(&state.control, provider_id.clone()).await?;
     let value = adapter
         .list_models(&profile)
         .await
@@ -395,7 +395,7 @@ async fn cli_provider_models(
 }
 
 async fn cli_provider_attestation(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(provider): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let provider_id = rightkit_agents::driver_host::cli_runtime::CliProviderId::new(provider);
@@ -452,7 +452,7 @@ fn cli_attestation_json(row: &rightkit_agent_engine_storage::CliHarnessAttestati
 }
 
 async fn cli_harness_snapshot(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     provider_id: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     discovery: Option<&rightkit_agents::driver_host::cli_runtime::CliDiscovery>,
     signed_in: bool,
@@ -508,7 +508,7 @@ fn login_error_response(
 }
 
 async fn cli_provider_login(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(provider): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     use rightkit_agents::driver_host::cli_runtime::LoginError;
@@ -533,7 +533,7 @@ async fn cli_provider_login(
         };
         return Err(login_error_response(status, code, error.to_string()));
     }
-    let mut profile = persisted_cli_profile(&state, provider_id.clone())
+    let mut profile = persisted_cli_profile(&state.control, provider_id.clone())
         .await
         .map_err(bare)?;
     let status = rightkit_agents::driver_host::cli_runtime::login_status(&provider_id, "default")
@@ -542,14 +542,16 @@ async fn cli_provider_login(
     profile.auth_mode = status.auth_mode;
     profile.account_fingerprint = status.account_fingerprint;
     profile.last_verified_at = Some(status.observed_at);
-    persist_cli_profile(&state, &profile).await.map_err(bare)?;
+    persist_cli_profile(&state.control, &profile)
+        .await
+        .map_err(bare)?;
     Ok(Json(
         json!({"providerId": provider_id.as_str(), "profile": profile}),
     ))
 }
 
 async fn cli_provider_logout(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(provider): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let provider_id = rightkit_agents::driver_host::cli_runtime::CliProviderId::new(provider);
@@ -685,7 +687,7 @@ impl rightkit_agents::driver_host::cli_runtime::QualificationObserver
 }
 
 async fn cli_provider_verify_harness(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(provider): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let provider_id = rightkit_agents::driver_host::cli_runtime::CliProviderId::new(provider);
@@ -693,8 +695,8 @@ async fn cli_provider_verify_harness(
         .cli_registry
         .adapter(&provider_id)
         .ok_or(StatusCode::NOT_FOUND)?;
-    let profile = launchable_cli_profile(&state, provider_id.clone()).await?;
-    let resolved = resolve_cli_launch_route(&state, &provider_id, profile, None)
+    let profile = launchable_cli_profile(&state.control, provider_id.clone()).await?;
+    let resolved = resolve_cli_launch_route(&state.control, &provider_id, profile, None)
         .await
         .map_err(|_| StatusCode::CONFLICT)?;
     let profile = resolved.launch_profile.clone();

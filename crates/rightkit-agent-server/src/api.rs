@@ -126,7 +126,7 @@ use crate::api_triggers::trigger_routes;
 
 #[path = "api_router.rs"]
 mod api_router;
-pub(crate) use api_router::{automation_ctx, runtime_ctx};
+pub(crate) use rightkit_agent_server_commands::composition::{automation_ctx, runtime_ctx};
 #[path = "api_session_contract.rs"]
 mod api_session_contract;
 use rightkit_agent_server_state::api::api_state;

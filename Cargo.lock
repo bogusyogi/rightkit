@@ -12170,6 +12170,7 @@ dependencies = [
  "rightkit-agent-engine-api-integrations",
  "rightkit-agent-engine-core",
  "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-middleware",
  "rightkit-agent-orchestration",
  "rightkit-agent-policy",
  "rightkit-agent-recipes",

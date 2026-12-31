@@ -127,12 +127,13 @@ pub struct ResolvedCliAttestation {
 }
 
 pub async fn matching_route_attestation(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     provider: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     discovery: &rightkit_agents::driver_host::cli_runtime::CliDiscovery,
     adapter: &dyn rightkit_agents::driver_host::cli_runtime::CliProviderAdapter,
     resolved: &ResolvedCliLaunchRoute,
 ) -> Result<ResolvedCliAttestation, CliLaunchRouteError> {
+    let state = crate::session_control::Daemon::daemon(state);
     let storage = state
         .storage
         .as_ref()
@@ -165,7 +166,7 @@ impl std::fmt::Display for CliLaunchRouteError {
 }
 
 pub async fn resolve_cli_launch_route(
-    _state: &DaemonState,
+    _state: &impl crate::session_control::DaemonHandle,
     _provider_id: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     profile: rightkit_agents::driver_host::cli_runtime::CliAccountProfile,
     requested_model_id: Option<&str>,
@@ -242,9 +243,10 @@ pub fn gateway_tool_schema_hash() -> Result<String, serde_json::Error> {
 }
 
 pub async fn persisted_cli_profile(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
 ) -> Result<rightkit_agents::driver_host::cli_runtime::CliAccountProfile, StatusCode> {
+    let state = crate::session_control::Daemon::daemon(state);
     let fallback = default_cli_profile(provider_id.clone());
     let Some(storage) = state.storage.as_ref() else {
         return Ok(fallback);
@@ -363,11 +365,12 @@ pub async fn cli_profile_for_session(
 
 /// `cli_profile_for_session`, refused with 409 when the chat's account holds no sign-in.
 pub async fn launchable_cli_profile_for_session(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
     session_id: &str,
     workspace: &str,
 ) -> Result<rightkit_agents::driver_host::cli_runtime::CliAccountProfile, StatusCode> {
+    let state = crate::session_control::Daemon::daemon(state);
     let profile = cli_profile_for_session(state, provider_id, session_id, workspace).await?;
     if !profile.signed_in {
         return Err(StatusCode::CONFLICT);
@@ -376,9 +379,10 @@ pub async fn launchable_cli_profile_for_session(
 }
 
 pub async fn launchable_cli_profile(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
 ) -> Result<rightkit_agents::driver_host::cli_runtime::CliAccountProfile, StatusCode> {
+    let state = crate::session_control::Daemon::daemon(state);
     let profile = persisted_cli_profile(state, provider_id.clone()).await?;
     if !profile.signed_in
         && !missing_default_profile_is_allowed_current(&provider_id, profile.id.as_str())
@@ -390,9 +394,10 @@ pub async fn launchable_cli_profile(
 }
 
 pub async fn persist_cli_profile(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     profile: &rightkit_agents::driver_host::cli_runtime::CliAccountProfile,
 ) -> Result<(), StatusCode> {
+    let state = crate::session_control::Daemon::daemon(state);
     let storage = state
         .storage
         .as_ref()

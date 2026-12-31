@@ -7,7 +7,7 @@ pub struct SessionSearchQuery {
 }
 
 pub async fn session_workspace_root(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
 ) -> Result<Option<String>, StatusCode> {
     if let Some(live) = state.get_session(id) {
@@ -30,7 +30,7 @@ pub async fn session_workspace_root(
 }
 
 pub(crate) async fn session_spec_id(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
 ) -> Result<Option<String>, StatusCode> {
     if let Some(live) = state.get_session(id) {
@@ -63,7 +63,7 @@ pub(crate) async fn session_spec_id(
 }
 
 pub(crate) async fn session_spec_completion_summary(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
     persist_analysis: bool,
 ) -> Result<serde_json::Value, StatusCode> {
@@ -192,7 +192,7 @@ pub(crate) async fn session_spec_completion_summary(
 }
 
 pub(crate) async fn ensure_bound_spec_can_complete(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
 ) -> Result<(), StatusCode> {
     let summary = session_spec_completion_summary(state, id, true).await?;
@@ -205,7 +205,7 @@ pub(crate) async fn ensure_bound_spec_can_complete(
 }
 
 pub(crate) async fn update_session_spec_binding(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
     spec_id: Option<String>,
 ) -> Result<bool, StatusCode> {
@@ -234,7 +234,7 @@ pub(crate) async fn update_session_spec_binding(
 }
 
 pub(crate) async fn session_binding_row(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
 ) -> Result<serde_json::Value, StatusCode> {
     if let Some(live) = state.get_session(id) {

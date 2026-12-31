@@ -11,12 +11,12 @@ use crate::api::{
     live_shell_statuses_for_workspace, load_stored_artifacts, load_workspace_task_records,
     lock_recover, now_iso, now_millis, persist_artifacts_snapshot, same_path, session_binding_row,
     session_spec_completion_summary, session_workspace_root, task_node_json, task_record_json,
-    update_session_spec_binding, workspace_tasks_path, BindSessionSpecRequest, DaemonState,
-    OrchestrateBody, SessionQuery,
+    update_session_spec_binding, workspace_tasks_path, BindSessionSpecRequest, OrchestrateBody,
+    SessionQuery, SessionRoutesCtx,
 };
 use rightkit_agent_daemon::enforce_trusted_source_authority;
 pub async fn orchestrate_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<OrchestrateBody>,
@@ -49,7 +49,7 @@ pub async fn orchestrate_session(
 }
 
 async fn orchestrate_session_once(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     id: String,
     headers: HeaderMap,
     body: OrchestrateBody,
@@ -177,7 +177,7 @@ pub(crate) fn conductor_failure_class(error: &str) -> (&'static str, &'static st
 }
 
 pub(crate) async fn bind_session_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<BindSessionSpecRequest>,
@@ -201,7 +201,7 @@ pub(crate) async fn bind_session_spec_handler(
     Ok(Json(session_binding_row(&state, &id).await?))
 }
 pub(crate) async fn clear_session_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -212,7 +212,7 @@ pub(crate) async fn clear_session_spec_handler(
     Ok(Json(session_binding_row(&state, &id).await?))
 }
 pub(crate) async fn get_session_spec_completion_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     Ok(Json(
@@ -220,7 +220,7 @@ pub(crate) async fn get_session_spec_completion_handler(
     ))
 }
 pub(crate) async fn get_tasks(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Query(q): Query<SessionQuery>,
 ) -> Json<serde_json::Value> {
     let mut rows = Vec::new();
@@ -272,7 +272,7 @@ pub(crate) async fn get_tasks(
     Json(serde_json::json!(rows))
 }
 pub(crate) async fn get_artifacts(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let artifacts = match state.get_session(&id) {
@@ -300,7 +300,7 @@ pub(crate) async fn get_artifacts(
     Ok(Json(serde_json::json!(rows)))
 }
 pub(crate) async fn get_taskgraph(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
@@ -314,7 +314,7 @@ pub(crate) async fn get_taskgraph(
 /// F1 — per-sub-agent roster rows for the session agent rail (flat array of
 /// child rows; the TUI and the in-process session host read this shape).
 pub async fn get_session_agents(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
@@ -329,7 +329,7 @@ pub async fn get_session_agents(
 /// where `main` is the session's own entry, so clients that assume every array
 /// entry is a child never see it.
 pub(crate) async fn get_session_agents_route(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {

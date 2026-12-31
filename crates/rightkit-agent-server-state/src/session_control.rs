@@ -155,6 +155,34 @@ impl SessionControl {
         &self.0
     }
 
+    pub async fn resume_session_with_ws(
+        &self,
+        id: &str,
+        ws_override: Option<&str>,
+    ) -> Option<Arc<LiveSession>> {
+        self.0.resume_session_with_ws(id, ws_override).await
+    }
+
+    pub async fn resume_session_trusted(&self, id: &str, workspace_root: &str) -> bool {
+        self.0.resume_session_trusted(id, workspace_root).await
+    }
+
+    pub fn handoff_intake_is_fenced(&self, session_id: &str) -> bool {
+        self.0.handoff_intake_is_fenced(session_id)
+    }
+
+    pub fn session_workspace_trust(&self, root: &str) -> rightkit_agent_policy::WorkspaceTrust {
+        self.0.session_workspace_trust(root)
+    }
+
+    pub fn cli_launch_contexts(&self) -> Option<&crate::api::StoredCliLaunchContexts> {
+        self.0.cli_launch_contexts()
+    }
+
+    pub fn dispatch_classifier(&self) -> Option<Arc<dyn crate::api::DispatchClassifier>> {
+        self.0.dispatch_classifier()
+    }
+
     pub fn sessions(&self) -> &Mutex<HashMap<String, Arc<LiveSession>>> {
         &self.0.sessions
     }
@@ -163,3 +191,25 @@ impl SessionControl {
         self.0.storage.as_ref()
     }
 }
+
+mod sealed {
+    pub trait Daemon {
+        fn daemon(&self) -> &super::DaemonState;
+    }
+}
+
+/// The daemon state or a handle over it, for the functions of this crate that take either.
+pub trait DaemonHandle: sealed::Daemon {}
+impl sealed::Daemon for DaemonState {
+    fn daemon(&self) -> &DaemonState {
+        self
+    }
+}
+impl sealed::Daemon for SessionControl {
+    fn daemon(&self) -> &DaemonState {
+        &self.0
+    }
+}
+impl DaemonHandle for DaemonState {}
+impl DaemonHandle for SessionControl {}
+pub(crate) use sealed::Daemon;

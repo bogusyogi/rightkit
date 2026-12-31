@@ -12,7 +12,7 @@
 use super::*;
 
 pub(crate) async fn issue_capability_lease(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<IssueLeaseRequest>,
@@ -32,7 +32,7 @@ pub(crate) async fn issue_capability_lease(
         return Err(StatusCode::BAD_REQUEST);
     }
     let profile = launchable_cli_profile_for_session(
-        &state,
+        &state.control,
         provider_id.clone(),
         &session_id,
         &live.workspace_root,
@@ -212,7 +212,7 @@ pub(crate) async fn issue_capability_lease(
 }
 
 pub(crate) async fn list_capabilities(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
@@ -230,7 +230,7 @@ pub(crate) async fn list_capabilities(
 }
 
 pub(crate) async fn call_capability(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<CapabilityCallRequest>,
@@ -310,7 +310,7 @@ pub(crate) async fn call_capability(
                 ToolResult::error("verification commands cannot run in the background")
             } else {
                 governed_tool_call(
-                    &state,
+                    &state.control,
                     &session_id,
                     call_id.clone(),
                     "shell".to_string(),
@@ -324,7 +324,7 @@ pub(crate) async fn call_capability(
         }
         _ => {
             governed_tool_call(
-                &state,
+                &state.control,
                 &session_id,
                 call_id.clone(),
                 body.name,
@@ -357,7 +357,7 @@ pub(crate) async fn call_capability(
 }
 
 pub(crate) async fn memory_recall(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     args: &Value,
 ) -> Result<ToolResult, StatusCode> {
@@ -403,7 +403,7 @@ pub(crate) async fn memory_recall(
 }
 
 pub(crate) async fn delegate_task(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     args: &Value,
 ) -> ToolResult {
@@ -424,7 +424,7 @@ pub(crate) async fn delegate_task(
 }
 
 pub(crate) async fn delegate_parallel(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     args: &Value,
 ) -> ToolResult {
@@ -554,7 +554,7 @@ pub(crate) fn flat_delegate_runtime(
 }
 
 pub(crate) async fn authorize_lease(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     headers: &HeaderMap,
 ) -> Result<
@@ -606,7 +606,7 @@ pub(crate) async fn authorize_lease(
 }
 
 pub(crate) async fn authorize_gateway_lease(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     headers: &HeaderMap,
 ) -> Result<
@@ -632,7 +632,7 @@ pub(crate) async fn authorize_gateway_lease(
     Ok((lease, tools, instance_key))
 }
 
-pub(crate) async fn runtime_contains_binding(state: &DaemonState, binding_id: &str) -> bool {
+pub(crate) async fn runtime_contains_binding(state: &SessionRoutesCtx, binding_id: &str) -> bool {
     state.driver_host.contains(binding_id).await
         || match state.cli_bridge.as_ref() {
             Some(bridge) => bridge.contains(binding_id).await,
@@ -890,6 +890,7 @@ mod memory_recall_tests {
         let workspace = tempfile::tempdir().expect("workspace");
         let root = workspace.path().to_string_lossy().into_owned();
         let state = crate::scratch_state::scratch_daemon().with_memory_backend(backend.clone());
+        let state = crate::ctx_of(&state);
         let _live = state.create_session("recall-repo", None, &root, "recall", None);
         super::memory_recall(
             &state,

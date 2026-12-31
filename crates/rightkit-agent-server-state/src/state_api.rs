@@ -188,10 +188,11 @@ pub fn instinct_guidance_block(state: &DaemonState) -> Option<String> {
 /// nothing is cached. An effort change keeps the prefix bytes (the effort travels in the request's
 /// reasoning field), so only a model switch warns.
 pub fn model_switch_cache_warning(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     id: &str,
     new_model: &str,
 ) -> Option<String> {
+    let state = crate::session_control::Daemon::daemon(state);
     let live = state.get_session(id)?;
     if lock_recover(&live.model, "session.model").as_str() == new_model.trim() {
         return None;
@@ -280,12 +281,13 @@ async fn run_model_switch_hooks(
 /// so memory and `config_json` can never diverge on the provider a request
 /// actually uses.
 pub async fn update_session_route(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     id: &str,
     model: &str,
     provider_id: Option<&str>,
     effort: Option<&str>,
 ) -> Result<bool, StatusCode> {
+    let state = crate::session_control::Daemon::daemon(state);
     update_session_route_inner(state, id, Some(model), provider_id, effort).await
 }
 
