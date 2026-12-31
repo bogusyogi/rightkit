@@ -157,7 +157,7 @@ pub fn parked_step(state: ChatState, hidden: bool) -> ParkedStep {
     }
 }
 
-/// The one wake line for a parked message: `queued`, `refused` or `unknown`. Never retried: a
+/// The one wake line for a parked message: `queued`, `refused`, `not_started` or `unknown`. Never retried: a
 /// refused or unclear line leaves the message for the hook.
 pub fn queue_parked_line(binary: &Path, item: &codex_hook::Parked) -> &'static str {
     let args = [
@@ -170,6 +170,7 @@ pub fn queue_parked_line(binary: &Path, item: &codex_hook::Parked) -> &'static s
     match run_capture(binary, &args, QUEUE_TIMEOUT) {
         Ok(out) if out.success && queued_id(&out.stdout).is_some() => "queued",
         Ok(out) if !out.success => "refused",
+        Err(RunFailure::NotStarted(_)) => "not_started",
         _ => "unknown",
     }
 }

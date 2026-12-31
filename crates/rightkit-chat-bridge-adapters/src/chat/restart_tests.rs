@@ -68,3 +68,56 @@ fn restart_needs_a_registry_file_naming_the_caller() {
         &route(Some("d:/work"), "Pulsar")
     ));
 }
+
+fn unnamed_successor(case: &str, cwd: &str, old_pid: u32, old_start: &str) -> bool {
+    let dir = std::env::temp_dir().join(format!("restart-unnamed-{case}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a temp folder");
+    let registry = serde_json::json!({
+        "pid": 4243,
+        "sessionId": "new-session",
+        "cwd": cwd,
+        "entrypoint": "cli",
+    });
+    std::fs::write(dir.join("4243.json"), registry.to_string()).expect("a registry file");
+    let mut old = route(Some("d:/projects/atlas"), "atlas");
+    old.to_pid = Some(old_pid);
+    old.to_start = Some(old_start.to_string());
+    let accepted = route_restarted(std::slice::from_ref(&dir), &caller(true), &old);
+    let _ = std::fs::remove_dir_all(&dir);
+    accepted
+}
+
+const GONE_PID: u32 = u32::MAX - 1;
+
+#[test]
+fn an_unnamed_chat_that_restarted_is_its_successor() {
+    assert!(unnamed_successor(
+        "same",
+        "d:/projects/atlas",
+        GONE_PID,
+        "1"
+    ));
+}
+
+#[test]
+fn an_unnamed_chat_in_another_folder_is_not_the_successor() {
+    assert!(!unnamed_successor(
+        "other",
+        "d:/elsewhere/atlas",
+        GONE_PID,
+        "1"
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unnamed_chat_whose_original_still_runs_is_not_replaced() {
+    let pid = std::process::id();
+    let start = roster::process_start_ticks(pid).expect("own start");
+    assert!(!unnamed_successor(
+        "running",
+        "d:/projects/atlas",
+        pid,
+        &start.to_string()
+    ));
+}

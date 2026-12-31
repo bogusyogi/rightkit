@@ -346,8 +346,8 @@ pub fn route_successor(
 /// needs the old process alive, so it refuses this case. This one holds only when all of these
 /// are true: the caller was proven from its own registry file (`detected`); that file (in
 /// `claude_dirs`) names the proven session, is not Pulse's own entrypoint, and has the same
-/// non-empty listed title (profile label included) and working folder the route recorded; the
-/// route recorded the receiving
+/// listed title (the folder's name for an unnamed chat, profile label included) and working
+/// folder the route recorded; the route recorded the receiving
 /// process (`to_pid` and `to_start`) and that process is verifiably gone or is another process
 /// (its start no longer matches); and the caller is a different process from it. A chat that
 /// shares a name and folder with the addressed one while that one still runs is never accepted.
@@ -403,16 +403,18 @@ pub fn route_restarted(
                 e.starts_with(brand::brand().entrypoint_prefix.as_str()) || e == "cc-post"
             });
             let new_pid = value.get("pid").and_then(serde_json::Value::as_u64);
-            let named = text("name").map(|name| name.trim().to_string());
-            let title = named
-                .filter(|name| !name.is_empty())
-                .map(|name| match label {
-                    Some(label) => format!("{name} ({label})"),
-                    None => name,
-                });
+            let named = roster::title_for(
+                &text("name").unwrap_or_default(),
+                &text("cwd").unwrap_or_default(),
+                "Claude chat",
+            );
+            let title = match label {
+                Some(label) => format!("{named} ({label})"),
+                None => named,
+            };
             !own && text("sessionId").as_deref() == Some(proven.id.as_str())
                 && new_pid.is_some_and(|p| p != u64::from(pid))
-                && title.as_deref() == Some(route.to_name.as_str())
+                && title == route.to_name
                 && text("cwd").as_deref() == Some(cwd)
         })
     })
