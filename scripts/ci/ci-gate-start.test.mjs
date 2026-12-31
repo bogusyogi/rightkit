@@ -12,9 +12,10 @@ import { crateWorkspaces, pathDependencies, reverseDependents } from "./crate-wo
 import { cacheArchives, PASS_RECORDS } from "./ci-scans-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
-const GATE_ON_RUNNER_STEP_NAME = "Build the pinned RustRight gate and name its home";
+const GATE_ON_RUNNER_STEP_NAME = "Install the published RustRight gate and name its home";
 
-const GATE_CHECKOUT_STEP_NAME = "Check out the RustRight gate at its pinned commit";
+const GATE_RELEASE_VERSION = "0.6.45";
+const GATE_RELEASE_COMMIT = "ff5401043fcacee0b5b898db087531a71f8eb11b";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_TEXT = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
 // ci.yml plus the two closure jobs of ci-closure.yml, as ci-plan reads them: every rule below holds for both.
@@ -24,7 +25,7 @@ const tree = "b".repeat(40);
 const parent = "c".repeat(40);
 const read = () => { throw new Error("a gate start reads no file"); };
 
-test("a dispatch with expected_tree and no unit selector is a gate start; with a selector it is the fixture path, unchanged", () => {
+test("only a tree without selectors resolves to a gate start", () => {
   assert.deepEqual(resolveDispatchRequest({ expectedTree: tree, read }), { kind: "gate", tree });
   assert.deepEqual(resolveDispatchRequest({ units: "", unitsFile: "", exceptionId: "", expectedTree: ` ${tree} `, read }), { kind: "gate", tree });
   const fixture = { kind: "select", tokens: "rust:rightkit-decimal", source: "units" };
@@ -352,14 +353,14 @@ test("ci.yml: a gate start runs Cargo.lock and rustfmt and the secret scan, and 
       assert.ok(!/rightkit-gate/.test(step.run ?? ""), `${name}: ${step.name ?? step.run} must not run the gate's check door`);
       const content = `${step.run ?? ""}${JSON.stringify(step.with ?? {})}`;
       assert.ok(!/rk-gate-class-a-/.test(content), `${name}: ${step.name ?? step.run} must not stage the Class A cache`);
-      // S32: the compile shards run `gate build` per workspace, so they build the pinned gate; nothing else stages it.
-      if (![GATE_CHECKOUT_STEP_NAME, GATE_ON_RUNNER_STEP_NAME, ...GATE_STORE_STEPS].includes(step.name)) assert.ok(!/gate-home\/|\.rustright-gate/.test(content), `${name}: ${step.name ?? step.run} must not stage the gate`);
+      // S32: the compile shards run `gate build` per workspace, so they install the pinned gate; nothing else stages it.
+      if (![GATE_ON_RUNNER_STEP_NAME, ...GATE_STORE_STEPS].includes(step.name)) assert.ok(!/gate-home\/|\.rustright-gate/.test(content), `${name}: ${step.name ?? step.run} must not stage the gate`);
     }
   }
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.ok(CI.jobs[job].needs.includes("hygiene"), `${job} waits for hygiene`);
 });
 
-// The test shards restore the gate and its build store before the gate is built. The closure jobs run plain cargo check and have no gate.
+// Only compile shards use Gate. Closure checks have a separate, lighter setup.
 const GATE_STORE_STEPS = ["Restore the gate and its build store", "Save the gate and its build store"];
 test("ci.yml: every gate job restores the gate's build store first and saves it, after a failure too, under one key", () => {
   for (const job of ["closure-windows", "closure-macos"]) assert.ok(!CI.jobs[job].steps.some((step) => /RK_GATE|rk-gate-|\.rustright-gate/.test(JSON.stringify(step))), `${job}: builds, stores and calls no gate`);
@@ -368,14 +369,14 @@ test("ci.yml: every gate job restores the gate's build store first and saves it,
     const at = (name) => steps.findIndex((step) => step.name === name);
     const [restore, save] = GATE_STORE_STEPS.map((name) => steps[at(name)]);
     assert.ok(restore && save, `${job}: both store steps`);
-    assert.ok(at(GATE_STORE_STEPS[0]) < at(GATE_CHECKOUT_STEP_NAME), `${job}: restored before the gate is built`);
+    assert.ok(at(GATE_STORE_STEPS[0]) < at(GATE_ON_RUNNER_STEP_NAME), `${job}: restored before Gate installation`);
     assert.ok(at(GATE_STORE_STEPS[1]) > at(GATE_ON_RUNNER_STEP_NAME) && at(GATE_STORE_STEPS[1]) < steps.findIndex((step) => step.name === "Upload QA evidence"), `${job}: saved after the gate ran`);
     assert.match(restore.uses, /^actions\/cache\/restore@[0-9a-f]{40}/);
     assert.match(save.uses, /^actions\/cache\/save@[0-9a-f]{40}/);
     assert.equal(save.if, "${{ !cancelled() && env.RK_GATE != '' }}", `${job}: a failed or timed-out job keeps what it compiled, once the gate exists`);
     assert.equal(save.with.key, restore.with.key, `${job}: one key`);
     assert.equal(save.with.path, restore.with.path, `${job}: one path set`);
-    for (const dir of ["gate-bin", "gate-home", "gate-cache"]) assert.ok(cacheArchives(restore.with.path, `\${{ runner.temp }}/${dir}/builds/a.rlib`), `${job}: caches ${dir}`);
+    for (const dir of ["gate-release", "gate-home", "gate-cache"]) assert.ok(cacheArchives(restore.with.path, `\${{ runner.temp }}/${dir}/builds/a.rlib`), `${job}: caches ${dir}`);
     // A restored pass record would let an unchanged step count as passed without running (Oracle review, 18 December 2026).
     for (const step of [restore, save]) {
       const archives = (file) => cacheArchives(step.with.path, file);
@@ -555,4 +556,33 @@ test("#2341 isolates the measured Mac server checks without evicting the success
   assert.equal(current.closure[2].tokens, "rust-check:rightkit-agent-server");
   assert.deepEqual(tokensOf(current.closure), check.map((name) => "rust-check:" + name).sort());
   assertGateStartFits({ workflow: CI, key: "macos", plan: current });
+});
+
+test("ci gate jobs install the published v0.6.45 release and bind cache identity to its exact commit", () => {
+  for (const job of ["shards-windows", "shards-macos"]) {
+    const steps = CI.jobs[job].steps;
+    const install = steps.find((step) => step.name === GATE_ON_RUNNER_STEP_NAME);
+    assert.ok(install, job + ": published gate install step");
+    assert.match(install.run ?? "", /install-gate-release\.sh/, job + ": release installer");
+    assert.match(install.run ?? "", new RegExp("RK_GATE_VERSION=" + GATE_RELEASE_VERSION), job + ": release version");
+    assert.doesNotMatch(install.run ?? "", /go build|actions\/checkout/, job + ": no source-built gate");
+    const restore = steps.find((step) => step.name === "Restore the gate and its build store");
+    assert.ok(restore.with.key.includes(GATE_RELEASE_VERSION + "-" + GATE_RELEASE_COMMIT + "-"), job + ": cache pins release and commit");
+  }
+});
+
+test("hosted CI guidance leaves all retired selectors empty", () => {
+  const inputs = parseYaml(CI_TEXT).on.workflow_dispatch.inputs;
+  for (const key of ["units", "units_file", "all_units_exception"]) {
+    assert.match(inputs[key].description, /Leave empty and use gate remote/);
+  }
+  const instructions = fs.readFileSync(path.join(ROOT, "ci/units/README.md"), "utf8");
+  assert.match(instructions, /gate remote \. --commit HEAD/);
+  assert.doesNotMatch(instructions, /Exactly one is required/);
+});
+
+test("Windows release extraction works without optional unzip on the runner", () => {
+  const installer = fs.readFileSync(path.join(ROOT, ".github/scripts/install-gate-release.sh"), "utf8");
+  assert.doesNotMatch(installer, /^\s*unzip\s/m);
+  assert.match(installer, /System32\/tar\.exe" -xf/);
 });
