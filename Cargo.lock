@@ -15498,7 +15498,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -17115,7 +17115,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -17138,7 +17138,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-android",

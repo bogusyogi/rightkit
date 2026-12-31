@@ -150,8 +150,8 @@ pub(crate) fn write_new(
     replace(vault_path, vault)
 }
 
-/// Removes everything this device's vault left on disk: the vault, its sync state, queued signals and the lock file.
-/// The keys are in the host's key store and the host removes them. It does not ask what was sent ([`wipe_if_sent`]).
+/// Removes everything this device's vault left on disk: the vault, its sync state and queued signals. The empty lock
+/// file stays: unlinked, a waiter on the old file and a later writer would each hold a lock of their own. The keys are in the host's key store and the host removes them. It does not ask what was sent ([`wipe_if_sent`]).
 pub fn wipe(vault_path: &Path, state_path: &Path) -> Result<(), Failure> {
     let _write = hold_if_present(vault_path)?;
     remove_files(vault_path, state_path)
@@ -208,11 +208,7 @@ fn remove_files(vault_path: &Path, state_path: &Path) -> Result<(), Failure> {
         Err(_) => Err(failed()),
     };
     remove(vault_path.to_path_buf())?;
-    let rest = [
-        state_path.to_path_buf(),
-        beside(".signals"),
-        beside(".lock"),
-    ];
+    let rest = [state_path.to_path_buf(), beside(".signals")];
     let left = rest.map(remove).into_iter().filter(Result::is_err).count();
     if left > 0 {
         return Err(failed());

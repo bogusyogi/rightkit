@@ -686,35 +686,41 @@ pub fn get_assertion(
     let context = caller::context(&established, pk::UserProof::Verification);
     pk::candidates(&options, &context, &[])?;
 
-    let needs_write_lock = matches!(
-        request.extensions.large_blob,
-        Some(pk::LargeBlobRequest::Write(_))
-    );
-    let _write = if needs_write_lock {
-        Some(filelock::hold(vault_path)?)
-    } else {
-        None
+    // A largeBlob write is known to write from the start. A counter that moves is known only once the record is read:
+    // then the lock is taken and everything is read and signed again under it.
+    let mut write = match request.extensions.large_blob {
+        Some(pk::LargeBlobRequest::Write(_)) => Some(filelock::hold(vault_path)?),
+        _ => None,
     };
-    let mut session = Session::open(vault_path, layout, root_key)?;
-    let mut stored = store::load_passkeys(&session.vault, layout)?;
-    let entry = stored
-        .iter_mut()
-        .find(|s| s.credential.credential_id() == chosen.as_slice())
-        .ok_or(Failure::new("no_credential", "no_credential"))?;
-    let counter_before = entry.credential.sign_count();
-    // Computed per assertion, so a read-only get takes no write lock; it is stored when the record is written anyway.
-    entry
-        .credential
-        .refresh_backup_state(vault_is_synced(vault_path));
-    let assertion = pk::get(&options, &context, &mut entry.credential)?;
-    let large_blob_written = assertion
-        .client_extension_results
-        .large_blob
-        .as_ref()
-        .and_then(|b| b.written)
-        == Some(true);
-    // Persist when a device-bound credential's counter moved or largeBlob.write mutated the credential record.
-    if entry.credential.sign_count() != counter_before || large_blob_written {
+    let assertion = loop {
+        let mut session = Session::open(vault_path, layout, root_key)?;
+        let mut stored = store::load_passkeys(&session.vault, layout)?;
+        let entry = stored
+            .iter_mut()
+            .find(|s| s.credential.credential_id() == chosen.as_slice())
+            .ok_or(Failure::new("no_credential", "no_credential"))?;
+        let counter_before = entry.credential.sign_count();
+        // Computed per assertion, so a read-only get takes no write lock; it is stored when the record is written anyway.
+        entry
+            .credential
+            .refresh_backup_state(vault_is_synced(vault_path));
+        let assertion = pk::get(&options, &context, &mut entry.credential)?;
+        let large_blob_written = assertion
+            .client_extension_results
+            .large_blob
+            .as_ref()
+            .and_then(|b| b.written)
+            == Some(true);
+        // Persist when a device-bound credential's counter moved or largeBlob.write mutated the credential record.
+        if entry.credential.sign_count() == counter_before && !large_blob_written {
+            break assertion;
+        }
+        if write.is_none() {
+            // Never wait for the lock with a session open: its holder may be waiting for the session.
+            drop(session);
+            write = Some(filelock::hold(vault_path)?);
+            continue;
+        }
         store::store_update(
             &mut session.vault,
             layout,
@@ -722,7 +728,8 @@ pub fn get_assertion(
             &entry.credential,
             caller::now_unix(),
         )?;
-    }
+        break assertion;
+    };
     response_text(&webauthn::assertion_json(
         &assertion,
         established.client_data_json.as_deref(),
@@ -1256,6 +1263,29 @@ mod tests {
             true,
         )?;
         assert_eq!(backup_bits(&signed)?, 0);
+
+        // Its counter is a write: it waits for the lock, and after a sign-out it finds nothing and writes nothing.
+        let lock = filelock::hold(&path)?;
+        let (vault, id) = (path.clone(), bound.credential_id().to_vec());
+        let (layout_copy, key_copy, caller_copy) = (layout.clone(), key.clone(), caller.clone());
+        let waiting = std::thread::spawn(move || {
+            get_assertion(
+                &vault,
+                &layout_copy,
+                &key_copy,
+                &caller_copy,
+                &get_request("example.com", ""),
+                &Base64UrlUnpadded::encode_string(&id),
+                true,
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!waiting.is_finished(), "saved without the write lock");
+        std::fs::remove_file(&path)?;
+        drop(lock);
+        let answered = waiting.join().map_err(|_| "the thread failed")?;
+        assert_eq!(answered.err().map(|e| e.code), Some("no_vault"));
+        assert!(!path.exists());
         Ok(())
     }
 
