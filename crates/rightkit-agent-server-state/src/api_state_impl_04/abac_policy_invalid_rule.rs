@@ -1,5 +1,5 @@
 use super::*;
-pub(in super::super) use rightkit_agent_server_live::live_session::is_engine_isolation_worktree;
+pub(in super::super) use rightkit_agent_server_session::live_session::is_engine_isolation_worktree;
 
 /// Rule id prefix of the fail-closed ABAC policy installed when a configured
 /// policy cannot be loaded.
@@ -372,7 +372,7 @@ pub(in super::super) fn own_tool_limit(
     else {
         return ceiling;
     };
-    match rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(
+    match rightkit_agent_server_session::defaults::resolve_toolset_profile_with_config(
         own,
         workspace_config,
     ) {

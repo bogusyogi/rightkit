@@ -1,6 +1,6 @@
 use axum::{response::Json, routing::get, Router};
 use rightkit_agent_config::HostConfig;
-pub use rightkit_agent_server_launch::defaults::{
+pub use rightkit_agent_server_session::defaults::{
     resolve_toolset_profile, resolve_toolset_profile_with_config,
 };
 pub use rightkit_agent_server_tools::profiles::*;

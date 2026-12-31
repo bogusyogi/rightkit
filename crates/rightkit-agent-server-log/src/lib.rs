@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub mod audit;
 pub mod effect_receipt_sink;
 pub mod evo_db;
+pub mod lessons;
 pub mod native_transcript_exporter;
 pub mod observation;
 pub mod rollout_store;

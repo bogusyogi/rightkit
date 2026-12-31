@@ -23,7 +23,7 @@ use axum::{
     routing::{delete, get, post},
     Router,
 };
-pub use rightkit_agent_server_live::presence::*;
+pub use rightkit_agent_server_session::presence::*;
 pub use rightkit_agent_server_supervision::idle_fence::idle_resource_metrics;
 use rightkit_agent_server_supervision::idle_fence::{
     idle_mutation_fence, IDLE_EVICTIONS, IDLE_PASSIVATIONS,

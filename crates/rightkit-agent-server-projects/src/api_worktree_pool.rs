@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use crate::api::{governed_workspace_worktree_pool, open_subagent_worktree_pool};
 use crate::api_permissions::enforce_trusted_source_authority;
-use rightkit_agent_server_live::session_reader::SessionReader;
+use rightkit_agent_server_session::session_reader::SessionReader;
 
 pub fn worktree_pool_routes() -> Router<SessionReader> {
     Router::new()

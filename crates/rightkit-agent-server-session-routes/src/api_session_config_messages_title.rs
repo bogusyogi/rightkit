@@ -1,5 +1,5 @@
 use super::*;
-pub use rightkit_agent_server_live::live_session::touch_session;
+pub use rightkit_agent_server_session::live_session::touch_session;
 
 pub use rightkit_agent_server_contract::Attachment;
 
@@ -213,7 +213,7 @@ pub fn session_row(s: &LiveSession) -> serde_json::Value {
         "thinkingBudgetTokens": s.thinking_budget_tokens,
         "disableThinking": s.disable_thinking,
         "safeMode": s.safe_mode,
-        "permissionMode": rightkit_agent_server_live::live_session::live_session_permission_mode_wire(s),
+        "permissionMode": rightkit_agent_server_session::live_session::live_session_permission_mode_wire(s),
         // Tags are set via PATCH which persists to storage; live sessions have none by default.
         "tags": [],
         // Cumulative session spend in USD, or null when unpriced/not-yet-known.

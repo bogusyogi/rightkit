@@ -1,4 +1,4 @@
-pub use rightkit_agent_server_services::project::workspace_skill_store_path;
+pub use rightkit_agent_server_contract::project::workspace_skill_store_path;
 // Workspace skill activation (mcp R13): skills found in a trusted workspace's `.agents/skills`
 // and `.claude/skills` are candidates until a user activates them. The record lives under the
 // state root (`workspace-skills.json`), keyed by workspace trust key + slug + the `SKILL.md`

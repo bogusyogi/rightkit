@@ -77,6 +77,7 @@ pub(crate) use rightkit_agent_server_collaboration::api_session_handoff;
 pub(crate) use rightkit_agent_server_collaboration::api_side_question;
 pub(crate) use rightkit_agent_server_collaboration::api_task_list;
 pub(crate) use rightkit_agent_server_collaboration::api_teams;
+pub(crate) use rightkit_agent_server_contract::api_stores;
 pub(crate) use rightkit_agent_server_extensions::api_execution;
 pub(crate) use rightkit_agent_server_extensions::api_external_observations;
 pub(crate) use rightkit_agent_server_extensions::api_local_models;
@@ -98,7 +99,6 @@ pub(crate) use rightkit_agent_server_runtime::api_runtime;
 pub(crate) use rightkit_agent_server_runtime::api_skills;
 pub(crate) use rightkit_agent_server_session_routes::api_drivers;
 pub(crate) use rightkit_agent_server_session_routes::api_sessions;
-pub(crate) use rightkit_agent_server_stores::api_stores;
 mod api_web;
 pub use api_notifications::{
     push_session_event, set_push_gateway, set_push_notifications, PushEventKind, PushGateway,

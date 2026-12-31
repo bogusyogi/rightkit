@@ -204,16 +204,8 @@ impl DaemonState {
         }
     }
 
-    pub fn skillopt_ctx(&self) -> rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx {
-        rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx {
-            skillopt_runs: self.skillopt_runs.clone(),
-            skillopt_store_path: self.skillopt_store_path.clone(),
-            license: self.license(),
-        }
-    }
-
-    pub fn skills_ctx(&self) -> rightkit_agent_server_stores::skills_ctx::SkillsCtx {
-        rightkit_agent_server_stores::skills_ctx::SkillsCtx {
+    pub fn skills_ctx(&self) -> rightkit_agent_server_contract::skills_ctx::SkillsCtx {
+        rightkit_agent_server_contract::skills_ctx::SkillsCtx {
             skill_dirs: self.skill_dirs.clone(),
             trust: self.workspace_trust_records(),
         }
@@ -408,8 +400,8 @@ impl DaemonState {
 
     fn workspace_trust_records(
         &self,
-    ) -> rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords {
-        rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords::new(
+    ) -> rightkit_agent_server_contract::skills_ctx::WorkspaceTrustRecords {
+        rightkit_agent_server_contract::skills_ctx::WorkspaceTrustRecords::new(
             self.workspace_trust_store.clone(),
             self.workspace_trust_store_path.clone(),
         )

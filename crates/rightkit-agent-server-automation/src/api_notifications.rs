@@ -5,10 +5,10 @@ use axum::{
     routing::{get, post},
     Router,
 };
-pub use rightkit_agent_server_services::notifications::{
+pub use rightkit_agent_server_contract::notifications::{
     append_desktop_notification, notifications_store_path,
 };
-use rightkit_agent_server_services::notifications::{
+use rightkit_agent_server_contract::notifications::{
     current_unix_seconds, load_notifications, save_notifications,
 };
 use serde::{Deserialize, Serialize};

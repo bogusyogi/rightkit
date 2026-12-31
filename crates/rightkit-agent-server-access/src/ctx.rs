@@ -2,13 +2,13 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use rightkit_agent_server_contract::api_stores::{
+    PermissionDenialRow, PersistentPermissionRuleStore, WorkspaceTrustRecord, WorkspaceTrustStore,
+};
+use rightkit_agent_server_contract::skills_ctx::WorkspaceTrustRecords;
 use rightkit_agent_server_host::license_handle::License;
 use rightkit_agent_server_state::api::LiveSession;
 use rightkit_agent_server_state::session_control::SessionControl;
-use rightkit_agent_server_stores::api_stores::{
-    PermissionDenialRow, PersistentPermissionRuleStore, WorkspaceTrustRecord, WorkspaceTrustStore,
-};
-use rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords;
 
 type Sessions = Arc<Mutex<std::collections::HashMap<String, Arc<LiveSession>>>>;
 

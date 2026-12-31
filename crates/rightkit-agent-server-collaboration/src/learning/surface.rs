@@ -2,7 +2,7 @@ use rightkit_agent_learning::{
     DailyAnalyzer, DailyReport, Proposal, ProposalKind, ProposalStatus, ReviewCandidate,
     SessionSummary,
 };
-pub use rightkit_agent_server_services::lessons::LearningHarness;
+pub use rightkit_agent_server_log::lessons::LearningHarness;
 
 #[path = "daily_analysis.rs"]
 mod daily_analysis;

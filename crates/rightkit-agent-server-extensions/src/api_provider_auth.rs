@@ -6,8 +6,8 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use rightkit_agent_server_provider::provider_auth::{broker, provider_status_json};
-pub use rightkit_agent_server_provider::provider_auth::{
+use rightkit_agent_server_config::provider_auth::{broker, provider_status_json};
+pub use rightkit_agent_server_config::provider_auth::{
     fetch_chatgpt_account_models, quiet_login, terminal_login, terminal_logout, terminal_status,
     CatalogModel,
 };

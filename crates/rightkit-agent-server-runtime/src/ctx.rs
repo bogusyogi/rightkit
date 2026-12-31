@@ -7,17 +7,17 @@ use std::sync::{Arc, Mutex};
 use axum::http::StatusCode;
 use rightkit_agent_daemon::{DaemonSettingsStore, EngineConfig};
 use rightkit_agent_orchestration::coding::{AgentRegistry, BlindComparison};
+use rightkit_agent_server_config::inference_runtime::InferenceScheduler;
+use rightkit_agent_server_contract::api_stores::PersistentPermissionRuleStore;
 use rightkit_agent_server_host::license_handle::License;
 use rightkit_agent_server_log::audit::AuditLog;
+use rightkit_agent_server_log::lessons::LearningHarness;
 use rightkit_agent_server_log::observation::ObservationStore;
 use rightkit_agent_server_log::rollout_store::RolloutStore;
 use rightkit_agent_server_log::trajectory::TrajectoryStore;
 use rightkit_agent_server_log::SharedStorage;
-use rightkit_agent_server_provider::inference_runtime::InferenceScheduler;
-use rightkit_agent_server_services::lessons::LearningHarness;
 use rightkit_agent_server_state::api::{LiveSession, SessionRuntimeOptions, TelegramRemoteStatus};
 use rightkit_agent_server_state::session_control::SessionControl;
-use rightkit_agent_server_stores::api_stores::PersistentPermissionRuleStore;
 
 type Sessions = Arc<Mutex<HashMap<String, Arc<LiveSession>>>>;
 
@@ -165,4 +165,12 @@ impl BenchmarksCtx {
             .spawn(role, task, parent_session_id, options)
             .await
     }
+}
+
+/// The SkillOpt routes.
+#[derive(Clone)]
+pub struct SkillOptCtx {
+    pub skillopt_runs: Arc<Mutex<rightkit_agent_learning::SkillOptimizationStore>>,
+    pub skillopt_store_path: Option<PathBuf>,
+    pub license: License,
 }

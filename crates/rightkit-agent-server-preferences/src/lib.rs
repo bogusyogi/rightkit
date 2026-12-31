@@ -1,11 +1,11 @@
 //! Local CLI settings, persistent model selection and provider setup.
 
 use rightkit_agent_server_cli::cli::{cli_provider_ids, ConfigCommand};
+use rightkit_agent_server_config::provider_client;
 use rightkit_agent_server_config::*;
 use rightkit_agent_server_contract::host_options;
 use rightkit_agent_server_extensions::api_provider_auth;
 use rightkit_agent_server_host::{cli_log, host_identity};
-use rightkit_agent_server_provider::provider_client;
 
 mod config_cmd;
 mod model_switch;
