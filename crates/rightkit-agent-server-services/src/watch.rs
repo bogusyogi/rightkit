@@ -111,6 +111,12 @@ pub struct FsWatchManager {
     state: Arc<AsyncMutex<FsWatchStateInner>>,
 }
 
+/// What the filesystem watch routes hold in place of the whole daemon state.
+#[derive(Clone)]
+pub struct FsWatchCtx {
+    pub fs_watch: FsWatchManager,
+}
+
 impl Default for FsWatchManager {
     fn default() -> Self {
         let file_watcher = match FileWatcher::new() {
