@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- **Breaking:** ABI 10. Adds `rkvp_login_update_candidate` and `rkvp_update_login` (both defined by `export_layout_abi!`) and `RKVP_ITEM_CHANGED`. No earlier call changed.
+- `rkvp_phone_account` takes `op: "wipe_sent"`.
+- Requires `rightkit-vault-provider` 0.2.3.
+
 ## 0.5.0
 
 - **Breaking:** ABI 9. `rkvp_vault_items` (defined by `export_layout_abi!`) reads and changes every item of the vault.

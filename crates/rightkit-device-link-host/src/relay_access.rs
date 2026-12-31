@@ -182,7 +182,8 @@ fn relay_host(relay: &str) -> Option<String> {
 fn body_of(entries: &[Entry]) -> Vec<u8> {
     let list: Vec<Value> = entries
         .iter()
-        .map(|e| json!({ "id": e.id, "at": e.at, "until": e.until, "allowed": e.allowed }))
+        // Alphabetical, so a build with serde_json's `preserve_order` signs the same bytes.
+        .map(|e| json!({ "allowed": e.allowed, "at": e.at, "id": e.id, "until": e.until }))
         .collect();
     Value::Array(list).to_string().into_bytes()
 }

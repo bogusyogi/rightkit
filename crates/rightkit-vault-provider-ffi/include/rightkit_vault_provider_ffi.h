@@ -31,7 +31,8 @@ extern "C" {
 // Version 6 adds sans-IO pairing, recovery, and sync FFI over rightkit-vault-sync.
 // Version 7 adds the phone's vault (install, sync, password unlock of a bundle header), one-time codes and passkey signals.
 // Version 9 adds rkvp_vault_items.
-#define RKVP_ABI_VERSION 9
+// Version 10 adds rkvp_login_update_candidate, rkvp_update_login and RKVP_ITEM_CHANGED.
+#define RKVP_ABI_VERSION 10
 
 // Status codes. Never renumbered or reused (the provider's Status).
 enum {
@@ -49,6 +50,7 @@ enum {
     RKVP_COUNTER_NOT_PERSISTABLE = 11, // device-bound passkey: the new counter cannot be stored read-only
     RKVP_NOT_VERIFIED = 12,          // no proof the person was verified for this request
     RKVP_RECOVERY_REQUIRED = 13,     // an interrupted save is still open: only the owner app may finish it
+    RKVP_ITEM_CHANGED = 14,          // the login offered for an update is no longer what it was
     RKVP_INTERNAL = 99
 };
 
@@ -138,6 +140,17 @@ int32_t rkvp_address_fill(const RkvpVault *vault, const char *record_id, const c
 // platform's facts about the caller. The person must have been shown what is saved and verified.
 int32_t rkvp_save_login(const char *path, const uint8_t *root_key, size_t root_key_len, const char *target_json,
                        const char *title, const char *username, const char *password, RkvpBuffer *out);
+
+// Defined by export_layout_abi!. Writes {"match":{"id","title","revision"}} when exactly one login of the target has this
+// user name, else {"match":null}. Writes nothing to the vault.
+int32_t rkvp_login_update_candidate(const char *path, const uint8_t *root_key, size_t root_key_len,
+                                    const char *target_json, const char *username, RkvpBuffer *out);
+
+// Defined by export_layout_abi!. Replaces the password of that login and writes {"id"}; the old one stays in its history.
+// RKVP_ITEM_CHANGED, with nothing written, when it is no longer what was offered. The person must have chosen this.
+int32_t rkvp_update_login(const char *path, const uint8_t *root_key, size_t root_key_len, const char *target_json,
+                          const char *record_id, uint64_t revision, const char *username, const char *password,
+                          RkvpBuffer *out);
 
 // Defined by export_layout_abi!. One request over every item of the vault at `path`; request_json.op is "browse", "item",
 // "reveal", "forms", "form", "save", "trash", "restore", "delete", "empty_trash", "purge_due", "trash_list", "import_preview",

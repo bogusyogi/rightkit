@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- `ops::login_update_candidate` and `ops::update_login`: the password of the one login of a site with a given user name can be replaced, keeping the old one in its history. Refused as `item_changed` (`Status::ItemChanged`, 14) when it is no longer what was offered.
+- `phone::wipe_if_sent`: wipes only when the server has everything the vault holds, under one hold of the write lock. A pass writes no sync state for a vault that was removed meanwhile.
+- Requires `rightkit-vault-sync` 0.3.8.
+
 ## 0.2.2
 
 - An open app locks after 5 minutes away or unused (the time away was 15 seconds).

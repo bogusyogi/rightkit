@@ -159,9 +159,24 @@ public struct VerifiedBackend: CredentialBackend {
     }
 
     public func savePassword(_ request: PasswordSaveRequest) async throws -> String {
+        try Self.saveable(request)
+        return try await inner.savePassword(request)
+    }
+
+    public func savePasswordOrOfferUpdate(_ request: PasswordSaveRequest) async throws -> PasswordSaveOutcome {
+        try Self.saveable(request)
+        return try await inner.savePasswordOrOfferUpdate(request)
+    }
+
+    public func updatePassword(_ request: PasswordSaveRequest,
+                               replacing candidate: PasswordUpdateCandidate) async throws -> String {
+        try Self.saveable(request)
+        return try await inner.updatePassword(request, replacing: candidate)
+    }
+
+    private static func saveable(_ request: PasswordSaveRequest) throws {
         guard !request.password.isEmpty, !request.serviceURL.isEmpty else {
             throw ProviderError.refused("nothing to save")
         }
-        return try await inner.savePassword(request)
     }
 }
