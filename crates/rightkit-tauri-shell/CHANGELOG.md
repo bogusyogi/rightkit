@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.8
+
+- Fixed: the published package lacked `assets/badge-digits.png`, so 0.10.7 did not compile in an app.
+
 ## 0.10.7
 
 - Calls that see one engine death restart the engine once, and an engine spawned during shutdown is stopped.
