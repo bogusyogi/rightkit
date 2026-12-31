@@ -11,6 +11,7 @@ use axum::{
 };
 
 use crate::api::DaemonState;
+use rightkit_agent_server_state::session_control::SessionControl;
 
 use super::approvals::{
     answer_question, compact_session, list_pending, resolve_plan, resolve_tool_approval,
@@ -32,6 +33,14 @@ use super::orchestration::{
     get_session_spec_completion_handler, get_taskgraph, get_tasks, orchestrate_session,
 };
 use super::sse::{get_events_history, get_events_replay_page, get_events_sse};
+
+pub fn rewind_routes() -> Router<SessionControl> {
+    Router::new()
+        .route("/sessions/{id}/rewind", post(rewind_session))
+        .route("/sessions/{id}/redo", post(redo_session))
+        .route("/sessions/{id}/rewind/points", get(rewind_points_handler))
+        .layer(middleware::from_fn(normalize_session_error_envelope))
+}
 
 pub fn sessions_routes() -> Router<DaemonState> {
     Router::new()
@@ -82,9 +91,6 @@ pub fn sessions_routes() -> Router<DaemonState> {
         .route("/sessions/{id}/goal/pause", post(pause_goal))
         .route("/sessions/{id}/goal/resume", post(resume_goal))
         .route("/sessions/{id}/goal/edit", post(edit_goal))
-        .route("/sessions/{id}/rewind", post(rewind_session))
-        .route("/sessions/{id}/redo", post(redo_session))
-        .route("/sessions/{id}/rewind/points", get(rewind_points_handler))
         // SSE stream
         .route("/sessions/{id}/events", get(get_events_sse))
         .route("/sessions/{id}/events/history", get(get_events_history))

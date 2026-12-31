@@ -25,6 +25,6 @@ pub(crate) mod transcript_steps;
 pub mod uploads;
 pub mod validation;
 
-pub use router::sessions_routes;
+pub use router::{rewind_routes, sessions_routes};
 
 // Re-export handler types for external callers that imported via `api_sessions::*`

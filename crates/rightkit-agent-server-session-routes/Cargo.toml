@@ -23,7 +23,7 @@ rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agen
 rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation" }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects" }
 rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
@@ -68,4 +68,4 @@ base64 = { version = "0.23" }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 tempfile = { version = "3" }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state", features = ["test-support"] }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state", features = ["test-support"] }

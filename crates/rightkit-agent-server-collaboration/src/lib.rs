@@ -25,6 +25,8 @@ pub mod api_task_list;
 pub mod api_teams;
 pub mod hooks;
 pub mod learning;
+#[cfg(test)]
+mod session_reader_tests;
 
 mod api_permissions {
     pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;

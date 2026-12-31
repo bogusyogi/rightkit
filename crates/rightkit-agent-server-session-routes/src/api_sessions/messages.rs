@@ -9,6 +9,7 @@ pub use rightkit_agent_server_live::steering::retire_steering_queue;
 
 use rightkit_agent_engine_core::agents::is_website_task;
 use rightkit_agent_engine_protocol::{ContentTrust, ProtocolEvent, TranscriptMessage};
+use rightkit_agent_server_state::session_control::SessionControl;
 use serde::Deserialize;
 
 use super::rewind::strip_system_reminders;
@@ -1281,7 +1282,7 @@ pub async fn edit_goal(
     Ok(Json(serde_json::json!({ "edited": edited })))
 }
 pub(crate) async fn rewind_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionControl>,
     Path(id): Path<String>,
     headers: HeaderMap,
     body: Option<Json<RewindSessionRequest>>,
@@ -1318,7 +1319,7 @@ pub(crate) async fn rewind_session(
     let storage = state
         .get_session(&id)
         .and_then(|live| live.storage.clone())
-        .or_else(|| state.storage.clone());
+        .or_else(|| state.storage().cloned());
     let scope_id = id.clone();
     let lease = std::sync::OnceLock::new();
     let slot = &lease;
@@ -1339,7 +1340,7 @@ pub(crate) async fn rewind_session(
 }
 
 async fn rewind_session_once(
-    state: DaemonState,
+    state: SessionControl,
     id: String,
     headers: HeaderMap,
     body: Option<Json<RewindSessionRequest>>,
@@ -1473,7 +1474,7 @@ pub(crate) struct RewindSessionRequest {
 /// `error` code (`nothing_to_redo`, `turn_since_undo`, `turn_running`) when it
 /// cannot be redone; the reply has the same shape as a rewind.
 pub(crate) async fn redo_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionControl>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -1508,7 +1509,7 @@ pub(crate) async fn redo_session(
 }
 
 pub(crate) async fn rewind_points_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionControl>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let points = super::rewind::rewind_points(&state, &id)

@@ -20,7 +20,7 @@ serde = { version = "1", features = ["derive"] }
 tracing = { version = "0.1" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }
-rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
+rightkit-agent-server-session = { version = "0.1.1", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }
