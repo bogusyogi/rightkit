@@ -234,3 +234,42 @@ mod fold_route_tests {
         assert_eq!(admitted.status(), StatusCode::OK);
     }
 }
+
+#[cfg(test)]
+mod leaf_route_tests {
+    use super::build_router;
+    use crate::scratch_state::scratch_daemon;
+    use axum::{
+        body::Body,
+        http::{Method, Request, StatusCode},
+        Router,
+    };
+    use tower::ServiceExt;
+
+    async fn stays_behind_the_token(
+        router: &Router,
+        method: Method,
+        path: &str,
+        answer: StatusCode,
+    ) {
+        for (bearer, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some("test-token"), answer),
+        ] {
+            let mut request = Request::builder().method(method.clone()).uri(path);
+            if let Some(token) = bearer {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            let request = request.body(Body::empty()).expect("leaf request");
+            let response = router.clone().oneshot(request).await.expect("leaf route");
+            assert_eq!(response.status(), expected, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lsp_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        // The handler requires `workspaceRoot`, so the mounted route refuses the empty query.
+        stays_behind_the_token(&router, Method::GET, "/lsp", StatusCode::BAD_REQUEST).await;
+    }
+}

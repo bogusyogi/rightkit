@@ -13,10 +13,9 @@ use rightkit_agent_coding_tools::lsp_tool::{
     load_lsp_workspace_config, lsp_status, save_lsp_settings, LspSettingsChange, LspWorkspaceServer,
 };
 
-use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
-pub fn lsp_routes() -> Router<DaemonState> {
+pub fn lsp_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route("/lsp", get(get_lsp_handler).put(save_lsp_handler))
 }
 

@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- `lsp_routes` is generic over the router state: it reads none.
 - `read_mcp_config_file` moved to the tools crate and is re-exported here.
 
 ## 0.1.1
