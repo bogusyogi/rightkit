@@ -272,4 +272,12 @@ mod leaf_route_tests {
         // The handler requires `workspaceRoot`, so the mounted route refuses the empty query.
         stays_behind_the_token(&router, Method::GET, "/lsp", StatusCode::BAD_REQUEST).await;
     }
+
+    #[tokio::test]
+    async fn local_model_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        // A body without a JSON content type is refused before anything is probed.
+        let refusal = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+        stays_behind_the_token(&router, Method::POST, "/local-models/probe", refusal).await;
+    }
 }

@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- `local_model_routes` is generic over the router state: it reads none.
 - `lsp_routes` is generic over the router state: it reads none.
 - `read_mcp_config_file` moved to the tools crate and is re-exported here.
 
