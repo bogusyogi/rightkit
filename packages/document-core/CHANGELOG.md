@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Fixed: a saved theme that no longer ships forced the reading column on every load, over a saved full width. The reading width is now full unless the user chose the column.
+
 ## 0.4.1
 
 - Changed: the default document font id is `newsreader`, not `sentient`, a font no host ships any more. A saved choice is unchanged.

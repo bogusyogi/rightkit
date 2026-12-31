@@ -203,7 +203,7 @@ export function useMailApp({ hashRoutes = false }: MailAppOptions = {}) {
     openCompose,
     setView,
     handleMailto: openMailto,
-    countsTotal: counts?.total ?? 0,
+    countsTotal: counts?.primary ?? counts?.total ?? 0,
     setAutostartOn,
     setOnline,
     appUnlocked: appLock.unlocked,

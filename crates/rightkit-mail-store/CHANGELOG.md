@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Add `UnreadCounts::primary`: unread Inbox mail outside Promotions, Social, Updates and Forums.
+
 ## 0.4.2
 
 - Fixed `db_sync_apply::apply_sync_work` to propagate `apply_labels` and `set_history_id` errors inside the sync transaction instead of discarding them, ensuring full rollback on label or cursor write failures.
