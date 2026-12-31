@@ -232,6 +232,9 @@ fn mutation_receipt_records_intent_before_and_after_revision() {
     assert_eq!(service.mutation_receipts().unwrap().last(), Some(&receipt));
 }
 
+/// The lease is one for the whole program, so the other tests' writes to disk come first on a slow one.
+const STARTS_WITHIN: Duration = Duration::from_secs(30);
+
 #[test]
 fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
     use std::sync::mpsc;
@@ -263,9 +266,7 @@ fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
             },
         )
     });
-    restore_entered_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap();
+    restore_entered_rx.recv_timeout(STARTS_WITHIN).unwrap();
 
     let (edit_started_tx, edit_started_rx) = mpsc::channel();
     let (edit_done_tx, edit_done_rx) = mpsc::channel();
@@ -280,9 +281,7 @@ fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
             .map(|_| ());
         edit_done_tx.send(result).unwrap();
     });
-    edit_started_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap();
+    edit_started_rx.recv_timeout(STARTS_WITHIN).unwrap();
     assert!(
         edit_done_rx
             .recv_timeout(Duration::from_millis(100))
@@ -292,7 +291,7 @@ fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
 
     release_restore_tx.send(()).unwrap();
     let (_, receipt) = restore_thread.join().unwrap().unwrap();
-    let edit_result = edit_done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let edit_result = edit_done_rx.recv_timeout(STARTS_WITHIN).unwrap();
     edit_thread.join().unwrap();
 
     assert!(matches!(
