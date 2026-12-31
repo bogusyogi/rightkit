@@ -21,6 +21,7 @@ import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { repeatedGateTables } from "./ci/gate-tables.mjs";
 import { layerBoundaries } from "./ci/layer-reach.mjs";
 import { missingLockEdges } from "./ci/lock-edges.mjs";
+import { packedIncludeProblems } from "./ci/packed-includes.mjs";
 import { frozenContentProblems, isOwnTestFile, moduleParents, publishedVersions } from "./ci/published-contents.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
@@ -633,6 +634,19 @@ function breakingVersion({ root }) {
   return breakingVersionProblems({ units, published: { ...feed.registry?.cargo, ...feed.registry?.npm } });
 }
 
+/** G49: a published crate holds every file its source includes (scripts/ci/packed-includes.mjs). */
+function packedIncludes({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  const parse = loadTomlParse();
+  const crates = files.filter((file) => /^crates\/[^/]+\/Cargo\.toml$/.test(file)).flatMap((file) => {
+    const text = readText(root, file) ?? "";
+    if (!/^(?:include|exclude)\s*=/m.test(text)) return [];
+    const { package: pkg } = parse(text);
+    return pkg && pkg.publish !== false ? [{ name: pkg.name, dir: path.posix.dirname(file), include: pkg.include, exclude: pkg.exclude }] : [];
+  });
+  return packedIncludeProblems({ crates, files, read: (file) => readText(root, file) });
+}
+
 /** G42: every committed JavaScript test is started by a gate step, and every npm package that can be published has a gate workspace. */
 function nodeTestsRun({ root, files }) {
   if (!files.includes(RIGHTKIT_TREE)) return [];
@@ -670,6 +684,7 @@ export const RULES = Object.freeze([
   { id: "published-contents-frozen", gap: "G34", run: publishedContentsFrozen },
   { id: "registry-record-fresh", gap: "G45", run: registryRecordFresh },
   { id: "consumer-locks", gap: "G08", run: consumerLocks },
+  { id: "packed-includes", gap: "G49", run: packedIncludes },
   { id: "file-url", gap: "G12", run: fileUrls },
   { id: "generated-docs", gap: "G10", run: generatedDocs },
   { id: "shared-behavior-presentation", gap: "G40", run: sharedBehaviorPresentation },
