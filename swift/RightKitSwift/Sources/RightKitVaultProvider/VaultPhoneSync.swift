@@ -61,7 +61,7 @@ public final class VaultPhoneSync {
     public private(set) var state: VaultPhoneSyncState = .never
     /// nil after a pass that reached the end, and for every other problem.
     public private(set) var blockedBy: VaultPhoneSyncBlocker?
-    /// Changes not on the server, as the last pass saw them; nil before one. Later edits are not counted.
+    /// Changes not on the server, as the last pass saw them; nil before one and once sync halted. Later edits are not counted.
     public private(set) var waitingToUpload: Int?
     /// The last pass that synced, kept while later ones fail and across app restarts.
     public private(set) var lastSyncedAt: Date?

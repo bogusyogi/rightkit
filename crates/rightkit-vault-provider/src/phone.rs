@@ -277,7 +277,7 @@ pub fn blocked_by(code: &str, trouble: Option<ServerTrouble>) -> Option<&'static
 
 /// One pass of this device's vault against `server`. The answer is the mirror's status plus `revoked`, true only when
 /// the signed device list proves this device was removed, `recovered`, true when a recovery's keys moved over, and
-/// `waiting_to_upload`, the changes of this device that the server does not have, as far as the pass saw.
+/// `waiting_to_upload`, the changes of this device that the server does not have, as far as the pass saw (null once sync halted).
 /// A failed request is reported in the status, not as an error.
 pub fn sync(
     vault_path: &Path,
@@ -370,7 +370,9 @@ pub fn sync(
         wipe(vault_path, state_path)?;
     }
     let count = |name: &str| status.get(name).and_then(Value::as_u64).unwrap_or(0);
-    let waiting = count("pending_ops") + count("deferred_exports");
+    // After a halt a pass no longer reads the vault, so its count would leave out later changes.
+    let halted = status.get("state").and_then(Value::as_str) == Some("halted");
+    let waiting = (!halted).then(|| count("pending_ops") + count("deferred_exports"));
     if let Some(map) = status.as_object_mut() {
         map.insert("waiting_to_upload".to_string(), json!(waiting));
         map.insert("revoked".to_string(), json!(revoked));

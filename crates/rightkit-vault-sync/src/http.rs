@@ -50,7 +50,7 @@ fn sync_retry_policy() -> RetryPolicy {
 pub enum ServerTrouble {
     /// No answer: no network, or nothing reached the server in time.
     Unanswered,
-    /// The server answered that it cannot serve now (429 or 5xx).
+    /// The server answered that it cannot serve now (429 or 5xx), or a sign-in got an answer of no use.
     Unavailable,
 }
 
@@ -163,9 +163,17 @@ impl DeviceSession {
             None
         };
         sign_in(&post, &self.audience, &self.account, &self.keys).ok_or_else(|| {
-            failed.take().unwrap_or(TransportError::Unavailable {
+            let error = failed.take().unwrap_or(TransportError::Unavailable {
                 retry_after_ms: None,
-            })
+            });
+            // An answer that is not the server's, such as a hotel's sign-in page, refuses nobody.
+            if !matches!(error, TransportError::Refused { .. }) {
+                self.trouble
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_or_insert(ServerTrouble::Unavailable);
+            }
+            error
         })
     }
 
@@ -759,6 +767,12 @@ mod retry_tests {
         let (base, _, handle) = spawn_sequence_server(vec![503, 503]);
         assert_eq!(ask(&base), Some(ServerTrouble::Unavailable));
         let _ = handle.join();
+        // An answer that is no challenge, and a plain refusal of this device.
+        for (status, trouble) in [(200, Some(ServerTrouble::Unavailable)), (403, None)] {
+            let (base, _, handle) = spawn_sequence_server(vec![status]);
+            assert_eq!(ask(&base), trouble, "{status}");
+            let _ = handle.join();
+        }
         let gone = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let port = gone.local_addr().expect("local addr").port();
         drop(gone);

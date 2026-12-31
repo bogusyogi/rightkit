@@ -1958,6 +1958,7 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(restarted.lastSyncedAt, synced)
     }
 
+    @MainActor
     func testQuestionsBeforeAVaultChangeNothingOnScreen() async throws {
         let library = FakePhoneVaultLibrary()
         let (account, _) = try makePhoneAccount(library)
