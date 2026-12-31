@@ -1,38 +1,5 @@
 use super::*;
-pub(crate) use rightkit_agent_server_live::events::{
-    goal_state_from_row, now_iso, push_session_artifact, trust_envelope,
-};
-
-pub(crate) async fn persist_artifacts_snapshot(
-    state: &DaemonState,
-    session_id: &str,
-    artifacts: &[rightkit_agent_engine_protocol::ArtifactRow],
-) {
-    let Some(storage) = &state.storage else {
-        return;
-    };
-    let store = storage.lock().await;
-    for artifact in artifacts {
-        if let Err(e) = store.upsert_artifact(session_id, artifact) {
-            tracing::warn!(session_id = %session_id, error = %e, "artifact persist failed");
-        }
-    }
-}
-
-/// `Ok(None)` when the daemon has no store; a failed read is an error, not an empty list.
-pub(crate) async fn load_stored_artifacts(
-    state: &DaemonState,
-    session_id: &str,
-) -> Result<Option<Vec<rightkit_agent_engine_protocol::ArtifactRow>>, String> {
-    let Some(storage) = state.storage.as_ref() else {
-        return Ok(None);
-    };
-    let store = storage.lock().await;
-    store
-        .list_artifacts(session_id)
-        .map(Some)
-        .map_err(|error| error.to_string())
-}
+pub(crate) use rightkit_agent_server_live::events::now_iso;
 
 pub(crate) fn discover_instruction_files(
     workspace_root: &str,

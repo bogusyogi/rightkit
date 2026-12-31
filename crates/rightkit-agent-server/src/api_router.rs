@@ -37,7 +37,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::api_environments::environments_routes())
         .merge(rightkit_agent_engine_attention::attention_routes())
         .merge(browser_workspace_routes)
-        .merge(sessions_routes())
+        .merge(rightkit_agent_server_session_routes::api_sessions::sessions_routes())
         .merge(compaction_archive_routes())
         .merge(context_fold_routes())
         .merge(side_question_routes())

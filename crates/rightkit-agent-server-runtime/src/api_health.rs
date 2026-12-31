@@ -413,7 +413,7 @@ use sandbox::*;
 
 #[path = "api_health/readiness.rs"]
 mod readiness_part;
-pub use readiness_part::*;
+pub(crate) use readiness_part::*;
 
 // ── FM-118 machine status/info runtime surface ──────────────────────────────
 // Added inside api_health.rs only. Health, diagnostics, readiness, sandbox,
