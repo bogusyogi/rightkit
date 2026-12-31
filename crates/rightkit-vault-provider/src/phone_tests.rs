@@ -1395,20 +1395,20 @@ fn the_vault_keeps_the_encryption_seed_through_a_new_root_key() -> R {
     let (phone, root) = recovered_phone(&server, &mut desktop)?;
     let sign: [u8; 32] = phone.seeds[..32].try_into()?;
     let enc: [u8; 32] = phone.seeds[32..].try_into()?;
-    let kept =
-        |root: &[u8], given: Option<&[u8; 32]>| seeds_kept(&phone.vault, root, &sign, given);
+    let kept = |root: &[u8], given: Option<&[u8; 32]>| seeds_kept(&phone.vault, root, &sign, given);
     assert!(kept(&root, None).is_err(), "nothing was given yet");
     // Given twice: the host stopped before it removed its own copy.
     for _ in 0..2 {
         let (seeds, done) = kept(&root, Some(&enc))?;
-        assert_eq!(
-            (seeds.as_slice(), done),
-            (phone.seeds.as_slice(), true)
-        );
+        assert_eq!((seeds.as_slice(), done), (phone.seeds.as_slice(), true));
     }
     let before = std::fs::read(&phone.vault)?;
     assert_eq!(kept(&root, None)?.0.as_slice(), phone.seeds.as_slice());
-    assert_eq!(std::fs::read(&phone.vault)?, before, "a read writes nothing");
+    assert_eq!(
+        std::fs::read(&phone.vault)?,
+        before,
+        "a read writes nothing"
+    );
     let text = String::from_utf8_lossy(&before);
     assert!(!text.contains(&rightkit_vault_sync::wire::base64_encode(&enc)));
 

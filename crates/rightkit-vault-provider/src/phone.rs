@@ -303,10 +303,7 @@ fn enc_seed_in(
     let kept = vault.local_record(ENC_SEED_RECORD)?;
     let Some(given) = given else {
         return kept.ok_or_else(|| {
-            Failure::new(
-                "not_enrolled",
-                "the vault holds no sync key of this device",
-            )
+            Failure::new("not_enrolled", "the vault holds no sync key of this device")
         });
     };
     if kept.as_ref().is_none_or(|kept| kept.as_slice() != given) {
