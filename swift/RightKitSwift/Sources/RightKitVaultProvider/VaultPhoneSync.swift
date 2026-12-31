@@ -28,6 +28,13 @@ public enum VaultPhoneSyncState: Equatable, Sendable {
     case problem(String)
 }
 
+/// Why the last pass did not reach the end, when it was the connection or the sign-in.
+public enum VaultPhoneSyncBlocker: String, Equatable, Sendable {
+    case offline
+    case serverUnavailable = "server_unavailable"
+    case signInNeeded = "sign_in_needed"
+}
+
 /// What a sign-out could not remove.
 public enum VaultSignOutStep: String, Equatable, Sendable, CaseIterable {
     /// The device's sync keys in the Keychain.
@@ -52,6 +59,12 @@ public enum VaultSignOutError: Error, Equatable, Sendable {
 @Observable
 public final class VaultPhoneSync {
     public private(set) var state: VaultPhoneSyncState = .never
+    /// nil after a pass that reached the end, and for every other problem.
+    public private(set) var blockedBy: VaultPhoneSyncBlocker?
+    /// Changes not on the server, as the last pass saw them; nil before one and once sync halted. Later edits are not counted.
+    public private(set) var waitingToUpload: Int?
+    /// The last pass that synced, kept while later ones fail and across app restarts.
+    public private(set) var lastSyncedAt: Date?
     /// A revocation left the root key to be replaced at the next password unlock on the device that made it.
     public private(set) var rootRotationOwed = false
     /// True from the start of a sign-out until all of it is done, across app restarts. Show it before anything
@@ -76,6 +89,7 @@ public final class VaultPhoneSync {
     /// The account whose recovery is over while its old codes could not be removed from the device state yet.
     private static let recoveredKey = "rightkit.vault.phone.recovered"
     private static let signingOutKey = "rightkit.vault.phone.signingOut"
+    private static let lastSyncedKey = "rightkit.vault.phone.lastSynced"
 
     public init(library: any PhoneVaultLibrary, vaultURL: URL?, session: VaultSessionLockController,
                 deviceKeys: any VaultDeviceKeyPersistence, defaults: UserDefaults = .standard) {
@@ -84,6 +98,7 @@ public final class VaultPhoneSync {
         self.session = session
         self.deviceKeys = deviceKeys
         self.defaults = defaults
+        self.lastSyncedAt = defaults.object(forKey: Self.lastSyncedKey) as? Date
         // An address whose vault file is gone is a sign-out that stopped part way, also one of an earlier version.
         let stranded = defaults.string(forKey: Self.accountKey) != nil
             && vaultURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true
@@ -249,9 +264,16 @@ public final class VaultPhoneSync {
                 try await session.adoptRotatedRootKey(key)
                 guard current else { return .notSent }
             }
-            state = status.code == "ok"
-                ? .synced(at: Date())
-                : .problem(status.problem ?? status.message)
+            blockedBy = status.blockedBy.flatMap(VaultPhoneSyncBlocker.init(rawValue:))
+            waitingToUpload = status.waitingToUpload
+            if status.code == "ok" {
+                let now = Date()
+                lastSyncedAt = now
+                defaults.set(now, forKey: Self.lastSyncedKey)
+                state = .synced(at: now)
+            } else {
+                state = .problem(status.problem ?? status.message)
+            }
             await session.notifyVaultMutated()
             // A `problem` is a step that did not happen, such as AutoFill's writes not being read: not all sent.
             let allSent = current && status.code == "ok" && status.problem == nil && status.pendingOps == 0
@@ -259,7 +281,10 @@ public final class VaultPhoneSync {
                 && (recovery == nil || status.recovered == true)
             return allSent ? .sent : .notSent
         } catch {
-            if current { state = .problem("Could not sync.") }
+            if current {
+                state = .problem("Could not sync.")
+                blockedBy = nil
+            }
             return .notSent
         }
     }
@@ -364,6 +389,10 @@ public final class VaultPhoneSync {
         defaults.removeObject(forKey: Self.originKey)
         defaults.removeObject(forKey: Self.recoveredKey)
         pendingRecovery = nil
+        defaults.removeObject(forKey: Self.lastSyncedKey)
+        lastSyncedAt = nil
+        blockedBy = nil
+        waitingToUpload = nil
         state = .never
     }
 
@@ -408,6 +437,8 @@ public final class VaultPhoneSync {
         let pendingOps: Int?
         let deferredExports: Int?
         let divergedExports: Int?
+        let blockedBy: String?
+        let waitingToUpload: Int?
 
         enum CodingKeys: String, CodingKey {
             case code, message, problem, revoked, recovered
@@ -416,6 +447,8 @@ public final class VaultPhoneSync {
             case pendingOps = "pending_ops"
             case deferredExports = "deferred_exports"
             case divergedExports = "diverged_exports"
+            case blockedBy = "blocked_by"
+            case waitingToUpload = "waiting_to_upload"
         }
     }
 

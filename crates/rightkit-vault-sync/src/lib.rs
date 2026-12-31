@@ -81,7 +81,7 @@ pub use codec::{random_id, Hash, ZERO_HASH};
 pub use enroll::{open_bundle, seal_bundle, BundleContents, EnrollTranscript};
 pub use error::{Error, Result};
 #[cfg(feature = "http")]
-pub use http::{HttpSyncServer, TokenSource};
+pub use http::{HttpSyncServer, ServerTrouble, TokenSource};
 pub use hybrid::{KemKey, SUITE_HYBRID};
 pub use identity::{DeviceId, DeviceKeys};
 pub use keydist::{

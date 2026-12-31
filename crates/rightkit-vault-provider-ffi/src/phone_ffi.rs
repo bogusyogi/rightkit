@@ -155,7 +155,7 @@ pub unsafe extern "C" fn rkvp_phone_sync(
         let server = phone::server_for(&input.origin, &input.account, &device_seeds)?;
         let now_ms = u64::try_from(now()?.as_millis())
             .map_err(|_| Failure::internal("the clock is out of range"))?;
-        let status = phone::sync(
+        let mut status = phone::sync(
             Path::new(&input.vault_path),
             Path::new(&input.state_path),
             &phone::Pass {
@@ -168,6 +168,12 @@ pub unsafe extern "C" fn rkvp_phone_sync(
             &device_seeds,
             &server,
         )?;
+        let code = status.get("code").and_then(serde_json::Value::as_str);
+        if let Some(why) = code.and_then(|code| phone::blocked_by(code, server.trouble())) {
+            if let Some(map) = status.as_object_mut() {
+                map.insert("blocked_by".to_string(), why.into());
+            }
+        }
         // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
         unsafe { publish(out, json_bytes(&status)?) }
     })

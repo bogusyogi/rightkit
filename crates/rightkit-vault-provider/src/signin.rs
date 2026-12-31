@@ -472,6 +472,12 @@ pub fn sign_in(
     Ok(enrol(http, origin, &proved, &state, &mut vault, files, None)?.0)
 }
 
+/// Whether [`recover`] reads `code` as a recovery code, by the same parser. The format has no checksum, so this cannot
+/// tell a mistyped code of the right form from the right one.
+pub fn is_recovery_code(code: &str) -> bool {
+    recovery::canonicalize(code).is_ok()
+}
+
 /// A forgotten master password (Contracts 1.2 + R9):
 /// 1. `GET /v2/auth/header` behind `recovery_ticket` fetches `{recovery_wraps, nonce, expires_at}`.
 /// 2. The recovery code opens the matching `Code` wrap to recover the root key and derive `sign_in_device_keys`.
