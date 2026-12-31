@@ -7,25 +7,14 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use serde::Deserialize;
-
-use crate::api::DaemonState;
-use crate::live_commands::{session_fold_archive_dir, ContextFoldCommand};
+use rightkit_agent_server_session::context_fold::{FoldError, FoldRequest};
+use rightkit_agent_server_state::session_reader::SessionReader;
 
 const MAX_SUBTASK_ID_BYTES: usize = 128;
 const MAX_MARKER_BYTES: usize = 512;
 const MAX_SUMMARY_BYTES: usize = 32 * 1024;
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FoldRequest {
-    subtask_id: String,
-    start_marker: String,
-    end_marker: String,
-    summary: String,
-}
-
-pub fn context_fold_routes() -> Router<DaemonState> {
+pub fn context_fold_routes() -> Router<SessionReader> {
     Router::new()
         .route("/sessions/{id}/context-fold", post(fold_context))
         .route(
@@ -49,32 +38,12 @@ fn validate_request(body: &FoldRequest) -> Result<(), StatusCode> {
 }
 
 async fn fold_context(
-    State(state): State<DaemonState>,
+    State(sessions): State<SessionReader>,
     Path(id): Path<String>,
     Json(body): Json<FoldRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     validate_request(&body)?;
-    let session = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
-    let tx = session
-        .context_fold_tx
-        .as_ref()
-        .ok_or(StatusCode::CONFLICT)?;
-    let (response, receiver) = tokio::sync::oneshot::channel();
-    tx.send(ContextFoldCommand {
-        subtask_id: body.subtask_id,
-        start_marker: body.start_marker,
-        end_marker: body.end_marker,
-        summary: body.summary,
-        response,
-    })
-    .await
-    .map_err(|_| StatusCode::CONFLICT)?;
-
-    let folded = tokio::time::timeout(std::time::Duration::from_secs(30), receiver)
-        .await
-        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
-        .map_err(|_| StatusCode::CONFLICT)?
-        .map_err(map_fold_error)?;
+    let folded = sessions.fold(&id, body).await.map_err(map_fold_error)?;
     Ok(Json(serde_json::json!({
         "archiveRef": folded.ref_id,
         "droppedCount": folded.dropped_count,
@@ -83,51 +52,29 @@ async fn fold_context(
 }
 
 async fn get_context_fold(
-    State(state): State<DaemonState>,
+    State(sessions): State<SessionReader>,
     Path((id, archive_ref)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    // Session existence is checked before any archive read. A caller cannot use
-    // this route as an oracle for deleted or foreign-session archive content.
-    let exists_live = state.get_session(&id).is_some();
-    let exists_durable = if exists_live {
-        true
-    } else if let Some(storage) = &state.storage {
-        let storage = storage.clone();
-        let id = id.clone();
-        tokio::task::spawn_blocking(move || {
-            storage
-                .blocking_lock()
-                .get_session(&id)
-                .ok()
-                .flatten()
-                .is_some()
-        })
+    let messages = sessions
+        .read_fold(&id, &archive_ref)
         .await
-        .unwrap_or(false)
-    } else {
-        false
-    };
-    if !exists_durable {
-        return Err(StatusCode::NOT_FOUND);
-    }
-
-    let dir = session_fold_archive_dir(&state.database_path, &id)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let archive_ref_for_read = archive_ref.clone();
-    let messages = tokio::task::spawn_blocking(move || {
-        rightkit_agent_engine_core::read_folded_trajectory(&dir, &archive_ref_for_read)
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(map_fold_error)?;
+        .map_err(map_fold_error)?;
     Ok(Json(serde_json::json!({
         "archiveRef": archive_ref,
         "messages": messages,
     })))
 }
 
-fn map_fold_error(error: rightkit_agent_engine_core::ContextFoldError) -> StatusCode {
+fn map_fold_error(error: FoldError) -> StatusCode {
     use rightkit_agent_engine_core::ContextFoldError;
+    let error = match error {
+        FoldError::MissingSession => return StatusCode::NOT_FOUND,
+        FoldError::NoChannel | FoldError::ClosedChannel => return StatusCode::CONFLICT,
+        FoldError::Timeout => return StatusCode::REQUEST_TIMEOUT,
+        FoldError::ArchiveDirectory => return StatusCode::SERVICE_UNAVAILABLE,
+        FoldError::ReadTask => return StatusCode::INTERNAL_SERVER_ERROR,
+        FoldError::Engine(error) => error,
+    };
     match error {
         ContextFoldError::InvalidReference => StatusCode::BAD_REQUEST,
         ContextFoldError::MarkersNotFound | ContextFoldError::StablePrefix => {
@@ -179,4 +126,146 @@ pub fn fold_archive_response_schema() -> serde_json::Value {
             "messages": { "type": "array", "maxItems": rightkit_agent_engine_core::context_fold::MAX_FOLD_MESSAGES }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::SharedStorage;
+    use crate::live_commands::{session_fold_archive_dir, ContextFoldCommand};
+    use crate::scratch_state::scratch_daemon;
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+        response::Response,
+    };
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+    use tower::ServiceExt;
+
+    async fn send(sessions: SessionReader, request: Request<Body>) -> Response {
+        context_fold_routes()
+            .with_state(sessions)
+            .oneshot(request)
+            .await
+            .expect("fold route")
+    }
+
+    fn fold_request(id: &str) -> Request<Body> {
+        Request::post(format!("/sessions/{id}/context-fold"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"subtaskId":"s","startMarker":"a","endMarker":"b","summary":"c"}"#,
+            ))
+            .expect("fold request")
+    }
+
+    fn archive_request(id: &str, archive_ref: &str) -> Request<Body> {
+        Request::get(format!("/sessions/{id}/context-folds/{archive_ref}"))
+            .body(Body::empty())
+            .expect("archive request")
+    }
+
+    macro_rules! with_fold_channel {
+        ($state:expr, $id:expr, $sender:expr) => {{
+            let root = std::env::temp_dir();
+            drop($state.create_session($id, None, &root.to_string_lossy(), "fold", None));
+            let mut session = $state
+                .sessions
+                .lock()
+                .expect("sessions")
+                .remove($id)
+                .expect("created session");
+            Arc::get_mut(&mut session)
+                .expect("sole owner")
+                .context_fold_tx = $sender;
+            $state
+                .sessions
+                .lock()
+                .expect("sessions")
+                .insert($id.to_string(), session);
+        }};
+    }
+
+    #[tokio::test]
+    async fn a_missing_session_answers_404() {
+        let sessions = scratch_daemon().session_reader();
+        let fold = send(sessions.clone(), fold_request("route-absent")).await;
+        assert_eq!(fold.status(), StatusCode::NOT_FOUND);
+        let read = send(sessions, archive_request("route-absent", &"0".repeat(64))).await;
+        assert_eq!(read.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_session_without_a_channel_answers_409() {
+        let state = scratch_daemon();
+        let none: Option<mpsc::Sender<ContextFoldCommand>> = None;
+        with_fold_channel!(state, "route-no-channel", none);
+        let response = send(state.session_reader(), fold_request("route-no-channel")).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_fold_answers_408() {
+        let state = scratch_daemon();
+        let (sender, _receiver) = mpsc::channel::<ContextFoldCommand>(1);
+        with_fold_channel!(state, "route-timeout", Some(sender));
+        tokio::time::pause();
+        let response = send(state.session_reader(), fold_request("route-timeout")).await;
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_evicted_sessions_archive_is_still_read() {
+        let id = "route-evicted";
+        let dir = tempfile::tempdir().expect("database folder");
+        let storage = SharedStorage::new(
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage"),
+        );
+        let mut state = scratch_daemon().with_storage(storage.clone());
+        state.database_path = dir.path().join("state.db").to_string_lossy().into_owned();
+        drop(state.create_session(id, None, &dir.path().to_string_lossy(), "fold", None));
+
+        let mut transcript = rightkit_agent_engine_core::Transcript::default();
+        transcript.push_user("folded away");
+        let archive_dir = session_fold_archive_dir(&state.database_path, id).expect("archive dir");
+        let folded = rightkit_agent_engine_core::FoldStore::new()
+            .with_dir(archive_dir)
+            .archive(transcript.messages(), "summary".into())
+            .expect("archive");
+
+        // The row is written by a spawned task, and a session sleeps only once it is stored.
+        let mut evicted = false;
+        for _ in 0..500 {
+            let stored = storage
+                .lock()
+                .await
+                .get_session(id)
+                .ok()
+                .flatten()
+                .is_some();
+            if stored
+                && rightkit_agent_server_state::session_release::put_to_sleep(
+                    &state,
+                    &[id.to_string()],
+                )
+                .is_ok()
+            {
+                evicted = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(evicted, "the session was not evicted");
+        assert!(state.get_session(id).is_none());
+
+        let response = send(state.session_reader(), archive_request(id, &folded.ref_id)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let reply: serde_json::Value = serde_json::from_slice(&bytes).expect("reply");
+        assert_eq!(reply["archiveRef"], folded.ref_id.as_str());
+        assert_eq!(reply["messages"].as_array().map(Vec::len), Some(1));
+    }
 }

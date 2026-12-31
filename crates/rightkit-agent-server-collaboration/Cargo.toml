@@ -20,7 +20,7 @@ route-sources = []
 rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
-rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
+rightkit-agent-server-session = { version = "0.1.1", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }
@@ -56,6 +56,7 @@ tracing = { version = "0.1" }
 
 [dev-dependencies]
 rightkit-db = { version = "0.5.11", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
+tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 tempfile = { version = "3" }
 rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state", features = ["test-support"] }
