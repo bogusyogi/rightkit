@@ -661,11 +661,11 @@ private final class DeliveryLog: @unchecked Sendable {
 /// A lease envelope signed over its canonical JSON, as the server signs it.
 private func signedLease(
     _ key: Curve25519.Signing.PrivateKey, deviceIdHash: String, entitlement: String?, scope: String?,
-    leaseId: String = "lease-1", generation: Int = 1
+    leaseId: String = "lease-1", generation: Int = 1, expiresAt: String = "2033-05-18T03:33:20Z"
 ) -> LicenseLeaseEnvelope {
     let unsigned = LicenseLeaseEnvelope(
         leaseId: leaseId, deviceIdHash: deviceIdHash, pool: "mobile", issuedAt: "2026-01-01T00:00:00Z",
-        expiresAt: "2033-05-18T03:33:20Z", graceSeconds: 86_400, generation: generation, entitlement: entitlement,
+        expiresAt: expiresAt, graceSeconds: 86_400, generation: generation, entitlement: entitlement,
         entitlementScope: scope
     )
     let signature = try! key.signature(for: Data(unsigned.canonicalJSON().utf8)).base64URLEncodedString()
@@ -1676,6 +1676,47 @@ private func raceThreads(_ count: Int, _ body: @escaping @Sendable (Int) -> Void
     // device-policy.ts KNOWN_PLATFORMS: macos, windows, linux, ios, ipados, android, watchos
     let accepted: Set<String> = ["macos", "windows", "linux", "ios", "ipados", "android", "watchos"]
     for family in [LeasePlatform.mac, .pad, .phone] { #expect(accepted.contains(LeasePlatform.wireValue(family))) }
+}
+
+@Test func activateLeaseRefusesAnEmptyDeviceIDBeforeAnyRequest() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let server = try await LoopbackLicenseServer(signingKey: key, deviceID: LicenseActivationClient.deviceIDHash("dev"))
+    defer { server.stop() }
+    let store = InMemoryLicenseStore()
+    await #expect(throws: LicenseError.corruptDeviceID) {
+        try await client(server, store: store, device: "", publicKey: pubKey(key)).activateLease(key: "RK-L")
+    }
+    #expect(server.requestCount == 0, "no seat is requested for the hash of an empty id")
+    #expect(await store.load() == nil)
+}
+
+@Test func storedLicenseResolverRenewsALeaseInsteadOfTheLegacyRefresh() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let server = try await LoopbackLicenseServer(signingKey: key, deviceID: LicenseActivationClient.deviceIDHash("dev"))
+    defer { server.stop() }
+    let store = InMemoryLicenseStore(StoredLicense(status: "active", deviceId: "dev", activationToken: "act", leaseId: "lease-1"))
+    let resolver = StoredLicenseResolver(
+        client: client(server, store: store, publicKey: pubKey(key)), publicKeyBase64url: pubKey(key), app: "coderight"
+    )
+    _ = await resolver.resolve()
+    #expect(server.paths.contains { $0.hasSuffix("/devices/lease/renew") })
+    #expect(!server.paths.contains { $0.hasSuffix("/refresh") }, "a lease-bound record is never sent to the legacy refresh")
+}
+
+@Test func leaseExpiryWithFractionalSecondsIsReadAndEnforced() throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let pub = pubKey(key)
+    let lease = signedLease(
+        key, deviceIdHash: LicenseActivationClient.deviceIDHash("dev"), entitlement: nil, scope: nil,
+        expiresAt: "2026-11-01T00:00:00.000Z"
+    )
+    let built = try LicenseActivationClient.license(
+        fromLease: lease, activationToken: "act", deviceId: "dev", publicKeyBase64url: pub
+    )
+    let expiry = try #require(ISO8601DateFormatter().date(from: "2026-11-01T00:00:00Z"))
+    #expect(built.leaseExpiresAtUnix == Int64(expiry.timeIntervalSince1970))
+    let afterGrace = try #require(ISO8601DateFormatter().date(from: "2027-03-01T00:00:00Z"))
+    #expect(!LicenseActivationClient.displayIsLicensed(built, now: afterGrace), "an expired lease is not shown as licensed")
 }
 
 #if os(macOS)

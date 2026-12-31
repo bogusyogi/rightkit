@@ -721,7 +721,8 @@ public struct LicenseActivationClient: Sendable {
     }
 
     public func activateLease(key: String, deviceLabel: String? = nil) async throws -> StoredLicense {
-        let deviceHash = Self.deviceIDHash(configuration.deviceID())
+        let deviceId = try configuration.requiredDeviceID()
+        let deviceHash = Self.deviceIDHash(deviceId)
         let platform = await Self.platform()
         var payload = leaseBody(["licenseKey": key.trimmingCharacters(in: .whitespacesAndNewlines), "deviceIdHash": deviceHash, "platform": platform])
         if let deviceLabel { payload["deviceLabel"] = deviceLabel }
@@ -731,7 +732,7 @@ public struct LicenseActivationClient: Sendable {
             throw LicenseError.invalidResponse
         }
         // Signature, then scope (fail closed), both before anything is stored.
-        let license = try verifiedLicense(from: lease, activationToken: token, deviceId: configuration.deviceID())
+        let license = try verifiedLicense(from: lease, activationToken: token, deviceId: deviceId)
         try await store.save(license)
         return license
     }
@@ -938,8 +939,17 @@ public struct LicenseActivationClient: Sendable {
     }
 
     private static func license(from lease: LicenseLeaseEnvelope, activationToken: String, deviceId: String, key: String? = nil, activatedAt: String? = nil) -> StoredLicense {
-        StoredLicense(status: "active", deviceId: deviceId, key: key, activationToken: activationToken, validUntil: lease.expiresAt, activatedAt: activatedAt ?? ISO8601DateFormatter().string(from: Date()), lastRefreshedAt: ISO8601DateFormatter().string(from: Date()), signedToken: lease.entitlement, leaseId: lease.leaseId, leaseGeneration: lease.generation, leaseExpiresAtUnix: ISO8601DateFormatter().date(from: lease.expiresAt).map { Int64($0.timeIntervalSince1970) }, leaseGraceSeconds: lease.graceSeconds, entitlementScope: lease.entitlementScope)
+        StoredLicense(status: "active", deviceId: deviceId, key: key, activationToken: activationToken, validUntil: lease.expiresAt, activatedAt: activatedAt ?? ISO8601DateFormatter().string(from: Date()), lastRefreshedAt: ISO8601DateFormatter().string(from: Date()), signedToken: lease.entitlement, leaseId: lease.leaseId, leaseGeneration: lease.generation, leaseExpiresAtUnix: parseTimestamp(lease.expiresAt).map { Int64($0.timeIntervalSince1970) }, leaseGraceSeconds: lease.graceSeconds, entitlementScope: lease.entitlementScope)
     }
+}
+
+/// An RFC 3339 timestamp with or without fractional seconds. The lease server sends `.000Z`, which the
+/// plain formatter rejects.
+private func parseTimestamp(_ text: String) -> Date? {
+    if let date = ISO8601DateFormatter().date(from: text) { return date }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return fractional.date(from: text)
 }
 
 public extension LicenseActivationClient {
@@ -948,7 +958,7 @@ public extension LicenseActivationClient {
     static func displayIsLicensed(_ license: StoredLicense?, graceDays: Int = 7, now: Date = Date()) -> Bool {
         guard let license, license.status == "active" else { return false }
         guard let validUntil = license.validUntil else { return true }
-        guard let expiry = ISO8601DateFormatter().date(from: validUntil) else { return license.licenseKind != "trial" && license.entitlementStage != "provisional" }
+        guard let expiry = parseTimestamp(validUntil) else { return license.licenseKind != "trial" && license.entitlementStage != "provisional" }
         let exact = license.licenseKind == "trial" || license.entitlementStage == "provisional"
         return now < expiry.addingTimeInterval(Double(exact ? 0 : graceDays) * 86_400)
     }
@@ -1067,7 +1077,15 @@ public struct StoredLicenseResolver: LicenseEntitlementResolving, Sendable {
 
     public func resolve() async -> LicenseClaims? {
         let license: StoredLicense?
-        if let refreshed = try? await client.refresh() {
+        // Lease-bound records renew their lease, as LicenseController does; refresh() is the legacy call only.
+        let current = await client.load()
+        let refreshed: StoredLicense?
+        if current?.leaseId != nil {
+            refreshed = try? await client.renewLease()
+        } else {
+            refreshed = try? await client.refresh()
+        }
+        if let refreshed {
             license = refreshed
         } else {
             license = await client.load()
