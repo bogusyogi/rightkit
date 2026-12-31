@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- `/status` names the route that works when the default model's cannot.
+
 ## 0.1.3
 
 - `composition` builds the access, collaboration and extension contexts.

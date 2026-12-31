@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Follows `rightkit-agent-server-host` 0.7.9.
+
 ## 0.1.6
 
 - `SessionControl` gains `team_directory`, `linked_isolation_refusal` and `submit_remote_channel_text_with_nonce`. Eight `DaemonState` fields that no other crate names are no longer public.

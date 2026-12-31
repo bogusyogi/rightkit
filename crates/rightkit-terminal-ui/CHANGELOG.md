@@ -4,6 +4,7 @@
 
 - Reads in a row, or in one parallel batch, are one row: `read  a.rs, b.rs in src · 2 files`. `drain_finalized` holds a trailing row of reads until something follows it.
 - A denied call no longer lists after the reply that answers it: a tool row ends the open answer.
+- Needs `rightkit-tui-terminal` 0.1.3.
 - `Cell` gains `closes_answer` and `reads`, both with defaults; `ExecCall`, `CommandOutput` and `LiveCommandOutput` are `Clone`.
 
 ## 0.4.1

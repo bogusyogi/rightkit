@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- `ProviderRouteConfig` gains `models`: more models a server serves, offered beside `model`.
+
 ## 0.2.2
 
 - New settings: models and providers can be turned off (`provider/model`, or a whole provider); a turned-off one is neither listed nor used.

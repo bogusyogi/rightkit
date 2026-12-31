@@ -783,15 +783,24 @@ pub trait TurnHost: Send + Sync + 'static {
         "no log in this host".to_string()
     }
 
+    /// Whether a new server may take this name.
+    fn check_server_name(&self, _name: &str) -> Result<(), String> {
+        Err("settings are unavailable for this host".into())
+    }
+    /// The models a server of one's own lists.
+    fn server_models(
+        &self,
+        _draft: &crate::tui_projects::ServerDraft,
+    ) -> impl std::future::Future<Output = Result<Vec<String>, String>> {
+        async move { Err("settings are unavailable for this host".into()) }
+    }
     /// Write a server of one's own into the settings file, as `provider add` does.
     fn add_server(
         &self,
-        _address: &str,
-        _model: &str,
+        _draft: &crate::tui_projects::ServerDraft,
     ) -> impl std::future::Future<Output = Result<String, String>> {
         async move { Err("settings are unavailable for this host".into()) }
     }
-
     /// D6: the footer chip for the active chat's goal, if one is open.
     fn goal_chip(&self) -> Option<String> {
         None

@@ -134,6 +134,15 @@ pub(super) fn provider_key_check(provider: &ProviderReadiness) -> Check {
             );
         }
         ProviderReadiness::Route { id, auth } => (id, *auth),
+        ProviderReadiness::OtherRoute { id } => {
+            return check(
+                "provider_key",
+                LABEL,
+                Status::Warn,
+                &format!("{id}: ready, but the default model does not run on it"),
+                "Set model.default-model to that route's model.",
+            );
+        }
     };
     match auth {
         RouteAuth::Key => check(
@@ -679,13 +688,27 @@ pub(crate) fn gather() -> Facts {
         },
     };
 
+    // Another route that works means turns can run: report that, not a block.
+    let usable = matches!(
+        provider,
+        ProviderReadiness::Route {
+            auth: RouteAuth::Key | RouteAuth::NotRequired | RouteAuth::ChatGptSignIn,
+            ..
+        } | ProviderReadiness::OpenRouterFallback { key: true }
+    );
+    let provider = match rightkit_agent_server_config::working_route(&merged_config) {
+        Some((id, _)) if !usable => ProviderReadiness::OtherRoute { id },
+        _ => provider,
+    };
+
     // Only a route a turn could use is probed: the key is present (or not needed) and the route
     // names an endpoint. A missing key or URL is already a block of its own.
     let provider_reach = match &provider {
         ProviderReadiness::Route {
             id,
             auth: RouteAuth::Key | RouteAuth::NotRequired,
-        } => merged_config
+        }
+        | ProviderReadiness::OtherRoute { id } => merged_config
             .provider_routes
             .get(id)
             .map(|route| route.base_url.trim())

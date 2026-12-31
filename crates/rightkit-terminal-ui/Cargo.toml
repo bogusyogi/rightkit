@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 rightkit-tui-composer = { version = "0.1.0", path = "../rightkit-tui-composer" }
 rightkit-tui-markdown = { version = "0.1.0", path = "../rightkit-tui-markdown" }
-rightkit-tui-terminal = { version = "0.1.0", path = "../rightkit-tui-terminal" }
+rightkit-tui-terminal = { version = "0.1.3", path = "../rightkit-tui-terminal" }
 rightkit-child-process = { version = "0.5.7", features = ["tokio"], path = "../rightkit-child-process" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-widget-ref", "unstable-rendered-line-info", "unstable-backend-writer", "scrolling-regions"] }
 crossterm = { version = "0.29" }

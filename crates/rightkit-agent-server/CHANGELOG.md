@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.9
+
+- Follows `rightkit-agent-server-tui` 0.2.0: the set-up wizard for a provider of one's own.
+
 ## 0.7.8
 
 - Mutating requests are counted by the idle-eviction fence, so an idle sweep waits for them instead of evicting under them.

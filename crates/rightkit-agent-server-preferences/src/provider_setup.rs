@@ -342,6 +342,46 @@ pub async fn test_connection(provider_id: &str) -> Result<String, String> {
     probe_verdict(response.status)
 }
 
+/// `GET {base}/models` of a server of one's own: the ids it lists. Never a completion.
+pub async fn list_server_models(
+    base_url: &str,
+    protocol: &str,
+    key: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let url = format!("{}/models", base_url.trim().trim_end_matches('/'));
+    let client = rightkit_agent_daemon::http_client::endpoint_client(&url, Duration::from_secs(10))
+        .map_err(|_| "could not build the HTTP client".to_string())?;
+    let mut request = rightkit_http::Request::get(url);
+    if protocol == "anthropic" {
+        request = request.header("anthropic-version", "2023-06-01");
+        if let Some(key) = key {
+            request = request.header("x-api-key", key);
+        }
+    } else if let Some(key) = key {
+        request = request.bearer(key);
+    }
+    let response = client
+        .send_any(&request)
+        .await
+        .map_err(|_| "Could not reach the server.".to_string())?;
+    if !(200..300).contains(&response.status) {
+        return Err(format!("The server answered {}.", response.status));
+    }
+    let body: serde_json::Value = response
+        .json()
+        .map_err(|_| "The server did not answer with a model list.".to_string())?;
+    let models: Vec<String> = body["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["id"].as_str().map(str::to_string))
+        .collect();
+    if models.is_empty() {
+        return Err("The server lists no models.".to_string());
+    }
+    Ok(models)
+}
+
 // ── Actions (TUI + CLI share these) ──────────────────────────────────────
 
 /// Run one `/providers` action in-process. `secret` is the typed key for

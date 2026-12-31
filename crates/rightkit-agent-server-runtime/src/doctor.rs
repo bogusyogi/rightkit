@@ -32,6 +32,8 @@ pub enum ProviderReadiness {
     /// OpenRouter; `key` is whether an OpenRouter key is present
     /// (environment, OS keychain, or an opted-in degraded plaintext store).
     OpenRouterFallback { key: bool },
+    /// The default model's route cannot be used, but the configured route `id` can.
+    OtherRoute { id: String },
 }
 
 impl Default for ProviderReadiness {

@@ -1780,6 +1780,15 @@ pub(super) async fn handle_event(
                             session.notice(transcript, error);
                         }
                     }
+                    NavIntent::AddProvider => {
+                        session.providers_picker = None;
+                        session.proj.picker = Some(crate::tui_projects::build_prompt(
+                            "Name",
+                            "A short name for this provider (letters, digits, - and _)",
+                            crate::tui_projects::PickAction::ServerName,
+                        ));
+                        requester.schedule_immediate();
+                    }
                     NavIntent::ProviderAction {
                         provider,
                         action,
@@ -2124,7 +2133,7 @@ pub(super) async fn handle_event(
             }
             // `/providers` actions are drained by the picker's own handler
             // above; nav never emits one.
-            NavIntent::ProviderAction { .. } => {}
+            NavIntent::ProviderAction { .. } | NavIntent::AddProvider => {}
             // Picker `*`: pin or unpin the row; the list is rebuilt so the star and the order show at once.
             NavIntent::TogglePinSession(id) => {
                 crate::session_seen::toggle_pin(&id.0);

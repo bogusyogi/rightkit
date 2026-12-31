@@ -28,6 +28,18 @@ pub struct ProjectEntry {
     pub chats: Vec<ChatEntry>,
 }
 
+/// A server of one's own as the wizard has it so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerDraft {
+    pub name: String,
+    pub address: String,
+    /// `openai` or `anthropic`.
+    pub protocol: String,
+    pub key: Option<rightkit_terminal_ui::nav::SecretText>,
+    /// The server's models and whether each is ticked.
+    pub models: Vec<(String, bool)>,
+}
+
 /// What accepting a row does. Executed by the drive loop, never here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickAction {
@@ -44,9 +56,15 @@ pub enum PickAction {
     /// Ask for the address of a server of one's own.
     AddServer,
     /// The address was asked; the model name is next.
-    ServerAddress,
+    ServerAddress(ServerDraft),
     /// The model was asked for the server at this address: add it.
-    ServerModel(String),
+    ServerModel(ServerDraft),
+    /// The wizard's other steps: the protocol is chosen, the key typed, a model ticked, all saved.
+    ServerName,
+    ServerKeyStep(ServerDraft),
+    ServerKey(ServerDraft),
+    ServerTick(ServerDraft, usize),
+    ServerSave(ServerDraft),
     /// Keep this model as the default: `provider`, `model`.
     DefaultModel(String, String),
     /// Open the list where models are turned on and off.
@@ -767,17 +785,80 @@ pub fn build_first_run() -> ActionPicker {
 /// under any answer because every character matches it.
 pub fn build_prompt(title: &str, help: &str, then: PickAction) -> ActionPicker {
     let any: String = (' '..='~').collect();
+    let secret = matches!(then, PickAction::ServerKey(_));
     let mut params = PickerParams::picker(
         44,
         title,
-        vec![SelectionItem::new("Enter to continue").search_value(any.repeat(96))],
+        vec![
+            SelectionItem::new("Enter to continue").search_value(any.repeat(if secret {
+                512
+            } else {
+                96
+            })),
+        ],
     );
     params.subtitle = Some(help.to_string());
     params.footer_hint = Some("type, then Enter · Esc cancel".to_string());
+    params.secret = secret;
     ActionPicker {
         kind: PickKind::Prompt,
         picker: ListPicker::new(params),
         actions: vec![then],
+    }
+}
+
+/// The wizard's protocol question.
+pub fn build_server_protocol(draft: ServerDraft) -> ActionPicker {
+    let rows = [
+        ("openai      OpenAI-compatible", "openai"),
+        ("anthropic   Anthropic-compatible", "anthropic"),
+    ];
+    let mut params = PickerParams::picker(
+        46,
+        "Protocol",
+        rows.iter()
+            .map(|(label, _)| SelectionItem::new(*label))
+            .collect(),
+    );
+    params.is_searchable = false;
+    ActionPicker {
+        kind: PickKind::Prompt,
+        picker: ListPicker::new(params),
+        actions: rows
+            .into_iter()
+            .map(|(_, protocol)| {
+                PickAction::ServerKeyStep(ServerDraft {
+                    protocol: protocol.to_string(),
+                    ..draft.clone()
+                })
+            })
+            .collect(),
+    }
+}
+
+/// The server's own models with ticks. The cursor starts on Save, so Enter saves.
+pub fn build_server_models(draft: ServerDraft, cursor: Option<usize>) -> ActionPicker {
+    let mut items: Vec<SelectionItem> = draft
+        .models
+        .iter()
+        .map(|(model, on)| SelectionItem::new(model.clone()).checked(*on))
+        .collect();
+    let mut actions: Vec<PickAction> = (0..items.len())
+        .map(|row| PickAction::ServerTick(draft.clone(), row))
+        .collect();
+    let save = items.len();
+    items.push(SelectionItem::new("Save"));
+    let count = draft.models.len();
+    actions.push(PickAction::ServerSave(draft));
+    let mut params = PickerParams::picker(47, "Models", items);
+    params.subtitle = Some(format!("{count} models on the server"));
+    params.footer_hint = Some("Enter on a model ticks it · Save keeps the ticked ones".to_string());
+    params.initial_selected_idx = Some(cursor.unwrap_or(save));
+    params.is_searchable = false;
+    ActionPicker {
+        kind: PickKind::Prompt,
+        picker: ListPicker::new(params),
+        actions,
     }
 }
 

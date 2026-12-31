@@ -11,7 +11,13 @@ pub(crate) fn command_status(
         .engine_cfg
         .as_ref()
         .map(|cfg| format!("{} via {}", cfg.model_id, cfg.base_url))
-        .unwrap_or_else(|| "not configured".to_string());
+        .unwrap_or_else(|| {
+            let config = rightkit_agent_server_config::load_current_merged_config();
+            match rightkit_agent_server_config::working_route(&config) {
+                Some((id, model)) => format!("{model} on {id} (not the default model)"),
+                None => "not configured".to_string(),
+            }
+        });
     let plugin_manifests = plugin_manifests_with_roots(&state.plugin_dir);
     let enabled_plugins = plugin_manifests.iter().filter(|(m, _)| m.enabled).count();
     let mcp_count = configured_mcp_server_count(state);

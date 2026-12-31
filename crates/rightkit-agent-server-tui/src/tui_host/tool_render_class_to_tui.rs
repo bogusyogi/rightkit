@@ -2024,40 +2024,82 @@ pub(super) async fn handle_action_picker(
         }
         Some(PickAction::AddServer) => {
             session.proj.picker = Some(crate::tui_projects::build_prompt(
-                "Server address",
-                "An OpenAI-compatible address, for example http://10.0.0.5:8000/v1",
-                PickAction::ServerAddress,
+                "Name",
+                "A short name for this provider (letters, digits, - and _)",
+                PickAction::ServerName,
             ));
         }
-        Some(PickAction::ServerAddress) => {
-            if typed.starts_with("http://") || typed.starts_with("https://") {
-                session.proj.picker = Some(crate::tui_projects::build_prompt(
-                    "Model name",
-                    "The model the server serves, as it names it",
-                    PickAction::ServerModel(typed),
-                ));
-            } else {
-                session.proj.picker = Some(crate::tui_projects::build_prompt(
-                    "Server address",
-                    "The address starts with http:// or https://",
-                    PickAction::ServerAddress,
-                ));
-            }
+        Some(PickAction::ServerName) => {
+            session.proj.picker = Some(match host.check_server_name(&typed) {
+                Ok(()) => server_address_prompt(
+                    "An address such as http://10.0.0.5:8000/v1",
+                    ServerDraft {
+                        name: typed,
+                        ..ServerDraft::default()
+                    },
+                ),
+                Err(reason) => {
+                    crate::tui_projects::build_prompt("Name", &reason, PickAction::ServerName)
+                }
+            });
         }
-        Some(PickAction::ServerModel(address)) => {
+        Some(PickAction::ServerAddress(mut draft)) => {
+            session.proj.picker = Some(
+                if typed.starts_with("http://") || typed.starts_with("https://") {
+                    draft.address = typed;
+                    crate::tui_projects::build_server_protocol(draft)
+                } else {
+                    server_address_prompt("The address starts with http:// or https://", draft)
+                },
+            );
+        }
+        Some(PickAction::ServerKeyStep(draft)) => {
+            session.proj.picker = Some(crate::tui_projects::build_prompt(
+                "Key",
+                "Hidden as you type. Leave empty if the server needs none",
+                PickAction::ServerKey(draft),
+            ));
+        }
+        Some(PickAction::ServerKey(mut draft)) => {
+            draft.key =
+                (!typed.is_empty()).then(|| rightkit_terminal_ui::nav::SecretText::new(typed));
+            session.proj.picker = Some(match host.server_models(&draft).await {
+                Ok(models) => {
+                    draft.models = models.into_iter().map(|model| (model, true)).collect();
+                    crate::tui_projects::build_server_models(draft, None)
+                }
+                Err(reason) => crate::tui_projects::build_prompt(
+                    "Model name",
+                    &format!("{reason} Type the model's name"),
+                    PickAction::ServerModel(draft),
+                ),
+            });
+        }
+        Some(PickAction::ServerTick(mut draft, row)) => {
+            if let Some(model) = draft.models.get_mut(row) {
+                model.1 = !model.1;
+            }
+            session.proj.picker = Some(crate::tui_projects::build_server_models(draft, Some(row)));
+        }
+        Some(PickAction::ServerModel(mut draft)) => {
             if typed.is_empty() {
                 session.proj.picker = Some(crate::tui_projects::build_prompt(
                     "Model name",
                     "Type the model's name",
-                    PickAction::ServerModel(address),
+                    PickAction::ServerModel(draft),
                 ));
             } else {
-                let message = host
-                    .add_server(&address, &typed)
-                    .await
-                    .unwrap_or_else(|reason| reason);
-                session.proj.first_run = false;
-                session.notice(transcript, message);
+                draft.models = vec![(typed, true)];
+                save_server(host, session, transcript, draft).await;
+            }
+        }
+        Some(PickAction::ServerSave(draft)) => {
+            if draft.models.iter().any(|model| model.1) {
+                save_server(host, session, transcript, draft).await;
+            } else {
+                session.proj.picker =
+                    Some(crate::tui_projects::build_server_models(draft, Some(0)));
+                session.notice(transcript, "Tick at least one model.".to_string());
             }
         }
         Some(PickAction::DefaultModel(provider, model)) => {
@@ -2303,4 +2345,25 @@ pub(super) async fn service_picker_request(
         }
         other => open_route_picker(host, session, transcript, other, requester).await,
     }
+}
+
+use crate::tui_projects::{PickAction, ServerDraft};
+
+fn server_address_prompt(help: &str, draft: ServerDraft) -> crate::tui_projects::ActionPicker {
+    crate::tui_projects::build_prompt("Server address", help, PickAction::ServerAddress(draft))
+}
+
+/// The wizard's last step: keep the provider and say what happened.
+async fn save_server(
+    host: &impl TurnHost,
+    session: &mut SessionState,
+    transcript: &mut Transcript,
+    draft: ServerDraft,
+) {
+    let message = host
+        .add_server(&draft)
+        .await
+        .unwrap_or_else(|reason| reason);
+    session.proj.first_run = false;
+    session.notice(transcript, message);
 }

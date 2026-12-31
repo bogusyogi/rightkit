@@ -219,6 +219,20 @@ pub fn default_route_auth(
     Some((provider_id.clone(), auth))
 }
 
+/// The first configured route (by id) a turn could use now, with its model: a key is held, or the
+/// route says it needs none. For `/doctor` and `/status` when the default model's route cannot.
+pub fn working_route(config: &rightkit_agent_config::HostConfig) -> Option<(String, String)> {
+    let mut ids: Vec<_> = config.provider_routes.keys().collect();
+    ids.sort();
+    ids.into_iter().find_map(|id| {
+        let route = config.provider_routes.get(id)?;
+        let engine = engine_config_from_configured_route(id, route, None)?;
+        // An empty key on a route that requires one is the ChatGPT sign-in, not checked here.
+        (!engine.api_key.is_empty() || !route.api_key_required)
+            .then(|| (id.clone(), engine.model_id))
+    })
+}
+
 pub fn engine_config_from_configured_route(
     provider_id: &str,
     route: &rightkit_agent_config::ProviderRouteConfig,

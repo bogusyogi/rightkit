@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- The doctor report warns, rather than blocks, when another configured route works. `ProviderReadiness` gains `OtherRoute`.
+
 ## 0.3.0
 
 - Breaking: routes take `ctx::HealthCtx`, `ctx::RuntimeCtx` or `ctx::BenchmarksCtx` in place of the daemon state; `spawn_resource_sampler` takes a `RuntimeCtx`.

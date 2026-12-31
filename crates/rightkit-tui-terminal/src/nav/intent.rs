@@ -61,6 +61,8 @@ pub enum NavIntent {
     /// add/replace/remove key, test connection, status). `secret` carries a
     /// typed API key for add/replace only; the host stores it through the
     /// keychain path and nothing here ever prints it.
+    /// `/providers`: start the set-up of a provider of one's own.
+    AddProvider,
     ProviderAction {
         provider: String,
         action: ProviderAction,

@@ -116,6 +116,8 @@ pub struct PickerParams {
     /// When true, typing edits a fuzzy filter; digits jump-select only when
     /// the filter is empty. When false, `1..9` always jump-select.
     pub is_searchable: bool,
+    /// The typed text is a secret: it is drawn as dots.
+    pub secret: bool,
     /// Footer hint line (e.g. "↑/↓ select · Enter confirm · Esc cancel").
     pub footer_hint: Option<String>,
     /// Whether Esc may close the picker. False for surfaces where closing
@@ -133,6 +135,7 @@ impl PickerParams {
             items,
             initial_selected_idx: None,
             is_searchable: true,
+            secret: false,
             footer_hint: None,
             allow_cancel: true,
         }
@@ -171,6 +174,7 @@ pub struct ListPicker {
     scroll: ScrollState,
     query: String,
     is_searchable: bool,
+    secret: bool,
     footer_hint: Option<String>,
     allow_cancel: bool,
     actions: Vec<PickerAction>,
@@ -197,6 +201,7 @@ impl ListPicker {
             scroll,
             query: String::new(),
             is_searchable: params.is_searchable,
+            secret: params.secret,
             footer_hint: params.footer_hint.map(|h| sanitize(&h)),
             allow_cancel: params.allow_cancel,
             actions: Vec::new(),
@@ -459,7 +464,11 @@ impl ListPicker {
         if self.is_searchable {
             lines.push(Line::from(vec![
                 Span::styled("Search: ".to_string(), dim),
-                Span::raw(self.query.clone()),
+                Span::raw(if self.secret {
+                    "•".repeat(self.query.chars().count().min(32))
+                } else {
+                    self.query.clone()
+                }),
                 Span::styled("█".to_string(), dim),
             ]));
         }

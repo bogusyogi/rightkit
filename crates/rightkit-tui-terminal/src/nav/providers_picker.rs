@@ -133,11 +133,11 @@ impl ProvidersPicker {
     }
 
     fn providers_params(&self, cursor: Option<usize>) -> PickerParams {
-        let mut params = PickerParams::picker(
-            self.view_id,
-            "Providers",
-            Self::provider_items(&self.providers),
-        );
+        let mut params = PickerParams::picker(self.view_id, "Providers", {
+            let mut items = Self::provider_items(&self.providers);
+            items.push(SelectionItem::new("+ Add a provider of your own"));
+            items
+        });
         params.initial_selected_idx = cursor.or(Some(0));
         params.is_searchable = false;
         params.footer_hint = Some("↑/↓ select · Enter open · Esc close".to_string());
@@ -253,6 +253,11 @@ impl ProvidersPicker {
 
     fn accept_provider(&mut self, filtered_pos: usize) {
         if let Some(idx) = self.picker.filtered_idx(filtered_pos) {
+            // The row after the last provider starts the set-up wizard.
+            if idx == self.providers.len() {
+                self.intents.push(NavIntent::AddProvider);
+                return;
+            }
             self.message = None;
             self.enter_actions(idx, None);
         }

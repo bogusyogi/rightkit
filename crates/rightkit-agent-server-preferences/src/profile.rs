@@ -661,9 +661,14 @@ pub fn configured_catalog_routes(
                 && !provider_id.eq_ignore_ascii_case("openai")
                 && engine_config_from_configured_route(provider_id, route, None).is_some()
         })
-        .map(|(provider_id, route)| (provider_id.clone(), route.model.trim().to_string()))
+        .flat_map(|(provider_id, route)| {
+            std::iter::once(&route.model)
+                .chain(&route.models)
+                .map(|model| (provider_id.clone(), model.trim().to_string()))
+        })
         .collect();
     rows.sort();
+    rows.dedup();
     rows
 }
 

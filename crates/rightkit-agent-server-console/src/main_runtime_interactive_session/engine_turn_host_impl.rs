@@ -2088,15 +2088,86 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
         super::super::log_tail(12)
     }
 
-    async fn add_server(&self, address: &str, model: &str) -> Result<String, String> {
-        let config = super::super::load_current_merged_config();
-        let name = std::iter::once("myserver".to_string())
-            .chain((2..).map(|n| format!("myserver{n}")))
-            .find(|name| !config.provider_routes.contains_key(name))
-            .unwrap_or_default();
-        super::super::add_provider(&name, address, model, None, None)?;
-        let kept = self.keep_default_model(&name, model).await?;
-        Ok(format!("Server `{name}` added. {kept}"))
+    fn check_server_name(&self, name: &str) -> Result<(), String> {
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("A name is letters, digits, - and _".to_string());
+        }
+        if super::super::load_current_merged_config()
+            .provider_routes
+            .contains_key(name)
+            || super::super::provider_setup::screen_provider(name).is_some()
+        {
+            return Err(format!("`{name}` is taken: choose another name"));
+        }
+        Ok(())
+    }
+
+    async fn server_models(
+        &self,
+        draft: &crate::tui_projects::ServerDraft,
+    ) -> Result<Vec<String>, String> {
+        super::super::provider_setup::list_server_models(
+            &draft.address,
+            &draft.protocol,
+            draft.key.as_ref().map(|key| key.expose()),
+        )
+        .await
+    }
+
+    async fn add_server(&self, draft: &crate::tui_projects::ServerDraft) -> Result<String, String> {
+        self.check_server_name(&draft.name)?;
+        let ticked: Vec<&str> = draft
+            .models
+            .iter()
+            .filter(|model| model.1)
+            .map(|model| model.0.as_str())
+            .collect();
+        let first = *ticked.first().ok_or("no model is ticked")?;
+        // A host with no keychain keeps a route's key in `.env` under a name the route points to.
+        let store = rightkit_llm::agent_providers::host_credentials::host().has_store();
+        let key_env = (draft.key.is_some() && !store).then(|| {
+            format!(
+                "{}_{}_API_KEY",
+                rightkit_agent_config::env_prefix(),
+                draft.name.to_ascii_uppercase().replace('-', "_")
+            )
+        });
+        super::super::add_provider(
+            &draft.name,
+            &draft.address,
+            first,
+            Some(&draft.protocol),
+            key_env.as_deref(),
+        )?;
+        let table = format!("provider-routes.{}", draft.name);
+        if let Some(key) = &draft.key {
+            match &key_env {
+                Some(name) => rightkit_llm::agent_providers::host_credentials::host()
+                    .save_dotenv_value(name, key.expose())?,
+                None => {
+                    // The route says it needs a key before the store takes one.
+                    super::super::write_user_config_key(
+                        &table,
+                        "api-key-required",
+                        Some(&toml::Value::Boolean(true)),
+                    )?;
+                    super::super::provider_setup::store_key(&draft.name, key.expose())?;
+                }
+            }
+        }
+        if ticked.len() > 1 {
+            let more = ticked[1..]
+                .iter()
+                .map(|model| toml::Value::String(model.to_string()))
+                .collect();
+            super::super::write_user_config_key(&table, "models", Some(&toml::Value::Array(more)))?;
+        }
+        let kept = self.keep_default_model(&draft.name, first).await?;
+        Ok(format!("Server `{}` added. {kept}", draft.name))
     }
 
     async fn set_tui_setting(&self, key: &str, value: &str) -> Result<String, String> {

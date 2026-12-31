@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `/providers` offers a row to add a provider of one's own (`NavIntent::AddProvider`).
+
 ## 0.1.2
 
 - tokio's `test-util` is a dev-dependency only. It was also in `[dependencies]`, so every crate that links this one built tokio with the paused test clock, in release too, and Gate compiled the crates above it a second time.
