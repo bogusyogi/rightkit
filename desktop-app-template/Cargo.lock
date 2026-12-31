@@ -2501,7 +2501,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.11.1",
+ "zbus 6.10.0",
 ]
 
 [[package]]
@@ -6210,9 +6210,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.11.1"
+version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f5d46d7b6e3404f3c333cd18f628991141ba5eb5af92f66fd4f358f2135ffca"
+checksum = "864b30029321e952c93213b115aa6d5f66380f0ae60d2b754acabcf5917cec74"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -6227,10 +6227,10 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "winnow",
- "zbus_macros 6.11.1",
+ "zbus_macros 6.11.0",
  "zbus_utils",
  "zcheapstr",
- "zocket",
+ "zocket 0.2.3",
  "zruntime",
 ]
 
@@ -6251,9 +6251,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.11.1"
+version = "6.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "681247bdd0bae41f81cf1de7e53b4560b9d561fc9e40864ddab890b4f2cf1ba4"
+checksum = "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6274,9 +6274,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_utils"
-version = "6.2.2"
+version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5b2310dfa134c532b09cb7449ff9ffa9eae99b4bbfb405dc65d8a9e1dce0e9b"
+checksum = "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6403,6 +6403,16 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zocket"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23027b21d353bf1a7f8cad440bd361e40c1c408d240053e94aafb6fc44a45102"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "zocket"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
@@ -6421,7 +6431,7 @@ dependencies = [
  "futures-io",
  "libc",
  "windows-sys 0.101.0",
- "zocket",
+ "zocket 0.3.0",
 ]
 
 [[package]]

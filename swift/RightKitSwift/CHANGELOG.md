@@ -6,8 +6,12 @@
 - Added (`RightKitVaultProvider`): a site that asks for a passkey is offered the vault's passkeys (`presentSignInChoices`), not only its passwords.
 - Changed (`RightKitVaultProvider`): `VaultPhoneSync` syncs at once after a write of the app, and `prepare()` downloads before the unlock.
 - Added (`RightKitVaultProvider`): `VaultPhoneSync.listen()` runs a pass as soon as another device changed something, while the app is open.
-- Fixed (`RightKitVaultProvider`): `VaultPhoneAccount` clears the request it sent, not a copy of it. `VaultPhoneSync.waitingToUpload` is nil after a pass that broke off.
 - Needs `rightkit-vault-provider-ffi` 0.6.3 (`rkvp_phone_prepare`, `rkvp_phone_live`). ABI 10 is unchanged.
+
+## 0.24.1 - 2026-12-31
+
+- Fixed (`RightKitVaultProvider`): `VaultPhoneAccount` clears the request it sent, not a copy of it. `VaultPhoneSync.waitingToUpload` is nil after a pass that broke off.
+- Fixed (`RightKitLicense`): `StoredLicenseResolver` goes by the server's answer also when it cannot be saved on the device: a revoked or otherwise inactive license is denied, where before the old record still granted. An answer about a record that was replaced in the meantime is dropped.
 
 ## 0.24.0 - 2026-12-31
 
