@@ -345,6 +345,18 @@ extension VaultCopyFFI: PhoneVaultLibrary {
         guard code == 0 else { throw ProviderError.failed("the sync was not prepared (\(code))") }
     }
 
+    public func dropPreparedPhoneSync() { _ = rkvp_phone_prepare(nil) }
+
+    public func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data {
+        try checkABI()
+        return try answer { out in
+            Self.withText(requestJSON) { request in
+                guard let mark else { return rkvp_phone_live(request, nil, &out) }
+                return mark.withCString { rkvp_phone_live(request, $0, &out) }
+            }
+        }
+    }
+
     public func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
         try checkABI()
         return try answer { out in

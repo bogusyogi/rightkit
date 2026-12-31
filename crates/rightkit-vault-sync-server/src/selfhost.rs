@@ -48,8 +48,8 @@ use crate::blobs::FsBlobStore;
 use crate::crypto::DalekVerifier;
 use crate::error::{Result, ServerError};
 use crate::service::{
-    block_on, live_answer, live_name, parse_allowed_origin, AdmittedRoute, HttpResponse,
-    RouteHeaders, ServiceConfig, SyncService, LIVE_WAIT_MS,
+    block_on, live_answer, live_name, parse_allowed_origin, worth_telling, AdmittedRoute,
+    HttpResponse, RouteHeaders, ServiceConfig, SyncService, LIVE_WAIT_MS,
 };
 use crate::sqlite::SqliteSyncStore;
 use crate::store::PruneReport;
@@ -1294,7 +1294,7 @@ async fn handle_axum_request(
             HttpResponse::from_error(&ServerError::Storage("execution task failed".to_owned()))
         }
     };
-    if let Some(name) = changes.filter(|_| resp.status < 300) {
+    if let Some(name) = changes.filter(|_| worth_telling(&resp)) {
         state.live.changed(&name);
     }
     state.service.apply_cors(&mut resp, &cors);

@@ -63,9 +63,14 @@ public final class VaultAutoFillSync: @unchecked Sendable {
             VaultSensitiveBytes.zeroizeOptional(&held)
             held = copy
         }
+        // The request may have ended between its last check and here, after its own `drop`.
+        if Task.isCancelled { drop() }
     }
 
-    func drop() { lock.withLock { VaultSensitiveBytes.zeroizeOptional(&held) } }
+    func drop() {
+        lock.withLock { VaultSensitiveBytes.zeroizeOptional(&held) }
+        library.dropPreparedPhoneSync()
+    }
 
     private func heldKey() -> Data? { lock.withLock { held.map(VaultSensitiveBytes.copyOwned) } }
 

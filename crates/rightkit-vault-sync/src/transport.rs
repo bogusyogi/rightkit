@@ -263,6 +263,10 @@ pub enum Live {
 pub type LiveWait = Box<dyn FnOnce(std::sync::Arc<std::sync::atomic::AtomicBool>) -> Live + Send>;
 
 pub trait SyncServer {
+    /// Drops what [`SyncServer::read_ahead`] brought and nothing has asked for. A host whose saved state changed since then
+    /// must: an answer older than the state reads as a rollback.
+    fn forget_ahead(&self) {}
+
     /// Waits until another device changes something after `mark` (`GET /v2/sync/live`). `None`: this transport has no way
     /// to, or this device is not signed in. The answer is a hint to run a pass, which verifies everything itself.
     fn live_wait(&self, _mark: Option<&str>) -> Option<LiveWait> {

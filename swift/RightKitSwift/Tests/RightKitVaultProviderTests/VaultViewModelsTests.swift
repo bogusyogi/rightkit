@@ -2004,6 +2004,15 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     var prepared: [Data] = []
     func identities(_ vault: Int) throws -> Data { Data(listing.utf8) }
     func preparePhoneSync(requestJSON: Data) throws { prepared.append(requestJSON) }
+    var drops = 0
+    func dropPreparedPhoneSync() { drops += 1 }
+    /// What the live line answers, one each; without one it does not tell.
+    var liveReplies: [String] = []
+    var liveMarks: [String?] = []
+    func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data {
+        liveMarks.append(mark)
+        return Data((liveReplies.isEmpty ? #"{"unserved":true}"# : liveReplies.removeFirst()).utf8)
+    }
     func passwordFill(_ vault: Int, recordID: String, serviceURL: String, expectedUser: String?) throws -> Data { Data() }
     func passkeyAssert(_ vault: Int, rpID: String, clientDataHash: Data, credentialID: Data, userVerified: Bool) throws -> Data { Data() }
     func saveLogin(path: String, key: Data, targetJSON: String, title: String, username: String, password: String) throws -> Data { Data() }
@@ -3300,6 +3309,24 @@ final class VaultPhoneFaultTests: XCTestCase {
                               rootKey: key)
     }
 
+    func testAChangeElsewhereRunsAPassAndTheSameMarkDoesNot() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        let before = library.syncRequests.count
+        library.liveReplies = [#"{"mark":"a-1"}"#, #"{"mark":"a-2"}"#]
+        await phone.listen()
+        XCTAssertEqual(library.liveMarks, [nil, "a-1", "a-2"])
+        XCTAssertEqual(library.syncRequests.count, before + 2)
+
+        let drops = library.drops
+        await session.lock()
+        XCTAssertGreaterThan(library.drops, drops)
+        await phone.listen()
+        XCTAssertEqual(library.liveMarks.count, 3, "a locked vault does not listen")
+    }
+
     func testAnUnlockThatFailsSaysWhy() async throws {
         let session = makeSession(try vaultFile())
         let cases: [(ProviderError, VaultUnlockFailure)] = [
@@ -3868,6 +3895,14 @@ final class VaultAutoFillSyncTests: XCTestCase {
         await eventually { controller.lists.count == 2 }
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertTrue(library.syncRequests.isEmpty && library.prepared.isEmpty)
+    }
+
+    func testACancelledRequestDropsWhatWasDownloadedForIt() throws {
+        let (controller, _) = try open()
+        controller.prepareCredentialList(for: site)
+        let drops = library.drops
+        controller.cancel(.userCanceled)
+        XCTAssertGreaterThan(library.drops, drops)
     }
 
     func testOnlyFillablePasskeysOfTheSiteAreOffered() throws {

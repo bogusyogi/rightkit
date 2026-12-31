@@ -1666,6 +1666,10 @@ impl SyncClient {
             report.checkpoints_ignored += 1;
             return Ok(());
         }
+        // Its own, which a pass sent and could not save: the counter is spent, and is not used for another position.
+        if cp.device == *self.keys.id() {
+            self.st.cp_counter = self.st.cp_counter.max(cp.counter);
+        }
         if let Some(&(seq, link, counter)) = self.st.pins.get(&cp.device) {
             if cp.counter < counter || cp.server_seq < seq {
                 return Err(Error::Rollback);
@@ -1718,6 +1722,9 @@ impl SyncClient {
         );
         let ack = self.st.acks.entry(cp.device.clone()).or_insert(0);
         *ack = (*ack).max(cp.server_seq);
+        if cp.device == *self.keys.id() {
+            self.st.last_cp_seq = self.st.last_cp_seq.max(cp.server_seq);
+        }
         if cp.server_seq > self.st.pin_seq {
             self.st.pin_seq = cp.server_seq;
             self.st.pin_link = cp.chain_link;

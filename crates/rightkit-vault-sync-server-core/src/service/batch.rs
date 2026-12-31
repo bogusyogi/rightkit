@@ -173,11 +173,12 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         let batch: Batch = serde_json::from_slice(body).map_err(|_| {
             ServerError::refused(400, "bad_batch", "body must be {\"calls\": [{\"path\"}]}")
         })?;
-        if batch.calls.is_empty() || batch.calls.len() > MAX_CALLS {
+        let writes = batch.calls.iter().filter(|c| c.post.is_some()).count();
+        if batch.calls.is_empty() || batch.calls.len() > MAX_CALLS || writes > 1 {
             return Err(ServerError::refused(
                 400,
                 "bad_batch",
-                "a batch holds 1 to 8 calls",
+                "a batch holds 1 to 8 calls, at most one of them a write",
             ));
         }
         let mut answers: Vec<Option<HttpResponse>> = Vec::with_capacity(batch.calls.len());

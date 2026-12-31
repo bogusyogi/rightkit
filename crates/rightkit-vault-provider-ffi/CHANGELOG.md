@@ -3,6 +3,7 @@
 ## 0.6.3
 
 - `rkvp_phone_prepare` signs in and downloads for the next `rkvp_phone_sync`. Both take `autofill: true` from the AutoFill extension. ABI 10 is unchanged.
+- `rkvp_phone_prepare(NULL)` drops what it holds. `rkvp_phone_live` waits until another device changes something.
 
 ## 0.6.2
 

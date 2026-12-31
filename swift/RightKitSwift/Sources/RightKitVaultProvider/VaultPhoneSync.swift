@@ -84,6 +84,9 @@ public final class VaultPhoneSync {
     @ObservationIgnored private var again = false
     /// The pass in flight. A sign-out waits for it.
     @ObservationIgnored private var running: Task<PassOutcome, Never>?
+    /// What the live line said last, and the wait in flight. A new `listen()` takes over the wait of one that ended.
+    @ObservationIgnored private var liveMark: String?
+    @ObservationIgnored private var waiting: Task<LiveAnswer, Never>?
     /// Moves at every sign-out: a pass started before one touches nothing after it.
     @ObservationIgnored private var signOuts: UInt64 = 0
     @ObservationIgnored private var pendingRecovery: VaultPendingRecoveryCodes?
@@ -110,6 +113,7 @@ public final class VaultPhoneSync {
             && vaultURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true
         self.signOutUnfinished = defaults.bool(forKey: Self.signingOutKey) || stranded
         session.onVaultWritten = { [weak self] in self?.sendWritten() }
+        session.registerOnLock { [library] in library.dropPreparedPhoneSync() }
     }
 
     public var isSetUp: Bool { defaults.string(forKey: Self.accountKey) != nil }
@@ -174,7 +178,7 @@ public final class VaultPhoneSync {
     }
 
     /// Signs in and downloads while the person is still being verified, so that the pass after the unlock only has to
-    /// open what came. It costs nothing when it fails.
+    /// open what came. It costs nothing when it fails. A lock drops it, so call it after `session.didBecomeActive()`.
     public func prepare() {
         guard !signOutUnfinished, running == nil, let vaultURL, let stateURL,
               let account = defaults.string(forKey: Self.accountKey),
@@ -185,6 +189,72 @@ public final class VaultPhoneSync {
         let request = VaultOneUseRequest(fields)
         let library = self.library
         Task.detached(priority: .userInitiated) { try? request.use(library.preparePhoneSync) }
+    }
+
+    /// Runs a pass whenever another device changed something, until the task is cancelled, the vault locks or the server
+    /// turns out not to tell. Call it while the app is in front and the vault is open.
+    public func listen() async {
+        var failures = 0
+        while !Task.isCancelled, session.isUnlocked, !signOutUnfinished {
+            let asked = Date()
+            guard let wait = waiting ?? startWaiting() else { return }
+            let answer = await wait.value
+            guard !Task.isCancelled else { return }
+            var pause = 0.0
+            switch answer {
+            case .unserved:
+                return
+            case .failed:
+                failures += 1
+                pause = failures == 1 ? 1 : 10
+            case .mark(let mark):
+                failures = 0
+                if mark != liveMark {
+                    liveMark = mark
+                    if running == nil { await sync() } else { again = true }
+                    // A server that says so without end does not get a pass without end.
+                    pause = 0.5
+                } else if Date().timeIntervalSince(asked) < 5 {
+                    pause = 10
+                }
+            }
+            if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
+        }
+    }
+
+    private enum LiveAnswer: Sendable {
+        case mark(String), unserved, failed
+    }
+
+    private struct LiveReply: Decodable {
+        let mark: String?
+        let unserved: Bool?
+    }
+
+    private func startWaiting() -> Task<LiveAnswer, Never>? {
+        guard let vaultURL, let stateURL,
+              let account = defaults.string(forKey: Self.accountKey),
+              let origin = defaults.string(forKey: Self.originKey),
+              let device = try? deviceKeys.loadDeviceState(account: account),
+              let fields = try? Self.json(Self.request(vaultURL: vaultURL, stateURL: stateURL, account: account,
+                                                       origin: origin, manual: false, device: device)) else { return nil }
+        let request = VaultOneUseRequest(fields)
+        let library = self.library
+        let mark = liveMark
+        let started = signOuts
+        let task = Task { () -> LiveAnswer in
+            defer { if signOuts == started { waiting = nil } }
+            // It blocks for as long as nothing changes, so it gets a thread that no other task waits for.
+            return await withCheckedContinuation { done in
+                DispatchQueue.global(qos: .utility).async {
+                    let reply = try? request.use { try library.waitPhoneChange(requestJSON: $0, mark: mark) }
+                    let said = reply.flatMap { try? JSONDecoder().decode(LiveReply.self, from: $0) }
+                    done.resume(returning: said?.unserved == true ? .unserved : said?.mark.map(LiveAnswer.mark) ?? .failed)
+                }
+            }
+        }
+        waiting = task
+        return task
     }
 
     private static func request(vaultURL: URL, stateURL: URL, account: String, origin: String, manual: Bool,
@@ -346,6 +416,9 @@ public final class VaultPhoneSync {
 
     private func beginSignOut() {
         signOuts &+= 1
+        liveMark = nil
+        waiting = nil
+        library.dropPreparedPhoneSync()
         if let shared { VaultSyncAddress.remove(shared) }
         // Written first: an app that ends part way through still knows.
         defaults.set(true, forKey: Self.signingOutKey)

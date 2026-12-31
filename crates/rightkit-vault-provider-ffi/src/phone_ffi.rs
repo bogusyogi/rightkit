@@ -3,12 +3,13 @@
 
 use std::ffi::c_char;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_vault_provider::{ops, phone, signals, Failure};
 use rightkit_vault_sync::wire::base64_decode;
-use rightkit_vault_sync::HttpSyncServer;
+use rightkit_vault_sync::{HttpSyncServer, Live, SyncServer};
 use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -140,11 +141,14 @@ struct Prepared {
     account: String,
     seeds: Zeroizing<[u8; 64]>,
     server: HttpSyncServer,
+    mark: phone::StateMark,
     until: Instant,
 }
 
 const PREPARED_FOR: Duration = Duration::from_secs(30);
 static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
+/// Moves at every drop: a download under way then keeps nothing.
+static DROPS: AtomicU64 = AtomicU64::new(0);
 
 fn prepared() -> std::sync::MutexGuard<'static, Option<Prepared>> {
     PREPARED.lock().unwrap_or_else(PoisonError::into_inner)
@@ -152,34 +156,98 @@ fn prepared() -> std::sync::MutexGuard<'static, Option<Prepared>> {
 
 /// Signs in at the sync server and downloads what is new, while the person is still being verified. Needs no root key and
 /// changes nothing on the device: the next `rkvp_phone_sync` of the same account uses it. Blocks like that call. A
-/// failure costs nothing but the time it would have saved.
+/// failure costs nothing but the time it would have saved. It keeps the device's keys for the pass that follows, for half
+/// a minute at most; NULL drops them now, as at a lock or when the person turns away.
 ///
 /// # Safety
 ///
-/// `request_json` is a NUL-terminated UTF-8 string: the request of `rkvp_phone_sync`.
+/// `request_json` is NULL or a NUL-terminated UTF-8 string: the request of `rkvp_phone_sync`.
 #[no_mangle]
 pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 {
     run(|| {
+        if request_json.is_null() {
+            let mut prepared = prepared();
+            DROPS.fetch_add(1, Ordering::SeqCst);
+            *prepared = None;
+            return Ok(());
+        }
+        let drops = DROPS.load(Ordering::SeqCst);
         // SAFETY: the caller promises a NUL-terminated string valid for the call.
         let raw = unsafe { text(request_json) }?;
         let input: Sync =
             serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
         let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
         let server = phone::server_for(&input.origin, &input.account, &device_seeds)?;
-        phone::read_ahead(
+        let mark = phone::read_ahead(
             Path::new(&input.state_path),
             &input.account,
             &device_seeds,
             &server,
         )?;
-        *prepared() = Some(Prepared {
+        let mut prepared = self::prepared();
+        if DROPS.load(Ordering::SeqCst) != drops {
+            return Ok(());
+        }
+        *prepared = Some(Prepared {
             origin: input.origin,
             account: input.account,
             seeds: device_seeds,
             server,
+            mark,
             until: Instant::now() + PREPARED_FOR,
         });
+        drop(prepared);
+        // Nobody may come for it.
+        std::thread::spawn(|| {
+            std::thread::sleep(PREPARED_FOR);
+            let mut prepared = prepared();
+            if prepared.as_ref().is_some_and(|p| Instant::now() >= p.until) {
+                *prepared = None;
+            }
+        });
         Ok(())
+    })
+}
+
+/// Waits until another device changes something, for up to half a minute, and answers `{"mark"}` to ask with next: one
+/// that is not `mark` means that something changed. `{"unserved": true}`: this server cannot tell. While it waits it
+/// holds the session token and no key of the device. Call it off the main thread.
+///
+/// # Safety
+///
+/// `request_json` is a NUL-terminated UTF-8 string, the request of `rkvp_phone_sync`; `mark` is NULL or one too; `out`
+/// points to writable memory for one `RkvpBuffer`.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_phone_live(
+    request_json: *const c_char,
+    mark: *const c_char,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises a NUL-terminated string valid for the call.
+        let raw = unsafe { text(request_json) }?;
+        let mark = if mark.is_null() {
+            None
+        } else {
+            // SAFETY: as above.
+            Some(unsafe { text(mark) }?)
+        };
+        let input: Sync =
+            serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
+        let wait = {
+            let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
+            phone::server_for(&input.origin, &input.account, &device_seeds)?.live_wait(mark)
+        };
+        let offline = || Failure::new("offline", "the server did not answer");
+        let answer = match wait.ok_or_else(offline)?(Arc::default()) {
+            Live::Mark(mark) => json!({ "mark": mark }),
+            Live::Unserved => json!({ "unserved": true }),
+            Live::Failed => return Err(offline()),
+        };
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json_bytes(&answer)?) }
     })
 }
 
@@ -213,9 +281,12 @@ pub unsafe extern "C" fn rkvp_phone_sync(
                 && p.account == input.account
                 && *p.seeds == *device_seeds
         });
-        let server = match ready {
-            Some(ready) => ready.server,
-            None => phone::server_for(&input.origin, &input.account, &device_seeds)?,
+        let (server, ahead) = match ready {
+            Some(ready) => (ready.server, Some(ready.mark)),
+            None => (
+                phone::server_for(&input.origin, &input.account, &device_seeds)?,
+                None,
+            ),
         };
         let now_ms = u64::try_from(now()?.as_millis())
             .map_err(|_| Failure::internal("the clock is out of range"))?;
@@ -226,6 +297,7 @@ pub unsafe extern "C" fn rkvp_phone_sync(
         };
         let mut status = phone::sync_by(
             runner,
+            ahead,
             Path::new(&input.vault_path),
             Path::new(&input.state_path),
             &phone::Pass {

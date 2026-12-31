@@ -758,6 +758,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
         offerOpen = false
         unanswered = nil
         requests.end()
+        environment?.vaultSync?.drop()
         let error = NSError(domain: ASExtensionErrorDomain, code: code.rawValue)
         if let cancelSystemRequest { return cancelSystemRequest(error) }
         extensionContext.cancelRequest(withError: error)

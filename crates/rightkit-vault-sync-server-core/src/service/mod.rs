@@ -139,7 +139,7 @@ pub use config::ServiceConfig;
 pub use header::HeaderReader;
 
 pub use types::{
-    live_answer, live_name, AdmittedRecoverySession, AdmittedRoute, BatchCaller,
+    live_answer, live_name, worth_telling, AdmittedRecoverySession, AdmittedRoute, BatchCaller,
     CheckpointListResponse, CheckpointPutResponse, CorsPlan, DeviceChallengeResponse,
     DeviceSessionResponse, EraseAccountResponse, FileDeleteResponse, FileListResponse,
     FileStoreResponse, HealthResponse, HealthV1Response, HttpRequest, HttpResponse, LogOutcome,

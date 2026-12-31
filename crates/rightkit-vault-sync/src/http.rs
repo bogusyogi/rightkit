@@ -345,8 +345,8 @@ pub struct HttpCarrier {
 /// Answers a batch brought before they were asked for. Each is given once, and only while the pass it came for runs.
 #[derive(Default)]
 struct Ahead {
-    answers: Vec<(String, Answer)>,
-    until: Option<Instant>,
+    /// Each with the end of its own life: one that comes later does not lengthen the others'.
+    answers: Vec<(String, Answer, Instant)>,
     /// The server has no batches.
     refused: bool,
 }
@@ -483,6 +483,10 @@ impl Carrier for HttpCarrier {
         }))
     }
 
+    fn forget_ahead(&self) {
+        self.ahead().answers.clear();
+    }
+
     fn live_wait(&self, mark: Option<&str>) -> Option<LiveWait> {
         let (token, _) = self.session.current().filter(|(t, _)| !t.is_empty())?;
         let token = Zeroizing::new(token);
@@ -525,25 +529,28 @@ impl HttpCarrier {
 
     /// Asked for ahead of this pass, and still fresh.
     fn has_all(&self, reads: &[String]) -> bool {
+        let now = Instant::now();
         let ahead = self.ahead();
-        ahead.until.is_some_and(|until| Instant::now() < until)
-            && reads
+        reads.iter().all(|path| {
+            ahead
+                .answers
                 .iter()
-                .all(|path| ahead.answers.iter().any(|(held, _)| held == path))
+                .any(|(held, _, until)| held == path && now < *until)
+        })
     }
 
     /// What a batch brought for this question. A write makes what was read before it old, a checkpoint's excepted.
     fn brought(&self, post: bool, path: &str) -> Option<Answer> {
+        let now = Instant::now();
         let mut ahead = self.ahead();
-        if ahead.until.is_none_or(|until| Instant::now() >= until)
-            || (post && path != "/v2/sync/checkpoints")
-        {
+        if post && path != "/v2/sync/checkpoints" {
             ahead.answers.clear();
         }
+        ahead.answers.retain(|(_, _, until)| now < *until);
         if post {
             return None;
         }
-        let at = ahead.answers.iter().position(|(held, _)| held == path)?;
+        let at = ahead.answers.iter().position(|(held, _, _)| held == path)?;
         Some(ahead.answers.swap_remove(at).1)
     }
 
@@ -625,13 +632,13 @@ impl HttpCarrier {
         if first.is_none() {
             ahead.answers.clear();
         }
+        let until = Instant::now() + AHEAD_LIFE;
         for (path, answer) in reads.iter().zip(answers) {
-            ahead.answers.retain(|(held, _)| held != path);
+            ahead.answers.retain(|(held, _, _)| held != path);
             if let Some(answer) = answer.filter(|a| a.status != 401) {
-                ahead.answers.push((path.clone(), answer));
+                ahead.answers.push((path.clone(), answer, until));
             }
         }
-        ahead.until = Some(Instant::now() + AHEAD_LIFE);
         Ok(first)
     }
 

@@ -29,6 +29,7 @@ use rightkit_vault_sync::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::error::Failure;
@@ -294,42 +295,53 @@ impl Runner {
     fn patience(self) -> Duration {
         match self {
             // Past the end of a turn that a suspended process holds.
-            Runner::App => Duration::from_secs(35),
+            Runner::App => crate::phone_turn::TURN + Duration::from_secs(5),
             Runner::AutoFill => Duration::ZERO,
         }
     }
 }
 
+/// Which saved state something was read for.
+pub type StateMark = [u8; 32];
+
 /// The saved sync state. It holds no key, so it is read before the person is verified.
-fn load_state(state_path: &Path, account: &str, seeds: &[u8; 64]) -> Result<Mirror, Failure> {
+fn load_state(
+    state_path: &Path,
+    account: &str,
+    seeds: &[u8; 64],
+) -> Result<(Mirror, StateMark), Failure> {
     let unreadable = || Failure::new("vault_format", "the sync state is not readable");
     let small = std::fs::metadata(state_path).is_ok_and(|m| m.len() <= MAX_STATE_BYTES);
     if !small {
         return Err(unreadable());
     }
     let bytes = std::fs::read(state_path).map_err(|_| unreadable())?;
-    Mirror::load(
+    let mirror = Mirror::load(
         &bytes,
         STATE_FORMAT,
         account,
         device_keys(seeds)?,
         Some(AGENT_COLLECTION),
     )
-    .map_err(|_| unreadable())
+    .map_err(|_| unreadable())?;
+    Ok((mirror, Sha256::digest(&bytes).into()))
 }
 
 /// Signs in and asks for what the next pass reads, while the person is still being verified. `server` keeps the answers
-/// for the pass that follows on it; they are ciphertext, and that pass checks them.
+/// for the pass that follows on it; they are ciphertext, and that pass checks them. The mark goes to [`sync_by`]: they are
+/// for the state it names and no other.
 pub fn read_ahead(
     state_path: &Path,
     account: &str,
     seeds: &[u8; 64],
     server: &dyn SyncServer,
-) -> Result<(), Failure> {
-    load_state(state_path, account, seeds)?
+) -> Result<StateMark, Failure> {
+    let (mirror, mark) = load_state(state_path, account, seeds)?;
+    mirror
         .client()
         .read_ahead(server)
-        .map_err(|_| Failure::new("offline", "the server did not answer"))
+        .map_err(|_| Failure::new("offline", "the server did not answer"))?;
+    Ok(mark)
 }
 
 /// [`sync_by`] for the app.
@@ -343,6 +355,7 @@ pub fn sync(
 ) -> Result<Value, Failure> {
     sync_by(
         Runner::App,
+        None,
         vault_path,
         state_path,
         pass,
@@ -358,6 +371,7 @@ pub fn sync(
 /// A failed request is reported in the status, not as an error.
 pub fn sync_by(
     runner: Runner,
+    ahead: Option<StateMark>,
     vault_path: &Path,
     state_path: &Path,
     pass: &Pass<'_>,
@@ -376,7 +390,11 @@ pub fn sync_by(
         server,
         turn: &turn,
     };
-    let mut mirror = load_state(state_path, pass.account, seeds)?;
+    let (mut mirror, mark) = load_state(state_path, pass.account, seeds)?;
+    // Read for an earlier state: another process ran a pass meanwhile.
+    if ahead != Some(mark) {
+        server.forget_ahead();
+    }
     let mut door = FileDoor {
         path: vault_path,
         root_key,
@@ -431,14 +449,24 @@ pub fn sync_by(
         .save(STATE_FORMAT)
         .map_err(|_| Failure::internal("sync state"))?;
     // Another process that took the turn meanwhile has saved a state of its own, and its next pass brings this one's work.
-    if !turn.mine() {
+    let kept = turn.mine();
+    if kept {
+        keep_state(vault_path, state_path, &state)?;
+    } else if new_root.is_none() {
         return Err(Failure::new(
             "busy",
             "the sync took too long and lost its turn",
         ));
     }
-    keep_state(vault_path, state_path, &state)?;
     let mut status = mirror.status();
+    // The vault file already has the new root key, so the host gets it all the same.
+    if let (false, Some(map)) = (kept, status.as_object_mut()) {
+        map.insert("code".to_string(), json!("busy"));
+        map.insert(
+            "message".to_string(),
+            json!("the sync took too long and lost its turn"),
+        );
+    }
     if let (Some(map), Some(why)) = (status.as_object_mut(), header_problem) {
         map.insert("problem".to_string(), json!(why));
     }

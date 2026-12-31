@@ -3,8 +3,8 @@ use std::ffi::CString;
 
 use rightkit_password_vault::{KdfParams, Vault};
 use rightkit_vault_provider_ffi::{
-    rkvp_buffer_free, rkvp_phone_install, rkvp_phone_sync, rkvp_signal_queue, rkvp_unlock_header,
-    RkvpBuffer,
+    rkvp_buffer_free, rkvp_phone_install, rkvp_phone_live, rkvp_phone_prepare, rkvp_phone_sync,
+    rkvp_signal_queue, rkvp_unlock_header, RkvpBuffer,
 };
 use rightkit_vault_sync::wire::base64_encode;
 use rightkit_vault_sync::{Config, DeviceKeys, SyncClient};
@@ -132,5 +132,18 @@ fn a_signal_that_is_not_one_is_refused() -> TestResult {
     // SAFETY: as above.
     let status = unsafe { rkvp_signal_queue(vault.as_ptr(), bad.as_ptr()) };
     assert!(status == INVALID || status == VAULT_FORMAT);
+    Ok(())
+}
+
+#[test]
+fn a_drop_needs_no_request_and_a_wait_with_a_bad_one_is_refused() -> TestResult {
+    // SAFETY: NULL is the call that drops what is held.
+    assert_eq!(unsafe { rkvp_phone_prepare(std::ptr::null()) }, OK);
+    let request = CString::new("{}")?;
+    let mut out = empty();
+    // SAFETY: a NUL-terminated string, no mark and a writable buffer.
+    let code = unsafe { rkvp_phone_live(request.as_ptr(), std::ptr::null(), &mut out) };
+    assert_eq!(code, INVALID);
+    assert!(out.data.is_null());
     Ok(())
 }

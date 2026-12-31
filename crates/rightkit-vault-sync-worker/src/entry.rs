@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use futures_util::StreamExt;
 use rightkit_vault_sync_server::{
     apply_cors_headers, encode_hash_hex, eval_cors_plan, live_answer, live_name, parse_web_origins,
-    AdmittedRoute, CorsPlan, HttpResponse, RouteHeaders, ServerError, ServiceConfig, SyncService,
-    SyncStore,
+    worth_telling, AdmittedRoute, CorsPlan, HttpResponse, RouteHeaders, ServerError, ServiceConfig,
+    SyncService, SyncStore,
 };
 #[cfg(feature = "crypto-selftest")]
 use rightkit_vault_sync_server::{
@@ -419,7 +419,7 @@ pub async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response>
         Err(err) => HttpResponse::from_error(&err),
     };
     // After the answer, so that telling the others costs the writer nothing.
-    if let Some(name) = changes.filter(|_| resp.status < 300) {
+    if let Some(name) = changes.filter(|_| worth_telling(&resp)) {
         ctx.wait_until(crate::live::changed(env, name));
     }
 

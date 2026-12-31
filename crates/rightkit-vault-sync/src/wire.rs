@@ -73,6 +73,9 @@ pub trait Carrier {
             .transpose()
     }
 
+    /// [`SyncServer::forget_ahead`].
+    fn forget_ahead(&self) {}
+
     /// [`SyncServer::live_wait`].
     fn live_wait(&self, _mark: Option<&str>) -> Option<LiveWait> {
         None
@@ -252,6 +255,10 @@ impl<C: Carrier> WireServer<C> {
 }
 
 impl<C: Carrier> SyncServer for WireServer<C> {
+    fn forget_ahead(&self) {
+        self.carrier.forget_ahead();
+    }
+
     fn live_wait(&self, mark: Option<&str>) -> Option<LiveWait> {
         self.carrier.live_wait(mark)
     }

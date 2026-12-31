@@ -212,6 +212,35 @@ fn a_pass_reads_everything_with_one_request_and_each_answer_once() {
 }
 
 #[test]
+fn what_was_read_ahead_is_gone_after_a_write_and_when_the_host_says_so() {
+    use crate::transport::SyncServer;
+    let read = r#"{"answers":[null,null,null,{"status":200,"body":{"checkpoints":[]}},null]}"#;
+    let none = r#"{"checkpoints":[]}"#;
+    let (base, count, handle) = served(&[
+        REFUSED_SIGN_IN,
+        (200, read),
+        (200, none),
+        (200, read),
+        (400, "{}"),
+        (200, none),
+    ]);
+    let server = with_token(&base);
+    let me = DeviceKeys::from_seeds(&[1; 32], &[2; 32]).expect("keys");
+    server.read_ahead(0, 0, 50, me.id()).expect("batch");
+    server.forget_ahead();
+    assert!(server.checkpoints().expect("checkpoints").is_empty());
+    assert_eq!(count.load(Ordering::SeqCst), 3, "asked of the server");
+
+    server.read_ahead(0, 0, 50, me.id()).expect("batch");
+    let _refused = server.auth_header_put(&serde_json::json!({}));
+    let before = count.load(Ordering::SeqCst);
+    assert!(server.checkpoints().expect("checkpoints").is_empty());
+    assert_eq!(count.load(Ordering::SeqCst), before + 1);
+    drop(server);
+    drop(handle);
+}
+
+#[test]
 fn a_server_without_batches_and_a_batch_that_asks_for_a_sign_in_get_each_call_alone() {
     use crate::transport::SyncServer;
     let needed = r#"{"error":{"code":"device_token_needed","message":"sign in"}}"#;

@@ -187,11 +187,20 @@ impl AdmittedRoute {
             | Self::AppendRoster { scope, .. }
             | Self::PutAuthHeader { scope }
             | Self::ZoneSave { scope, .. } => scope,
+            Self::AuthEnroll { scope, .. } => scope,
             Self::Batch { caller } if holds(body, b"/v2/sync/log/push") => &caller.scope,
             _ => return None,
         };
         Some(live_name(scope))
     }
+}
+
+/// Whether this answer to such a route changed something: a push of which nothing was taken did not, and telling its sender
+/// would only have it try again.
+pub fn worth_telling(answer: &HttpResponse) -> bool {
+    answer.status < 300
+        && (!holds(&answer.body, b"\"outcomes\"")
+            || holds(&answer.body, b"\"status\":\"accepted\""))
 }
 
 fn holds(body: &[u8], text: &[u8]) -> bool {

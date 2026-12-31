@@ -15,8 +15,8 @@ use rightkit_vault_sync::{
 
 use crate::error::Failure;
 
-/// Longer than one request of a pass takes. A suspended process loses its turn after this.
-const TURN: Duration = Duration::from_secs(30);
+/// Longer than the longest request of a pass. A suspended process loses its turn after this; one that ended, at once.
+pub(crate) const TURN: Duration = Duration::from_secs(90);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 type Answer<T> = Result<T, TransportError>;
@@ -47,7 +47,16 @@ impl Turn {
 
     /// Whether the turn is still this process's, for as long as one more request takes.
     pub(crate) fn mine(&self) -> bool {
-        self.0.borrow_mut().renew().is_ok()
+        for _ in 0..100 {
+            match self.0.borrow_mut().renew() {
+                Ok(()) => return true,
+                // Another process only looks at the lease just now.
+                Err(error) if error.kind() == Some(std::io::ErrorKind::WouldBlock) => {}
+                Err(_) => return false,
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
     }
 }
 
@@ -58,6 +67,12 @@ pub(crate) struct InTurn<'a> {
 }
 
 impl InTurn<'_> {
+    /// A read keeps the turn alive for the request it is about to make. A lost turn shows at the next write.
+    fn reading(&self) -> &dyn SyncServer {
+        let _known_later = self.turn.mine();
+        self.server
+    }
+
     fn writing(&self) -> Answer<&dyn SyncServer> {
         if self.turn.mine() {
             Ok(self.server)
@@ -70,6 +85,9 @@ impl InTurn<'_> {
 }
 
 impl SyncServer for InTurn<'_> {
+    fn forget_ahead(&self) {
+        self.server.forget_ahead();
+    }
     fn read_ahead(
         &self,
         roster_after: u64,
@@ -77,16 +95,17 @@ impl SyncServer for InTurn<'_> {
         limit: usize,
         device: &DeviceId,
     ) -> Answer<()> {
-        self.server.read_ahead(roster_after, cursor, limit, device)
+        self.reading()
+            .read_ahead(roster_after, cursor, limit, device)
     }
     fn roster_since(&self, after_seq: u64) -> Answer<Vec<RosterEntry>> {
-        self.server.roster_since(after_seq)
+        self.reading().roster_since(after_seq)
     }
     fn roster_append(&self, entry: &RosterEntry) -> Answer<AppendOutcome> {
         self.writing()?.roster_append(entry)
     }
     fn ops_since(&self, cursor: u64, limit: usize, device: &DeviceId) -> Answer<OpPage> {
-        self.server.ops_since(cursor, limit, device)
+        self.reading().ops_since(cursor, limit, device)
     }
     fn ops_push(&self, ops: &[PushItem]) -> Answer<Vec<PushOutcome>> {
         self.writing()?.ops_push(ops)
@@ -95,16 +114,16 @@ impl SyncServer for InTurn<'_> {
         self.writing()?.checkpoint_put(checkpoint)
     }
     fn checkpoints(&self) -> Answer<Vec<SignedCheckpoint>> {
-        self.server.checkpoints()
+        self.reading().checkpoints()
     }
     fn wraps_put(&self, wraps: &[KeyWrap]) -> Answer<()> {
         self.writing()?.wraps_put(wraps)
     }
     fn wraps_for(&self, recipient: &DeviceId) -> Answer<Vec<KeyWrap>> {
-        self.server.wraps_for(recipient)
+        self.reading().wraps_for(recipient)
     }
     fn auth_header_get(&self) -> Answer<Option<Vec<u8>>> {
-        self.server.auth_header_get()
+        self.reading().auth_header_get()
     }
     fn auth_header_put(&self, body: &serde_json::Value) -> Answer<bool> {
         self.writing()?.auth_header_put(body)

@@ -66,10 +66,16 @@ public protocol PhoneVaultLibrary: VaultCopyLibrary {
     func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data
     /// Downloads for the next `syncPhoneVault` of the same request. Needs no key, changes nothing, and blocks too.
     func preparePhoneSync(requestJSON: Data) throws
+    /// Forgets what `preparePhoneSync` holds, the device's keys among it.
+    func dropPreparedPhoneSync()
+    /// Waits up to half a minute until another device changes something: `{mark}`, to ask with next, or `{unserved}`.
+    func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data
 }
 
 public extension PhoneVaultLibrary {
     func preparePhoneSync(requestJSON: Data) throws {}
+    func dropPreparedPhoneSync() {}
+    func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data { Data(#"{"unserved":true}"#.utf8) }
 }
 
 public extension VaultCopyLibrary {

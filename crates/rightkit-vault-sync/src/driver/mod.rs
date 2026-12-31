@@ -304,6 +304,10 @@ const TICK: Duration = Duration::from_secs(60);
 const MIN_GAP: Duration = Duration::from_millis(50);
 /// The gap while there are files left to send or fetch.
 const FILE_GAP: Duration = Duration::from_secs(5);
+/// The gap when the live line asks for a pass: a server that says so without end does not get one without end.
+const LIVE_GAP: Duration = Duration::from_millis(500);
+/// A wait that ends sooner than this with nothing new is not one: the server does not hold requests open.
+const LIVE_SHORTEST: Duration = Duration::from_secs(5);
 /// The gap before the live line is asked again after it failed.
 const LIVE_RETRY: Duration = Duration::from_secs(10);
 /// Numbers the waits on live lines, so that one of an earlier actor is not taken for this one's.
@@ -315,6 +319,7 @@ static LIVE_WAITS: AtomicU64 = AtomicU64::new(0);
 struct LiveLine {
     mark: Option<String>,
     waiting: Option<u64>,
+    asked: Option<Instant>,
     again: Option<Instant>,
     unserved: bool,
 }
@@ -1810,8 +1815,9 @@ impl Actor {
             match rx.recv_timeout(due - now) {
                 Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(cmd) => {
+                    let heard = matches!(cmd, Cmd::Live(..));
                     if self.handle(cmd) {
-                        gap = MIN_GAP;
+                        gap = gap.min(if heard { LIVE_GAP } else { MIN_GAP });
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -1944,6 +1950,7 @@ impl Actor {
             });
         if started.is_ok() {
             self.live.waiting = Some(number);
+            self.live.asked = Some(now);
         }
     }
 
@@ -1955,8 +1962,14 @@ impl Actor {
         self.live.waiting = None;
         match live {
             Live::Mark(mark) => {
-                self.live.again = None;
-                self.live.mark.replace(mark.clone()) != Some(mark)
+                let new = self.live.mark.replace(mark.clone()) != Some(mark);
+                let hasty = !new
+                    && self
+                        .live
+                        .asked
+                        .is_some_and(|asked| asked.elapsed() < LIVE_SHORTEST);
+                self.live.again = hasty.then(|| Instant::now() + LIVE_RETRY);
+                new
             }
             Live::Unserved => {
                 self.live.again = None;
