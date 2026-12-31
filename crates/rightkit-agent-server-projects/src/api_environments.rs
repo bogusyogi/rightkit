@@ -1391,6 +1391,8 @@ mod trust_tests {
 
     #[test]
     fn an_environment_reads_the_trust_file_again() {
+        // As every host does at the start: without it, writer and reader fold a Windows path differently.
+        rightkit_agent_server_state::scratch_state::use_scratch_state();
         let scratch = tempfile::tempdir().expect("scratch");
         let root = scratch.path().canonicalize().expect("canonical");
         let root = root.to_str().expect("utf-8 path");
