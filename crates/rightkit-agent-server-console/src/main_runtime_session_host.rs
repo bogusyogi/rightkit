@@ -1639,7 +1639,7 @@ impl SessionExecutionHost {
         };
         match self {
             Self::Service(host) => host.client.worktree_action(action, &body).await,
-            Self::Inline(host) => match action {
+            Self::Inline(_) => match action {
                 "list" => {
                     let query = serde_json::from_value(body)
                         .map_err(|error| format!("build worktree query: {error}"))?;

@@ -95,7 +95,9 @@ mod resume_state_tests {
         }
         for (source, forked) in [("child-of-swapped", false), ("child-in-kept-wt", true)] {
             let fork = crate::api_sessions::lifecycle::fork_session_handler(
-                axum::extract::State(state.clone()),
+                axum::extract::State(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&state),
+                ),
                 axum::extract::Path(source.to_string()),
                 axum::http::HeaderMap::new(),
                 axum::Json(serde_json::from_value(serde_json::json!({})).expect("request")),
