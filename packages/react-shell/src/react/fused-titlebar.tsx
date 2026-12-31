@@ -12,9 +12,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { platformCapabilities, type Platform, type WindowControlAdapter, type WindowControlLabels } from "@rightkit/platform-ui";
+import { platformCapabilities, type Platform, type WindowControlLabels } from "@rightkit/platform-ui";
 import { usePlatform } from "@rightkit/platform-ui/react";
 import { CaptionControls, type CaptionButtons, type CaptionGlyphs } from "./layout.js";
+import type { CaptionAdapter } from "../bridge.js";
 import { useShellOptional } from "./provider.js";
 import type { TabItem } from "./tabs.js";
 import type { SlotClasses } from "./slots.js";
@@ -84,7 +85,7 @@ export interface FusedTitlebarProps {
    */
   flush?: boolean;
   /** Window controls for Windows/Linux. Without them, room for three caption buttons is still reserved when the platform draws its own. */
-  windowControls?: WindowControlAdapter;
+  windowControls?: CaptionAdapter;
   windowControlLabels?: WindowControlLabels;
   captionGlyphs?: CaptionGlyphs;
   maximized?: boolean;
