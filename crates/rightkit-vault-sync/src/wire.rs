@@ -22,8 +22,8 @@ use crate::identity::DeviceId;
 use crate::keydist::KeyWrap;
 use crate::roster::RosterEntry;
 use crate::transport::{
-    refusal_from_worker, AppendOutcome, FileStore, OpPage, PushItem, PushOutcome, RefusalCode,
-    Route, SyncServer, TransportError,
+    refusal_from_worker, AppendOutcome, FileStore, LiveWait, OpPage, PushItem, PushOutcome,
+    RefusalCode, Route, SyncServer, TransportError,
 };
 
 const MAX_PAGES: usize = 64;
@@ -61,6 +61,26 @@ pub trait Carrier {
         Ok(None)
     }
 
+    /// Sends `write` and asks for `reads` with it, in one request where the carrier can. Answers `write`; the answers to
+    /// `reads` are kept for the `send` that asks for them. A carrier that cannot sends `write` alone.
+    fn send_ahead(
+        &self,
+        write: Option<(&str, Vec<u8>)>,
+        _reads: &[String],
+    ) -> Result<Option<Answer>, TransportError> {
+        write
+            .map(|(path, json)| self.send(true, path, Some(json)))
+            .transpose()
+    }
+
+    /// [`SyncServer::forget_ahead`].
+    fn forget_ahead(&self) {}
+
+    /// [`SyncServer::live_wait`].
+    fn live_wait(&self, _mark: Option<&str>) -> Option<LiveWait> {
+        None
+    }
+
     /// The way to carry sealed attachments, where there is one.
     fn files(&self) -> Option<&dyn FileStore> {
         None
@@ -72,6 +92,8 @@ pub struct WireServer<C> {
     wrap_zone: String,
     max_push_ops: usize,
     max_push_bytes: usize,
+    /// The page size and device of the pass that runs, for the read that follows a push.
+    reader: std::sync::Mutex<Option<(usize, String)>>,
 }
 
 impl<C: Carrier> WireServer<C> {
@@ -81,6 +103,7 @@ impl<C: Carrier> WireServer<C> {
             wrap_zone: DEFAULT_WRAP_ZONE.to_string(),
             max_push_ops: DEFAULT_PUSH_OPS,
             max_push_bytes: DEFAULT_PUSH_BYTES,
+            reader: std::sync::Mutex::new(None),
         }
     }
 
@@ -146,6 +169,35 @@ impl<C: Carrier> WireServer<C> {
         self.call(route, true, path, Some(json))
     }
 
+    /// A push of one request brings back the log as it stands after it, which a pass reads next.
+    fn push(&self, ops: &[PushItem], whole: bool) -> Result<Answer, TransportError> {
+        let json = serde_json::to_vec(&PushBody { ops })
+            .map_err(|_| TransportError::Rejected("the request cannot be encoded".to_string()))?;
+        let path = "/v2/sync/log/push";
+        let reader = self
+            .reader
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let after = ops.first().map(|op| op.seq.saturating_sub(1));
+        let (Some((limit, device)), Some(after), true) = (reader, after, whole) else {
+            return self.call(Route::Push, true, path, Some(json));
+        };
+        let answer = self
+            .carrier
+            .send_ahead(Some((path, json)), &[log_path(after, limit, &device)])?
+            .ok_or_else(|| TransportError::Rejected("the push has no answer".to_string()))?;
+        if (200..300).contains(&answer.status) {
+            return Ok(answer);
+        }
+        Err(error_for_status(
+            Route::Push,
+            answer.status,
+            &answer.body,
+            answer.retry_after,
+        ))
+    }
+
     fn zone_path(&self, tail: &str) -> String {
         format!("/v1/sync/zones/{}{}", self.wrap_zone, tail)
     }
@@ -203,6 +255,14 @@ impl<C: Carrier> WireServer<C> {
 }
 
 impl<C: Carrier> SyncServer for WireServer<C> {
+    fn forget_ahead(&self) {
+        self.carrier.forget_ahead();
+    }
+
+    fn live_wait(&self, mark: Option<&str>) -> Option<LiveWait> {
+        self.carrier.live_wait(mark)
+    }
+
     fn auth_challenge(&self) -> Result<Option<Vec<u8>>, TransportError> {
         self.auth_post("/v2/auth/challenge", &serde_json::json!({}))
     }
@@ -242,6 +302,28 @@ impl<C: Carrier> SyncServer for WireServer<C> {
 
     fn auth_header_put(&self, body: &serde_json::Value) -> Result<bool, TransportError> {
         Ok(self.auth_post("/v2/auth/header", body)?.is_some())
+    }
+
+    fn read_ahead(
+        &self,
+        roster_after: u64,
+        cursor: u64,
+        limit: usize,
+        device: &DeviceId,
+    ) -> Result<(), TransportError> {
+        *self
+            .reader
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((limit, device.as_str().to_string()));
+        let reads = [
+            format!("/v2/sync/roster?after={roster_after}"),
+            self.zone_path("/changes?since=0&limit=200"),
+            log_path(cursor, limit, device.as_str()),
+            "/v2/sync/checkpoints".to_string(),
+            "/v2/auth/header".to_string(),
+        ];
+        self.carrier.send_ahead(None, &reads).map(|_| ())
     }
 
     fn roster_since(&self, after_seq: u64) -> Result<Vec<RosterEntry>, TransportError> {
@@ -300,11 +382,7 @@ impl<C: Carrier> SyncServer for WireServer<C> {
                 "the device id is not 32 hex characters".to_string(),
             ));
         }
-        let path = format!(
-            "/v2/sync/log?after={cursor}&limit={limit}&device={}&compacted=1",
-            device.as_str()
-        );
-        let response = self.get(Route::Log, &path)?;
+        let response = self.get(Route::Log, &log_path(cursor, limit, device.as_str()))?;
         json_of(&response)
     }
 
@@ -321,7 +399,7 @@ impl<C: Carrier> SyncServer for WireServer<C> {
                 outcomes.extend(chunk.iter().map(|_| not_sent()));
                 continue;
             }
-            let response = self.post(Route::Push, "/v2/sync/log/push", &PushBody { ops: chunk })?;
+            let response = self.push(chunk, chunk.len() == ops.len())?;
             let answer: PushAnswer = json_of(&response)?;
             if answer.outcomes.len() != chunk.len() {
                 return Err(TransportError::Rejected(
@@ -554,6 +632,10 @@ struct ChangeRecord {
     deleted_at: Option<u64>,
     #[serde(default)]
     enc: Option<String>,
+}
+
+fn log_path(cursor: u64, limit: usize, device: &str) -> String {
+    format!("/v2/sync/log?after={cursor}&limit={limit}&device={device}&compacted=1")
 }
 
 fn outcome_of(wire: WireOutcome) -> PushOutcome {

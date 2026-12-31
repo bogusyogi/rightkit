@@ -483,6 +483,32 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     erase_cutoff_ms: principal.erase_cutoff_ms(),
                 })
             }
+            "/v2/sync/batch" => {
+                if method != "POST" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                }
+                // Admitted before the body is read. `run_batch` asks more of a write.
+                let principal = self.authenticate_header(authorization, now_ms)?;
+                let scope = principal.scope()?;
+                self.admit_for("GET", &principal, &scope, now_ms).await?;
+                Ok(AdmittedRoute::Batch {
+                    caller: BatchCaller {
+                        scope,
+                        erase_cutoff_ms: principal.erase_cutoff_ms(),
+                        proof: principal.proof,
+                        device: principal.device,
+                    },
+                })
+            }
+            "/v2/sync/live" => {
+                if method != "GET" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+                }
+                let principal = self.authenticate_header(authorization, now_ms)?;
+                let scope = principal.scope()?;
+                self.admit_for(method, &principal, &scope, now_ms).await?;
+                Ok(AdmittedRoute::Live { scope })
+            }
             "/v2/sync/log" => {
                 if method != "GET" {
                     return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
@@ -766,53 +792,16 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 scope,
                 erase_cutoff_ms,
             } => {
-                let raw_body: serde_json::Value = serde_json::from_slice(body).map_err(|_| {
-                    ServerError::refused(400, "bad_json", "request body is not valid JSON")
-                })?;
-                let Some(ops) = raw_body
-                    .as_object()
-                    .and_then(|obj| obj.get("ops"))
-                    .and_then(serde_json::Value::as_array)
-                else {
-                    return Err(ServerError::refused(
-                        400,
-                        "bad_batch",
-                        "body must be {\"ops\": [...]}",
-                    ));
-                };
-                let write = self
-                    .push_raw_ops_with_cutoff(&scope, ops, erase_cutoff_ms, now_ms)
-                    .await?;
-                Ok(HttpResponse::json(200, &write, &[]))
+                self.push_log_body(&scope, erase_cutoff_ms, body, now_ms)
+                    .await
             }
-            AdmittedRoute::PullLog {
-                scope,
-                device: caller_device,
-            } => {
-                let params = parse_query(query)?;
-                let after = parse_after(params.get("after").map(String::as_str))?;
-                let limit = parse_limit(params.get("limit").map(String::as_str))?;
-                let device = parse_device(params.get("device").map(String::as_str))?;
-                let accepts_compacted = params.get("compacted").is_some_and(|v| v == "1");
-                if accepts_compacted {
-                    if let Some(caller_device) = caller_device.as_ref() {
-                        self.store.record_log_reader(&scope, caller_device).await?;
-                    }
-                }
-                let page = self.pull_log(&scope, after, limit, device.as_ref()).await?;
-                if !accepts_compacted
-                    && page
-                        .ops
-                        .iter()
-                        .any(|o| o.op.kind == OpKind::Put && o.op.ciphertext.is_empty())
-                {
-                    return Err(ServerError::refused(
-                        409,
-                        "client_too_old",
-                        "this log has been compacted; update the app",
-                    ));
-                }
-                Ok(HttpResponse::json(200, &page, &[]))
+            AdmittedRoute::PullLog { scope, device } => {
+                self.pull_log_query(&scope, device.as_ref(), query).await
+            }
+            AdmittedRoute::Batch { caller } => self.run_batch(&caller, body, now_ms).await,
+            // This host has no live line: its clients go on asking now and then.
+            AdmittedRoute::Live { .. } => {
+                Err(ServerError::refused(404, "not_found", "unknown route"))
             }
         }
     }

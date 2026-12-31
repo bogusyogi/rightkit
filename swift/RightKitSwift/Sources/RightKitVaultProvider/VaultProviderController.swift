@@ -27,9 +27,12 @@ public struct ProviderEnvironment: Sendable {
     public let identitySync: IdentitySyncCoordinator?
 
     public let signals: PasskeySignalQueue?
+    /// Fetches what other devices saved while the person is verified, and sends what is saved here.
+    public let vaultSync: VaultAutoFillSync?
 
     public init(backend: CredentialBackend, identitySync: IdentitySyncCoordinator?,
-                signals: PasskeySignalQueue? = nil) {
+                signals: PasskeySignalQueue? = nil, vaultSync: VaultAutoFillSync? = nil) {
+        self.vaultSync = vaultSync
         self.backend = backend
         self.identitySync = identitySync
         self.signals = signals
@@ -92,6 +95,14 @@ open class VaultProviderController: ASCredentialProviderViewController {
                                 onSelect: @escaping (PasswordIdentityRecord) -> Void,
                                 onCancel: @escaping () -> Void) {
         onCancel()
+    }
+
+    /// Lets the person choose a passkey or a login for a site that asked for a passkey. The default offers the logins.
+    /// Called again, with the list as it is now, when another device's change arrives while it is open.
+    open func presentSignInChoices(_ choices: VaultSignInChoices, onPasskey: @escaping (PasskeyIdentityRecord) -> Void,
+                                   onPassword: @escaping (PasswordIdentityRecord) -> Void,
+                                   onCancel: @escaping () -> Void) {
+        presentCandidates(choices.passwords, onSelect: onPassword, onCancel: onCancel)
     }
 
     /// Explains that the request needs the host app. The default cancels the request with `userInteractionRequired`.
@@ -185,6 +196,8 @@ open class VaultProviderController: ASCredentialProviderViewController {
     private var unanswered: NSExtensionContext?
     /// Counts the system's requests. What an earlier one showed or waits for does nothing for a later one.
     private var requestNumber: UInt64 = 0
+    /// A list is on screen and nothing was chosen from it: a newer one may take its place.
+    private var listOpen = false
 
     /// Every entry point of the system calls this first. An earlier request that is still open is dropped. One with a
     /// context of its own is ended here; one that shares this request's context ends with it, once.
@@ -203,7 +216,9 @@ open class VaultProviderController: ASCredentialProviderViewController {
         }
         openFailure = nil
         offerOpen = false
+        listOpen = false
         requests.end()
+        environment?.vaultSync?.drop()
         unanswered = context
     }
 
@@ -233,7 +248,9 @@ open class VaultProviderController: ASCredentialProviderViewController {
     private func dismissed() {
         if openFailure != nil { return cancel(failureCode) }
         unanswered = nil
+        listOpen = false
         requests.end()
+        environment?.vaultSync?.drop()
     }
 
     // MARK: Views
@@ -305,17 +322,86 @@ open class VaultProviderController: ASCredentialProviderViewController {
         let asked = requestNumber
         showPhase(.verifying)
         let urls = serviceIdentifiers.map { Self.serviceURL(of: $0) }
+        fetchAhead()
         run(stale: nil) { backend in
             let candidates = try await backend.passwordCandidates(forServiceURLs: urls)
             guard self.requestNumber == asked else { return nil }
-            guard !candidates.isEmpty else {
+            if candidates.isEmpty {
                 self.offerNothing(for: serviceIdentifiers, oneTimeCodesOnly: false)
-                return nil
+            } else {
+                self.offerCandidates(candidates, serviceURLs: urls)
             }
-            self.offerCandidates(candidates, serviceURLs: urls)
+            self.whenNewer(asked) { listing in
+                let now = listing.choices(forServiceURLs: urls).passwords
+                guard now != candidates, !now.isEmpty else { return }
+                self.offerCandidates(now, serviceURLs: urls)
+            }
             return nil
         }
     }
+
+    /// The person chose this provider for a site that asked for a passkey.
+    open override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier],
+                                             requestParameters: ASPasskeyCredentialRequestParameters) {
+        begin()
+        let asked = requestNumber
+        showPhase(.verifying)
+        let urls = serviceIdentifiers.map { Self.serviceURL(of: $0) }
+        let rpID = requestParameters.relyingPartyIdentifier
+        let allowed = requestParameters.allowedCredentials
+        let hash = requestParameters.clientDataHash
+        fetchAhead()
+        run(stale: nil) { backend in
+            let choices = try await backend.signInChoices(forServiceURLs: urls, rpID: rpID, allowed: allowed)
+            guard self.requestNumber == asked else { return nil }
+            if choices.isEmpty {
+                self.offerNothing(for: serviceIdentifiers, oneTimeCodesOnly: false)
+            } else {
+                self.offer(choices, serviceURLs: urls, clientDataHash: hash)
+            }
+            self.whenNewer(asked) { listing in
+                let now = listing.choices(forServiceURLs: urls, rpID: rpID, allowed: allowed)
+                guard now != choices, !now.isEmpty else { return }
+                self.offer(now, serviceURLs: urls, clientDataHash: hash)
+            }
+            return nil
+        }
+    }
+
+    private func offer(_ choices: VaultSignInChoices, serviceURLs: [String], clientDataHash: Data) {
+        listOpen = true
+        let asked = requestNumber
+        presentSignInChoices(choices, onPasskey: { [weak self] chosen in
+            guard let self, self.requestNumber == asked else { return }
+            self.listOpen = false
+            self.showPhase(.verifying)
+            self.sign(PasskeyAssertRequest(rpID: chosen.rpID, clientDataHash: clientDataHash,
+                                           credentialID: chosen.credentialID, expectedUserHandle: chosen.userHandle),
+                      stale: nil)
+        }, onPassword: chosenLogin(serviceURLs: serviceURLs), onCancel: current { [weak self] in
+            self?.cancel(.userCanceled)
+        })
+    }
+
+    /// Asks for other devices' changes while the person is being verified.
+    private func fetchAhead() { readyEnvironment()?.vaultSync?.prepare() }
+
+    /// `show` gets the vault's list once other devices' changes are in it, if the list on screen is still waiting.
+    private func whenNewer(_ asked: UInt64, _ show: @escaping (VaultIdentities) -> Void) {
+        guard let environment, let sync = environment.vaultSync else { return }
+        let identities = environment.identitySync
+        let ticket = identities?.generation.current ?? 0
+        let signedIn = sync.signedInCheck()
+        Task { @MainActor [weak self] in
+            guard let listing = await sync.newer(), let self, self.requestNumber == asked else { return }
+            await identities?.remember(IdentityRecord.records(from: listing), since: ticket, while: signedIn)
+            guard self.requestNumber == asked, self.listOpen else { return }
+            show(listing)
+        }
+    }
+
+    /// What was saved here goes to the other devices now, not at the app's next pass.
+    private func sendSaved() { environment?.vaultSync?.send() }
 
     open override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
         begin()
@@ -350,6 +436,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
         showPhase(.creatingPasskey)
         run(task: .createPasskey, stale: nil) { backend in
             let made = try await backend.registerPasskey(asked)
+            self.sendSaved()
             await self.remember(.passkey(recordID: Base64URL.encode(made.credentialID), rpID: asked.rpID,
                                          userName: asked.userName, credentialID: made.credentialID,
                                          userHandle: asked.userHandle))
@@ -364,7 +451,9 @@ open class VaultProviderController: ASCredentialProviderViewController {
     }
 
     private func remember(_ record: IdentityRecord) async {
-        await environment?.identitySync?.remember([record])
+        guard let identities = environment?.identitySync else { return }
+        await identities.remember([record], since: identities.generation.current,
+                                  while: environment?.vaultSync?.signedInCheck() ?? { true })
     }
 
     // MARK: One-time codes and text
@@ -596,6 +685,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
            let service = ServiceIdentifierValue(origin: origin) {
             await remember(.password(recordID: id, service: service, user: request.user))
         }
+        sendSaved()
         return finished
     }
 
@@ -615,6 +705,10 @@ open class VaultProviderController: ASCredentialProviderViewController {
             credentialID: identity.credentialID,
             userHandle: identity.userHandle
         )
+        sign(asked, stale: stale)
+    }
+
+    private func sign(_ asked: PasskeyAssertRequest, stale: IdentityRecord?) {
         run(stale: stale) { backend in
             let answer = try await backend.assertPasskey(asked)
             let credential = ASPasskeyAssertionCredential(
@@ -669,6 +763,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
         offerOpen = false
         unanswered = nil
         requests.end()
+        environment?.vaultSync?.drop()
         let error = NSError(domain: ASExtensionErrorDomain, code: code.rawValue)
         if let cancelSystemRequest { return cancelSystemRequest(error) }
         extensionContext.cancelRequest(withError: error)
@@ -726,16 +821,25 @@ open class VaultProviderController: ASCredentialProviderViewController {
         let sites = services.map { service in
             service.type == .domain ? service.identifier : URL(string: service.identifier)?.host() ?? service.identifier
         }
+        listOpen = !oneTimeCodesOnly
         presentNoMatch(sites: sites, oneTimeCodesOnly: oneTimeCodesOnly, onClose: current { [weak self] in
             self?.cancel(.credentialIdentityNotFound)
         })
     }
 
     private func offerCandidates(_ candidates: [PasswordIdentityRecord], serviceURLs: [String]) {
+        listOpen = true
+        presentCandidates(candidates, onSelect: chosenLogin(serviceURLs: serviceURLs), onCancel: current { [weak self] in
+            self?.cancel(.userCanceled)
+        })
+    }
+
+    private func chosenLogin(serviceURLs: [String]) -> (PasswordIdentityRecord) -> Void {
         let origins = serviceURLs.compactMap(ServiceOrigin.normalize)
         let asked = requestNumber
-        presentCandidates(candidates, onSelect: { [weak self] chosen in
+        return { [weak self] chosen in
             guard let self, self.requestNumber == asked else { return }
+            self.listOpen = false
             // The service the chosen login is saved for among the ones the system asked about. The vault compares the
             // exact origin again before releasing the password.
             guard let origin = origins.first(where: { chosen.origins.contains($0) }) else {
@@ -748,9 +852,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
                 password: PasswordFillRequest(recordID: chosen.recordID, serviceURL: origin, expectedUser: chosen.user),
                 stale: nil
             )
-        }, onCancel: current { [weak self] in
-            self?.cancel(.userCanceled)
-        })
+        }
     }
 }
 #endif

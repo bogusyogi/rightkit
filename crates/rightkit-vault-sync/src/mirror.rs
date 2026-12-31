@@ -15,8 +15,9 @@ use rightkit_password_vault::{CollectionKeyExport, Error as VaultError, Revision
 use serde_json::{json, Value};
 
 use crate::{
-    Config as SyncConfig, DeviceId, DeviceKeys, Error as SyncError, KeyWrap, OpKind, RefusalCode,
-    SignedOp, Snapshot, SyncClient, SyncReport, SyncServer, TransportError,
+    Config as SyncConfig, DeviceId, DeviceKeys, DeviceSigner, Error as SyncError, KeyWrap, OpKind,
+    RefusalCode, RosterEntry, SignedOp, Snapshot, SyncClient, SyncReport, SyncServer,
+    TransportError,
 };
 
 /// A full reconcile against the vault every this many passes.
@@ -1046,6 +1047,49 @@ pub(crate) fn encode_state(
 
 /// Reads the state file. A file that is damaged, or belongs to another vault account, stops sync: starting again
 /// from nothing would reset every rollback and fork protection the file carries.
+/// Where the next pass goes on from, read from the saved state with the signing seed alone: enough to sign in and to
+/// download, and not to open anything.
+pub struct ReadFrom {
+    roster: u64,
+    log: u64,
+    device: DeviceId,
+}
+
+impl ReadFrom {
+    /// `None` when the state is not readable, is another account's, or has no device with this signing key yet.
+    pub fn of(
+        bytes: &[u8],
+        format: &str,
+        account: &str,
+        sign_seed: &[u8; 32],
+    ) -> Option<(ReadFrom, DeviceSigner)> {
+        let doc: Value = serde_json::from_slice(bytes).ok()?;
+        let text = |name: &str| doc.get(name).and_then(Value::as_str);
+        if text("format") != Some(format) || text("account") != Some(account) {
+            return None;
+        }
+        let snapshot = doc.get("snapshot")?;
+        let roster: Vec<RosterEntry> =
+            serde_json::from_value(snapshot.get("roster")?.clone()).ok()?;
+        let signer = roster.iter().rev().find_map(|entry| {
+            let signer = DeviceSigner::from_seed(sign_seed, entry.enc_key.clone());
+            (*signer.id() == entry.device).then_some(signer)
+        })?;
+        let from = ReadFrom {
+            roster: roster.len() as u64,
+            log: snapshot.get("links")?.as_array()?.len() as u64,
+            device: signer.id().clone(),
+        };
+        Some((from, signer))
+    }
+
+    /// [`SyncClient::read_ahead`].
+    pub fn read_ahead(&self, server: &dyn SyncServer) -> Result<(), TransportError> {
+        let page = SyncConfig::default().page_size;
+        server.read_ahead(self.roster, self.log, page, &self.device)
+    }
+}
+
 pub(crate) fn load_state(
     bytes: &[u8],
     format: &str,

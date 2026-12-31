@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use rightkit_credentials::{
     Backend, Config as StoreConfig, Interaction, Namespace, Result as StoreResult, Secret, Store,
@@ -15,9 +17,9 @@ use rightkit_password_vault::engine::{
 use rightkit_password_vault::KdfParams;
 use rightkit_vault_sync::driver::{DriverConfig, SyncHost};
 use rightkit_vault_sync::{
-    chain_link, AppendOutcome, DeviceId, FileStore, Hash, KeyWrap, OpPage, PushItem, PushOutcome,
-    RefusalCode, RosterEntry, ServerOp, SignedCheckpoint, StoredFile, SyncServer, TransportError,
-    ZERO_HASH,
+    chain_link, AppendOutcome, DeviceId, FileStore, Hash, KeyWrap, Live, LiveWait, OpPage,
+    PushItem, PushOutcome, RefusalCode, RosterEntry, ServerOp, SignedCheckpoint, StoredFile,
+    SyncServer, TransportError, ZERO_HASH,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -52,6 +54,8 @@ pub struct Log {
     pub withhold_after: Option<u64>,
     /// The proof routes, when this server has them.
     pub auth: Option<Auth>,
+    /// This server has a live line.
+    pub live: bool,
 }
 
 impl Log {
@@ -118,6 +122,26 @@ pub struct MemServer(pub Arc<Mutex<Log>>);
 pub type Answer<T> = Result<T, TransportError>;
 
 impl SyncServer for MemServer {
+    fn live_wait(&self, mark: Option<&str>) -> Option<LiveWait> {
+        if !held(&self.0).live {
+            return None;
+        }
+        let (server, asked) = (self.clone(), mark.map(str::to_string));
+        Some(Box::new(move |stop| {
+            let mark = || {
+                let log = held(&server.0);
+                format!("{}-{}", log.roster.len(), log.ops.len())
+            };
+            // As long as a real server holds it: one that answers sooner with nothing new is not asked again for a while.
+            for _ in 0..25_000 {
+                if asked.as_deref() != Some(mark().as_str()) || stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Live::Mark(mark())
+        }))
+    }
     fn files(&self) -> Option<&dyn FileStore> {
         Some(self)
     }

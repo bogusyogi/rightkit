@@ -76,13 +76,16 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
     /// True only where the vault file is this device's own vault (iOS). Where an engine owns the vault and this file is a
     /// copy of it (macOS), a write here would be lost, so it is refused.
     private let writes: Bool
+    /// Keeps the key of a request for the sync that goes with it.
+    private let sync: VaultAutoFillSync?
 
     public init(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
                 reasons: VaultCopyReasons = VaultCopyReasons(),
                 indexURL: URL? = nil,
                 chooserKeys: ChooserKeySessionStore? = nil,
-                writes: Bool = false) {
+                writes: Bool = false, sync: VaultAutoFillSync? = nil) {
         self.writes = writes
+        self.sync = sync
         self.library = library
         self.vaultURL = vaultURL
         self.rootKeys = rootKeys
@@ -103,7 +106,7 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
         guard key.count == 32 else { throw ProviderError.failed("the unwrapped key has the wrong length") }
         let held = RequestKey(key)
         let backend = VaultCopyBackend(library: library, vaultURL: vaultURL, rootKeys: held, reasons: reasons,
-                                       writes: writes)
+                                       writes: writes, sync: sync)
         return MasterPasswordSession(backend: backend, end: { held.wipe() })
     }
 
@@ -120,6 +123,7 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
         defer { key.resetBytes(in: 0..<key.count) }
         // After the wait, and directly before what may write.
         try Task.checkCancellation()
+        sync?.hold(key)
         return try body(key)
     }
 
@@ -232,7 +236,9 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
     }
 
     private var writer: VaultWriter<Library> {
-        VaultWriter(library: library, vaultURL: vaultURL, rootKeys: rootKeys, reasons: reasons)
+        let sync = sync
+        return VaultWriter(library: library, vaultURL: vaultURL, rootKeys: rootKeys, reasons: reasons,
+                           released: { sync?.hold($0) })
     }
 
     public func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry] {
@@ -270,6 +276,15 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
         }.code
     }
 
+    public func signInChoices(forServiceURLs serviceURLs: [String], rpID: String,
+                              allowed: [Data]) async throws -> VaultSignInChoices {
+        try await withVault(reason: reasons.chooseLogin) { vault in
+            var json = try library.identities(vault)
+            defer { json.resetBytes(in: 0..<json.count) }
+            return try VaultIdentities.decode(json).choices(forServiceURLs: serviceURLs, rpID: rpID, allowed: allowed)
+        }
+    }
+
     public func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {
         let wanted = Array(Set(serviceURLs.compactMap(ServiceOrigin.normalize))).sorted()
         guard !wanted.isEmpty else { return [] }
@@ -296,14 +311,10 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
                 return out
             }
         }
-        let wantedSet = Set(wanted)
         return try await withVault(reason: reasons.chooseLogin) { vault in
             var json = try library.identities(vault)
             defer { json.resetBytes(in: 0..<json.count) }
-            // Display filter only. The vault compares the exact origin again when the chosen login is filled.
-            return try VaultIdentities.decode(json).passwords.filter { login in
-                login.origins.contains { wantedSet.contains($0) }
-            }
+            return try VaultIdentities.decode(json).choices(forServiceURLs: wanted).passwords
         }
     }
 }

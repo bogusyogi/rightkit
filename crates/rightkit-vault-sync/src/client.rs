@@ -1117,7 +1117,19 @@ impl SyncClient {
         self.st.not_before_ms = now_ms.saturating_add(delay).saturating_add(jitter);
     }
 
+    /// Asks for what the next pass reads. A pass does it itself; a host that has to wait for the person first can do it
+    /// meanwhile, on the server the pass then uses.
+    pub fn read_ahead(&self, server: &dyn SyncServer) -> Result<()> {
+        Ok(server.read_ahead(
+            self.st.confirmed.head_seq(),
+            self.applied_seq(),
+            self.cfg.page_size,
+            self.keys.id(),
+        )?)
+    }
+
     fn run(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<()> {
+        self.read_ahead(server)?;
         self.pull_roster(server, report)?;
         if self.st.self_revoked {
             return Err(Error::SelfRevoked);
@@ -1654,6 +1666,10 @@ impl SyncClient {
             report.checkpoints_ignored += 1;
             return Ok(());
         }
+        // Its own, which a pass sent and could not save: the counter is spent, and is not used for another position.
+        if cp.device == *self.keys.id() {
+            self.st.cp_counter = self.st.cp_counter.max(cp.counter);
+        }
         if let Some(&(seq, link, counter)) = self.st.pins.get(&cp.device) {
             if cp.counter < counter || cp.server_seq < seq {
                 return Err(Error::Rollback);
@@ -1706,6 +1722,9 @@ impl SyncClient {
         );
         let ack = self.st.acks.entry(cp.device.clone()).or_insert(0);
         *ack = (*ack).max(cp.server_seq);
+        if cp.device == *self.keys.id() {
+            self.st.last_cp_seq = self.st.last_cp_seq.max(cp.server_seq);
+        }
         if cp.server_seq > self.st.pin_seq {
             self.st.pin_seq = cp.server_seq;
             self.st.pin_link = cp.chain_link;

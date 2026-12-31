@@ -199,7 +199,32 @@ public protocol VaultDeviceKeyPersistence: Sendable {
     func saveDeviceState(_ state: VaultPersistedDeviceState) throws
     func loadDeviceState(account: String) throws -> VaultPersistedDeviceState?
     func updateSyncSnapshot(account: String, snapshotJSON: String) throws
+    /// Removes the signing seed kept apart too.
     func clearDeviceState(account: String) throws
+    /// The signing seed, kept apart from the rest: it signs in before the person is verified, and reading it must not read
+    /// `encSeed`, which opens what is downloaded. nil when it was not stored; then nothing is downloaded early.
+    func loadSigningSeed(account: String) throws -> Data?
+    func saveSigningSeed(account: String, signSeed: Data) throws
+}
+
+public extension VaultDeviceKeyPersistence {
+    func loadSigningSeed(account: String) throws -> Data? { nil }
+    func saveSigningSeed(account: String, signSeed: Data) throws {}
+}
+
+/// The request of `preparePhoneSync` and `phoneChange`: who signs in, and from which state it goes on.
+enum VaultEarlyRequest {
+    static func make(vaultURL: URL, account: String, origin: String,
+                     deviceKeys: any VaultDeviceKeyPersistence) -> VaultOneUseRequest? {
+        guard var seed = try? deviceKeys.loadSigningSeed(account: account) else { return nil }
+        defer { VaultSensitiveBytes.zeroize(&seed) }
+        return (try? JSONSerialization.data(withJSONObject: [
+            "state_path": vaultURL.appendingPathExtension("sync").path,
+            "account": account,
+            "origin": origin,
+            "sign_seed_b64": seed.base64EncodedString(),
+        ])).map(VaultOneUseRequest.init)
+    }
 }
 
 // MARK: - Shared Buffer Zeroization Helper

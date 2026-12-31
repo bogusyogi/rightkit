@@ -64,6 +64,22 @@ public protocol PhoneVaultLibrary: VaultCopyLibrary {
     func installPhoneVault(requestJSON: Data, key: Data) throws
     /// Blocks for the requests: never call it on the main thread.
     func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data
+    /// Downloads for the next `syncPhoneVault` of the same account: `{state_path, account, origin, sign_seed_b64}`. It needs
+    /// neither the root key nor the device's other seed, changes nothing, and blocks too.
+    func preparePhoneSync(requestJSON: Data) throws
+    /// Forgets what `preparePhoneSync` holds, the device's keys among it, and ends the waits of `phoneChange`.
+    func dropPreparedPhoneSync()
+    /// Signs in for one wait, with the request of `preparePhoneSync`, and gives the wait, which must be run once and needs the request no more. It takes up to
+    /// half a minute, until another device changes something: `{mark}`, to ask with next, or `{unserved}`.
+    func phoneChange(requestJSON: Data, mark: String?) throws -> () throws -> Data
+}
+
+public extension PhoneVaultLibrary {
+    func preparePhoneSync(requestJSON: Data) throws {}
+    func dropPreparedPhoneSync() {}
+    func phoneChange(requestJSON: Data, mark: String?) throws -> () throws -> Data {
+        { Data(#"{"unserved":true}"#.utf8) }
+    }
 }
 
 public extension VaultCopyLibrary {

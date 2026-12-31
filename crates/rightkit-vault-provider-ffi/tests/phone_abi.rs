@@ -3,8 +3,8 @@ use std::ffi::CString;
 
 use rightkit_password_vault::{KdfParams, Vault};
 use rightkit_vault_provider_ffi::{
-    rkvp_buffer_free, rkvp_phone_install, rkvp_phone_sync, rkvp_signal_queue, rkvp_unlock_header,
-    RkvpBuffer,
+    rkvp_buffer_free, rkvp_phone_install, rkvp_phone_live_begin, rkvp_phone_live_wait,
+    rkvp_phone_prepare, rkvp_phone_sync, rkvp_signal_queue, rkvp_unlock_header, RkvpBuffer,
 };
 use rightkit_vault_sync::wire::base64_encode;
 use rightkit_vault_sync::{Config, DeviceKeys, SyncClient};
@@ -132,5 +132,30 @@ fn a_signal_that_is_not_one_is_refused() -> TestResult {
     // SAFETY: as above.
     let status = unsafe { rkvp_signal_queue(vault.as_ptr(), bad.as_ptr()) };
     assert!(status == INVALID || status == VAULT_FORMAT);
+    Ok(())
+}
+
+#[test]
+fn a_drop_needs_no_request_and_a_wait_with_a_bad_one_is_refused() -> TestResult {
+    // SAFETY: NULL is the call that drops what is held.
+    assert_eq!(unsafe { rkvp_phone_prepare(std::ptr::null()) }, OK);
+    // The seed that opens things does not come before the person is verified.
+    let early = json!({
+        "state_path": "nowhere", "account": "a", "origin": "https://sync.example",
+        "sign_seed_b64": base64_encode(&[1; 32]), "enc_seed_b64": base64_encode(&[2; 32]),
+    });
+    let early = CString::new(early.to_string())?;
+    // SAFETY: a NUL-terminated string.
+    assert_eq!(unsafe { rkvp_phone_prepare(early.as_ptr()) }, INVALID);
+    let request = CString::new("{}")?;
+    let mut live = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated string, no mark and a writable pointer.
+    let code = unsafe { rkvp_phone_live_begin(request.as_ptr(), std::ptr::null(), &mut live) };
+    assert_eq!(code, INVALID);
+    assert!(live.is_null());
+    let mut out = empty();
+    // SAFETY: no handle and a writable buffer.
+    assert_eq!(unsafe { rkvp_phone_live_wait(live, &mut out) }, INVALID);
+    assert!(out.data.is_null());
     Ok(())
 }

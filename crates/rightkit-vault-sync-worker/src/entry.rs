@@ -5,8 +5,9 @@ use std::cell::RefCell;
 
 use futures_util::StreamExt;
 use rightkit_vault_sync_server::{
-    apply_cors_headers, encode_hash_hex, eval_cors_plan, parse_web_origins, AdmittedRoute,
-    CorsPlan, HttpResponse, RouteHeaders, ServerError, ServiceConfig, SyncService, SyncStore,
+    apply_cors_headers, encode_hash_hex, eval_cors_plan, live_answer, live_name, parse_web_origins,
+    worth_telling, AdmittedRoute, CorsPlan, HttpResponse, RouteHeaders, ServerError, ServiceConfig,
+    SyncService, SyncStore,
 };
 #[cfg(feature = "crypto-selftest")]
 use rightkit_vault_sync_server::{
@@ -229,7 +230,7 @@ async fn read_bounded_body(
 }
 
 #[event(fetch)]
-pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
+pub async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
     let method = method_name(req.method());
     let url = req.url()?;
     let path = url.path().to_owned();
@@ -304,6 +305,21 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
             return into_worker_response(resp);
         }
     };
+
+    if let AdmittedRoute::Live { ref scope } = admitted {
+        let held = query.as_deref().and_then(|q| q.strip_prefix("mark="));
+        let mut resp = match crate::live::wait(&env, &live_name(scope), held).await {
+            Some(Ok(mark)) => live_answer(&mark),
+            Some(Err(err)) => HttpResponse::from_error(&ServerError::Storage(err.to_string())),
+            None => HttpResponse::from_error(&ServerError::Refused {
+                status: 404,
+                code: "not_found",
+                message: "unknown route",
+            }),
+        };
+        service.apply_cors(&mut resp, &cors);
+        return into_worker_response(resp);
+    }
 
     // Zero-copy streaming download from R2 (`GET /v2/files/{id}`).
     if let AdmittedRoute::GetFile { ref scope, ref id } = admitted {
@@ -381,6 +397,10 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     } else {
         read_bounded_body(&mut req, cap).await
     };
+    let changes = body_res
+        .as_ref()
+        .ok()
+        .and_then(|body| admitted.changes(body));
     let mut resp = match body_res {
         Ok(body) => match service
             .execute_route_with_blob_source(
@@ -398,6 +418,10 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         },
         Err(err) => HttpResponse::from_error(&err),
     };
+    // After the answer, so that telling the others costs the writer nothing.
+    if let Some(name) = changes.filter(|_| worth_telling(&resp)) {
+        ctx.wait_until(crate::live::changed(env, name));
+    }
 
     service.apply_cors(&mut resp, &cors);
     into_worker_response(resp)

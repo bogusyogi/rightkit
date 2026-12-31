@@ -1,5 +1,13 @@
 # RightKitSwift changelog
 
+## 0.25.0 - 2026-12-31
+
+- Added (`RightKitVaultProvider`): the AutoFill extension syncs by itself (`ProviderEnvironment.vaultCopy(deviceKeys:)`, `VaultAutoFillSync`). It downloads while the person is verified, with the signing seed alone (`VaultDeviceKeyPersistence.loadSigningSeed`, which the host keeps in an item of its own), shows a newer list in the open sheet and sends what it saves. The host app passes `VaultPhoneSync(shared:)` the App Group's `UserDefaults`.
+- Added (`RightKitVaultProvider`): `presentSignInChoices` gives an app the vault's passkeys and passwords for a site that asks for a passkey. An app must override it to offer the passkeys; the default shows the passwords alone, in `presentCandidates`.
+- Changed (`RightKitVaultProvider`): `VaultPhoneSync` syncs at once after a write of the app, and `prepare()` downloads before the unlock.
+- Added (`RightKitVaultProvider`): `VaultPhoneSync.listen()` runs a pass as soon as another device changed something, while the app is open.
+- Needs `rightkit-vault-provider-ffi` 0.6.3 (`rkvp_phone_prepare`, `rkvp_phone_live_begin`). ABI 10 is unchanged.
+
 ## 0.24.1 - 2026-12-31
 
 - Fixed (`RightKitVaultProvider`): `VaultPhoneAccount` clears the request it sent, not a copy of it. `VaultPhoneSync.waitingToUpload` is nil after a pass that broke off.

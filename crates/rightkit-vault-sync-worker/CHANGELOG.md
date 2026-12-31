@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Serves `POST /v2/sync/batch` (`rightkit-vault-sync-server-core` 0.2.2).
+- The live line is the Durable Object `LiveLine`, bound as `LIVE`. A Worker deployed without it answers 404 and works as before.
+
 ## 0.3.0
 
 - Migrations `0009_worker_auth.sql` and `0010_log_compaction.sql`; D1 `AuthStore` and `CompactionStore`. A claimed Worker applies them on its first request after an upload.

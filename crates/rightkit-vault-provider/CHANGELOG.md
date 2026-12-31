@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+- `phone::sync_by`: the AutoFill extension runs a pass of its own (`Runner::AutoFill`). It and the app take turns with a lease, and it leaves a changed vault header to the app.
+- `phone::Early`: what the next pass reads is downloaded before the person is verified, with the signing seed alone.
+- `sync_by` takes the mark of `Early::read_ahead`: what was read is used only for the state it was read for. A turn lasts 90 s and is renewed before each request, and a new root key is returned even when the turn was lost.
+
 ## 0.2.5
 
 - `signin::is_recovery_code` and `items::password_strength`: the recovery code's form and the `strength` op's scoring, with no vault.

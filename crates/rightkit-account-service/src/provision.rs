@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use rightkit_account_client::AppProfile;
 use rightkit_cloudflare_setup::{
-    apply_over, D1BindingSpec, R2BindingSpec, Reply, Secret, SecretPolicy, SecretSource,
-    SecretSpec, SetupPlan, WorkerBundle, WorkerSpec,
+    apply_over, D1BindingSpec, DurableObjectBinding, DurableObjectMigration, R2BindingSpec, Reply,
+    Secret, SecretPolicy, SecretSource, SecretSpec, SetupPlan, WorkerBundle, WorkerSpec,
 };
 use serde_json::Value;
 
@@ -171,8 +171,15 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
             // been through. The Worker keeps the vault without it and answers `blob_store_unavailable` for files. A bucket
             // the Worker already has is added by the provisioner.
             r2: Vec::new(),
-            durable_objects: Vec::new(),
-            durable_object_migrations: Vec::new(),
+            durable_objects: vec![DurableObjectBinding {
+                binding: "LIVE".to_owned(),
+                class_name: "LiveLine".to_owned(),
+            }],
+            durable_object_migrations: vec![DurableObjectMigration {
+                tag: "v1".to_owned(),
+                new_sqlite_classes: vec!["LiveLine".to_owned()],
+                ..DurableObjectMigration::default()
+            }],
             vars: request.vars.clone(),
             secrets: vec![SecretSpec {
                 name: "ENROLMENT_CLAIM_SECRET".to_owned(),

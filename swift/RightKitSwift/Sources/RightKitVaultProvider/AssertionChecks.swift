@@ -144,6 +144,11 @@ public struct VerifiedBackend: CredentialBackend {
         return try await inner.registerPasskey(request)
     }
 
+    public func signInChoices(forServiceURLs serviceURLs: [String], rpID: String,
+                              allowed: [Data]) async throws -> VaultSignInChoices {
+        try await inner.signInChoices(forServiceURLs: serviceURLs, rpID: rpID, allowed: allowed)
+    }
+
     public func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {
         try await inner.passwordCandidates(forServiceURLs: serviceURLs)
     }

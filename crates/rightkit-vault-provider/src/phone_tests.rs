@@ -47,6 +47,10 @@ struct Log {
     refuse_roster: Option<&'static str>,
     /// Sent changes are not taken: the server cannot be reached for them.
     push_down: bool,
+    /// How often what was read ahead was dropped.
+    forgot: u32,
+    /// Another process takes the turn while the header is read: this is its lease.
+    steal: Option<std::path::PathBuf>,
 }
 
 impl Log {
@@ -163,8 +167,14 @@ impl SyncServer for MemServer {
     fn checkpoints(&self) -> Answer<Vec<SignedCheckpoint>> {
         Ok(held(&self.0).checkpoints.values().cloned().collect())
     }
+    fn forget_ahead(&self) {
+        held(&self.0).forgot += 1;
+    }
     fn auth_header_get(&self) -> Answer<Option<Vec<u8>>> {
         let log = held(&self.0);
+        if let Some(lease) = &log.steal {
+            let _gone = std::fs::remove_file(lease);
+        }
         Ok(log.header.as_ref().map(|body| {
             let mut served = body.clone();
             if let Some(map) = served.as_object_mut() {
@@ -407,6 +417,71 @@ fn a_recovered_phone_gets_the_vault_and_its_saves_reach_the_desktop() -> R {
     assert_eq!(
         titles(&desktop.vault)?,
         vec!["desktop login", "phone login"]
+    );
+    Ok(())
+}
+
+/// With the signing seed and nothing else of the device.
+fn early(phone: &Phone, account: &str) -> R<Early> {
+    let sign_seed: [u8; 32] = phone.seeds[..32].try_into()?;
+    let (early, signer) = Early::of(&phone.state, account, &sign_seed)?;
+    assert_eq!(signer.id(), device_keys(&phone.seeds)?.id());
+    Ok(early)
+}
+
+#[test]
+fn the_early_download_needs_the_signing_seed_of_a_device_on_the_list() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    run(&phone, &server, &desktop.account, &root, codes())?;
+    early(&phone, &desktop.account)?.read_ahead(&server)?;
+    assert!(Early::of(&phone.state, &desktop.account, &[9; 32]).is_err());
+    assert!(Early::of(&phone.state, "another-account", &[3; 32]).is_err());
+    Ok(())
+}
+
+#[test]
+fn what_was_read_for_an_earlier_state_is_not_used() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    run(&phone, &server, &desktop.account, &root, codes())?;
+    let again = |mark| {
+        sync_by(
+            By {
+                runner: Runner::AutoFill,
+                ahead: Some(mark),
+            },
+            &phone.vault,
+            &phone.state,
+            &Pass {
+                account: &desktop.account,
+                manual: true,
+                now_ms: NOW * 1000,
+                recovery: None,
+            },
+            &root,
+            &phone.seeds,
+            &server,
+        )
+    };
+    let mark = early(&phone, &desktop.account)?.read_ahead(&server)?;
+    let before = held(&server.0).forgot;
+    again(mark)?;
+    assert_eq!(held(&server.0).forgot, before, "the state it was read for");
+
+    let mark = early(&phone, &desktop.account)?.read_ahead(&server)?;
+    let mut vault = open(&phone, &root)?;
+    save(&mut vault, "saved meanwhile", "https://example.com")?;
+    drop(vault);
+    run(&phone, &server, &desktop.account, &root, None)?;
+    let before = held(&server.0).forgot;
+    again(mark)?;
+    assert_eq!(
+        held(&server.0).forgot,
+        before + 1,
+        "another pass ran since then"
     );
     Ok(())
 }
@@ -1215,6 +1290,36 @@ fn a_rotated_root_key_reaches_the_phone_and_is_handed_to_the_host() -> R {
         handed.as_slice()
     );
     assert_eq!(titles(&open(&phone, &handed)?)?, vec!["desktop login"]);
+    Ok(())
+}
+
+/// The vault file has the new key by then: without it, nothing on the phone would open the vault.
+#[test]
+fn a_rotated_root_key_is_handed_over_even_when_the_turn_was_lost() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    run(&phone, &server, &desktop.account, &root, codes())?;
+    desktop.pass(&server);
+    desktop.publish(&server)?;
+    run(&phone, &server, &desktop.account, &root, None)?;
+
+    desktop.vault.rotate_root()?;
+    desktop.publish(&server)?;
+    let mut lease = phone.vault.as_os_str().to_owned();
+    lease.push(".syncing");
+    held(&server.0).steal = Some(lease.into());
+    let status = run(&phone, &server, &desktop.account, &root, None)?;
+    held(&server.0).steal = None;
+    assert_eq!(status.get("code"), Some(&json!("busy")), "{status}");
+    let handed = status
+        .pointer("/root_key_b64")
+        .and_then(Value::as_str)
+        .and_then(rightkit_vault_sync::wire::base64_decode)
+        .ok_or("no new root key")?;
+    assert_eq!(titles(&open(&phone, &handed)?)?, vec!["desktop login"]);
+    let status = run(&phone, &server, &desktop.account, &handed, None)?;
+    assert_eq!(status.get("code"), Some(&json!("ok")), "{status}");
     Ok(())
 }
 
