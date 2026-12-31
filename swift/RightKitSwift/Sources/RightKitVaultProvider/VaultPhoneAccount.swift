@@ -286,11 +286,9 @@ public final class VaultPhoneAccount {
 
     /// A question with no step behind it. A refusal does not decode, so it throws.
     private func ask<Answer: Decodable>(_ fields: [String: Any]) async throws -> Answer {
-        var data = try JSONSerialization.data(withJSONObject: fields)
-        defer { data.resetBytes(in: 0..<data.count) }
-        let sent = data
+        let request = VaultOneUseRequest(try JSONSerialization.data(withJSONObject: fields))
         let library = self.library
-        var reply = try await Task.detached { try library.phoneAccount(requestJSON: sent) }.value
+        var reply = try await Task.detached { try request.use(library.phoneAccount) }.value
         defer { reply.resetBytes(in: 0..<reply.count) }
         return try JSONDecoder().decode(Answer.self, from: reply)
     }
@@ -304,11 +302,9 @@ public final class VaultPhoneAccount {
             discardLeftover()
         }
         do {
-            var data = try JSONSerialization.data(withJSONObject: try request())
-            defer { data.resetBytes(in: 0..<data.count) }
-            let sent = data
+            let sent = VaultOneUseRequest(try JSONSerialization.data(withJSONObject: try request()))
             let library = self.library
-            var reply = try await Task.detached { try library.phoneAccount(requestJSON: sent) }.value
+            var reply = try await Task.detached { try sent.use(library.phoneAccount) }.value
             defer { reply.resetBytes(in: 0..<reply.count) }
             try await show(reply)
         } catch {

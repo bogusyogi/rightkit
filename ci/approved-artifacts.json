@@ -1510,6 +1510,14 @@
       "sha256": "50646da6d6839cda033109d7bded4967b89cbcae0d01ea85d65706b5eb28564c",
       "reviewer": "Independent Oracle pre-tag review (Claude Haiku, read-only) of the whole difference to 0.23.1; it blocked three times on the credential sync-off and re-entry paths, each changed and tested, and approved 75cf94555b. It ran no tests; right-publish swift publish builds and tests the commit.",
       "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3939"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.24.1",
+      "sha256": "05bc4d2d9f84817874a3779db07ff1251f68b70fdcb8e52d6be7b740bd2441f9",
+      "reviewer": "Independent Oracle pre-tag review (Claude Haiku, read-only) of the whole difference to 0.24.0; it blocked three times on the license resolver, each point changed and tested, and approved f6bed464e7. It ran no tests; right-publish swift publish builds and tests the commit.",
+      "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3951"
     }
   ]
 }

@@ -224,6 +224,25 @@ enum VaultSensitiveBytes {
     }
 }
 
+/// A request that holds a password. One owner, so what is cleared after its use is the buffer that was sent and not a
+/// copy of it. Used once.
+final class VaultOneUseRequest: @unchecked Sendable {
+    private var bytes: Data
+
+    init(_ request: Data) {
+        var request = request
+        bytes = VaultSensitiveBytes.copyOwned(request)
+        VaultSensitiveBytes.zeroize(&request)
+    }
+
+    func use<Answer>(_ send: (Data) throws -> Answer) rethrows -> Answer {
+        defer { bytes.resetBytes(in: 0..<bytes.count) }
+        return try send(bytes)
+    }
+
+    func withBytes<Answer>(_ look: (UnsafeRawBufferPointer) -> Answer) -> Answer { bytes.withUnsafeBytes(look) }
+}
+
 // MARK: - Worker Error Code Extraction
 
 enum VaultWorkerErrorParser {
