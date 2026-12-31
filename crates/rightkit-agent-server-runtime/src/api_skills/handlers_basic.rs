@@ -1,8 +1,6 @@
 use super::*;
 
-pub(super) async fn list_skills_handler(
-    State(state): State<DaemonState>,
-) -> Json<serde_json::Value> {
+pub(super) async fn list_skills_handler(State(state): State<SkillsCtx>) -> Json<serde_json::Value> {
     let skills = discover_skill_items(&state.skill_dirs);
     Json(serde_json::json!({
         "skillDirs": state.skill_dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>(),
@@ -11,7 +9,7 @@ pub(super) async fn list_skills_handler(
 }
 
 pub(super) async fn read_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(slug): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let slug = normalize_skill_slug(&slug).ok_or(StatusCode::BAD_REQUEST)?;
@@ -20,7 +18,7 @@ pub(super) async fn read_skill_handler(
 }
 
 pub(super) async fn save_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(slug): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SaveSkillRequest>,
@@ -51,7 +49,7 @@ pub(super) async fn save_skill_handler(
 }
 
 pub(super) async fn delete_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -79,7 +77,7 @@ pub(super) async fn delete_skill_handler(
 }
 
 pub(super) async fn install_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     headers: HeaderMap,
     Json(body): Json<InstallSkillRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {

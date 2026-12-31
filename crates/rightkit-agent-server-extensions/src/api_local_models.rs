@@ -8,10 +8,10 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::api::{DaemonState, WorkspaceQuery};
+use crate::api::WorkspaceQuery;
 use crate::api_permissions::enforce_trusted_source_authority;
 
-pub fn local_model_routes() -> Router<DaemonState> {
+pub fn local_model_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/local-models/hardware", get(get_local_model_hardware))
         .route("/local-models/catalog", get(get_local_model_catalog))

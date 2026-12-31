@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+- Add `SkillsCtx` and `WorkspaceTrustRecords`, the held trust records read over the trust file.
+- Add `SkillOptCtx`, the handle the SkillOpt routes hold; the crate now depends on `rightkit-agent-server-host`.
 - Add `schedules_store_path` and `schedule_store` (moved from `rightkit-agent-server-automation`), `workspace_trust_for` (from `-access`) and `parse_workspace_trust_label` (from `-launch`).
 
 ## 0.1.0
