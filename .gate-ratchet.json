@@ -48,7 +48,7 @@
   },
   "p9_crate_src_loc": {
     "crates/rightkit-browser": 21108,
-    "crates/rightkit-dictation-inference": 21714,
+    "crates/rightkit-dictation-inference": 21704,
     "crates/rightkit-dictation-pill": 20340,
     "crates/rightkit-dictation-runtime": 22547,
     "crates/rightkit-dictation-tauri": 20987,

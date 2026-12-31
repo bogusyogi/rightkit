@@ -35,7 +35,11 @@ type KeywordDetection = rust_kws::KeywordDetection;
 const SAMPLE_RATE: i32 = 16_000;
 const FEATURE_DIM: i32 = 80;
 pub const NUM_THREADS: i32 = 1;
+/// The hey-wake spotter's beam width.
 pub const MAX_ACTIVE_PATHS: i32 = 8;
+/// The beam width that hears "zephyr" and its command in a recording. At 8, paths left over from
+/// earlier speech could push a spoken "zephyr" out; from 14 it fired in the middle of dictation.
+pub const COMMAND_ACTIVE_PATHS: i32 = 12;
 pub const NUM_TRAILING_BLANKS: i32 = 0;
 const KEYWORDS_SCORE: f32 = 1.0;
 const KEYWORDS_THRESHOLD: f32 = 0.25;
@@ -445,7 +449,7 @@ pub struct KwsSwitches {
     /// Default 0 = off.
     pub wake_start_proximity_samples: usize,
     /// Beam width of the wake and confirm spotters, 1 to 16 (the hey-wake
-    /// spotter keeps [`MAX_ACTIVE_PATHS`]). Default 8.
+    /// spotter keeps [`MAX_ACTIVE_PATHS`]). Default [`COMMAND_ACTIVE_PATHS`].
     pub max_active_paths: i32,
     /// Blank frames a keyword must be followed by before it fires, 0 to 160. Default 0.
     pub num_trailing_blanks: i32,
@@ -586,7 +590,7 @@ impl Default for KwsSwitches {
             cut_source_shift_ms: -200,
             wake_refractory_samples: 0,
             wake_start_proximity_samples: 0,
-            max_active_paths: MAX_ACTIVE_PATHS,
+            max_active_paths: COMMAND_ACTIVE_PATHS,
             num_trailing_blanks: tuning.num_trailing_blanks,
             trailing_blank_reset: tuning.trailing_blank_reset,
             softmax_f64: tuning.softmax_f64,
@@ -1242,21 +1246,6 @@ impl Kws {
             switches.max_active_paths,
             switches.tuning(),
             switches,
-        )
-    }
-
-    /// Bounded replay only; production keeps MAX_ACTIVE_PATHS.
-    #[doc(hidden)]
-    pub fn load_for_replay_with_paths(model_dir: &Path, paths: i32) -> Result<Self, String> {
-        if !matches!(paths, 4 | 8 | 16) {
-            return Err("replay paths must be 4, 8 or 16".into());
-        }
-        Self::load_with_switches(
-            model_dir,
-            KwsSwitches {
-                max_active_paths: paths,
-                ..KwsSwitches::default()
-            },
         )
     }
 

@@ -2,7 +2,7 @@
 //! continuous full phrases. Candidate receives hashes/PCM/settings, no labels.
 #[cfg(target_os = "windows")]
 mod probe {
-    use rightkit_dictation_inference::kws::Kws;
+    use rightkit_dictation_inference::kws::{Kws, KwsSwitches};
     use rightkit_text_polish::text_pipeline::parse_control_command;
     use serde::Deserialize;
     use serde_json::json;
@@ -160,7 +160,13 @@ mod probe {
         let mut models = plan
             .arms
             .iter()
-            .map(|a| Kws::load_for_replay_with_paths(std::path::Path::new(&a.model_dir), a.paths))
+            .map(|a| {
+                let switches = KwsSwitches {
+                    max_active_paths: a.paths,
+                    ..KwsSwitches::default()
+                };
+                Kws::load_with_switches(std::path::Path::new(&a.model_dir), switches)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         for (arm, kws) in plan.arms.iter().zip(models.iter_mut()) {
             replay(kws, &audio[0], arm)?;
