@@ -12,7 +12,7 @@
 //! Each handler opens a [`TeamCoordinationStore`] scoped to the `team_id` in
 //! the request path. The store is cheap to (re)open — SQLite connection plus
 //! an idempotent `CREATE TABLE IF NOT EXISTS` migration — so no new
-//! `DaemonState` field is required; this keeps the lane's allowlist
+//! `CollaborationCtx` field is required; this keeps the lane's allowlist
 //! self-contained and avoids touching `api_state_types.rs` (a hub file).
 
 use axum::{
@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-use crate::api::DaemonState;
+use crate::api::CollaborationCtx;
 
 /// Root directory holding one SQLite file per team: `<root>/<team_id>.sqlite`. It is
 /// `<state root>/peer-teams`, or the folder `<PREFIX>_PEER_TEAM_STORE_ROOT` names when the host
@@ -58,7 +58,7 @@ fn open_store(team_id: &str) -> Result<TeamCoordinationStore, StatusCode> {
     TeamCoordinationStore::open(path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-pub fn peer_team_routes() -> Router<DaemonState> {
+pub fn peer_team_routes() -> Router<CollaborationCtx> {
     Router::new()
         .route(
             "/peer-teams/{team_id}/board",
@@ -94,7 +94,7 @@ struct BoardPostBody {
 }
 
 async fn board_post_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path(team_id): Path<String>,
     Json(body): Json<BoardPostBody>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -106,7 +106,7 @@ async fn board_post_handler(
 }
 
 async fn board_list_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let store = open_store(&team_id)?;
@@ -123,7 +123,7 @@ struct BoardClaimBody {
 }
 
 async fn board_claim_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path(team_id): Path<String>,
     Json(body): Json<BoardClaimBody>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -140,7 +140,7 @@ struct BoardStatusBody {
 }
 
 async fn board_status_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path((team_id, item_id)): Path<(String, String)>,
     Json(body): Json<BoardStatusBody>,
 ) -> Result<StatusCode, StatusCode> {
@@ -176,7 +176,7 @@ struct MailboxAckQuery {
 }
 
 async fn mailbox_send_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path(team_id): Path<String>,
     Json(req): Json<MailboxSendBody>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -194,7 +194,7 @@ struct MailboxPeekQuery {
 }
 
 async fn mailbox_peek_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path(team_id): Path<String>,
     Query(q): Query<MailboxPeekQuery>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -206,7 +206,7 @@ async fn mailbox_peek_handler(
 }
 
 async fn mailbox_ack_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path((team_id, message_id)): Path<(String, String)>,
     Query(q): Query<MailboxAckQuery>,
 ) -> Result<StatusCode, StatusCode> {
@@ -227,7 +227,7 @@ struct MissionLogAppendBody {
 }
 
 async fn missionlog_append_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path(team_id): Path<String>,
     Json(body): Json<MissionLogAppendBody>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -245,7 +245,7 @@ struct MissionLogSinceQuery {
 }
 
 async fn missionlog_since_handler(
-    State(_state): State<DaemonState>,
+    State(_state): State<CollaborationCtx>,
     Path(team_id): Path<String>,
     Query(q): Query<MissionLogSinceQuery>,
 ) -> Result<Json<Value>, StatusCode> {

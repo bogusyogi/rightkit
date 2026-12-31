@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn get_settings(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Query(q): Query<WorkspaceQuery>,
 ) -> Json<serde_json::Value> {
     Json(settings_response(&state, &q))
@@ -235,7 +235,7 @@ pub(super) fn direct_row_from_save(
 }
 
 pub(super) async fn list_inference_connections(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let storage = state
         .storage
@@ -253,7 +253,7 @@ pub(super) async fn list_inference_connections(
 }
 
 pub(super) async fn create_direct_connection(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Json(body): Json<SaveDirectInferenceConnection>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -279,7 +279,7 @@ pub(super) async fn create_direct_connection(
 }
 
 pub(super) async fn update_direct_connection(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SaveDirectInferenceConnection>,
@@ -326,7 +326,7 @@ pub(super) async fn update_direct_connection(
 }
 
 pub(super) async fn delete_direct_connection(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -356,7 +356,7 @@ pub(super) async fn delete_direct_connection(
 }
 
 pub(super) async fn put_direct_connection_secret(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SaveDirectInferenceSecret>,
@@ -397,7 +397,7 @@ pub(super) async fn put_direct_connection_secret(
 }
 
 pub(super) async fn delete_direct_connection_secret(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -433,7 +433,7 @@ pub(super) async fn delete_direct_connection_secret(
 }
 
 pub(super) async fn probe_inference_connection(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path((authority, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     match authority.as_str() {
@@ -461,7 +461,7 @@ pub(super) async fn probe_inference_connection(
         )),
     }
 }
-pub(super) async fn get_inference_catalog(State(state): State<DaemonState>) -> Json<Value> {
+pub(super) async fn get_inference_catalog(State(state): State<ExtensionsCtx>) -> Json<Value> {
     let mut groups = Vec::new();
     if let Some(storage) = state.storage.as_ref() {
         let rows = storage
@@ -536,13 +536,13 @@ pub(super) async fn get_inference_catalog(State(state): State<DaemonState>) -> J
     Json(json!({"groups":groups}))
 }
 pub(super) async fn get_inference_load(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
 ) -> Json<crate::inference_runtime::LoadSnapshot> {
     Json(state.inference_scheduler.snapshot().await)
 }
 
 pub async fn reload_settings(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Query(q): Query<WorkspaceQuery>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -642,7 +642,7 @@ pub(super) async fn delete_settings_toolset(
     })))
 }
 
-pub(super) fn settings_response(state: &DaemonState, q: &WorkspaceQuery) -> serde_json::Value {
+pub(super) fn settings_response(state: &ExtensionsCtx, q: &WorkspaceQuery) -> serde_json::Value {
     let store = lock_recover(&state.settings, "state.settings").clone();
     let registry = &state.agent_registry;
     let persisted_config =
@@ -917,7 +917,7 @@ pub(super) fn apply_turn_patch(
 }
 
 pub(super) async fn save_settings(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Json(body): Json<SaveSettings>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {

@@ -14,13 +14,13 @@ use axum::{
 };
 use serde::Serialize;
 
-use crate::api::DaemonState;
+use crate::api::CollaborationCtx;
 use crate::background_provider::{provider_unavailable_result, ConfiguredBackgroundProvider};
 use crate::membrane_binding::BackgroundSemanticReviewRequestV1;
 
 const BACKGROUND_REVIEW_BODY_LIMIT: usize = 512 * 1024;
 
-pub fn membrane_background_routes() -> Router<DaemonState> {
+pub fn membrane_background_routes() -> Router<CollaborationCtx> {
     Router::new()
         .route(
             "/runtime/membrane/background-review",
@@ -56,7 +56,7 @@ impl BackgroundReviewApiErrorV1 {
 }
 
 async fn background_review_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Json(request): Json<BackgroundSemanticReviewRequestV1>,
 ) -> Response {
     if let Err(error) = request.validate() {

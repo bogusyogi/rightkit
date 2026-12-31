@@ -10,15 +10,15 @@ use rightkit_agent_skills::{CommandAction, CommandResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::api::{lock_recover, now_iso, DaemonState, LiveSession};
+use crate::api::{lock_recover, now_iso, CollaborationCtx, LiveSession};
 use rightkit_agent_server_launch::session_config::api_workspace_root;
 
-pub fn session_handoff_routes() -> Router<DaemonState> {
+pub fn session_handoff_routes() -> Router<CollaborationCtx> {
     Router::new().route("/sessions/{id}/handoff", get(get_session_handoff))
 }
 
 pub async fn command_export(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     args: &[String],
     active_session_id: Option<&str>,
 ) -> CommandResult {
@@ -59,7 +59,7 @@ pub async fn command_export(
 }
 
 pub async fn command_summary(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     args: &[String],
     active_session_id: Option<&str>,
 ) -> CommandResult {
@@ -85,7 +85,7 @@ pub async fn command_summary(
 }
 
 pub async fn command_handoff(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     args: &[String],
     active_session_id: Option<&str>,
 ) -> CommandResult {
@@ -199,7 +199,7 @@ pub async fn command_handoff(
 
 /// PL-008 restart recovery for one session of this daemon; see
 /// [`rightkit_agent_server_live::handoff::recover_orphaned_handoff`].
-pub async fn recover_orphaned_handoff(state: &DaemonState, session_id: &str) {
+pub async fn recover_orphaned_handoff(state: &CollaborationCtx, session_id: &str) {
     rightkit_agent_server_live::handoff::recover_orphaned_handoff(
         state.handoff_intake_is_fenced(session_id),
         state.storage.as_ref(),
@@ -211,7 +211,7 @@ pub async fn recover_orphaned_handoff(state: &DaemonState, session_id: &str) {
 use rightkit_agent_server_live::handoff::{evaluate_quiescence, DaemonHandoffCallbacks};
 
 async fn get_session_handoff(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(id): Path<String>,
     Query(query): Query<SessionHandoffQuery>,
 ) -> Result<Json<SessionHandoffPayload>, StatusCode> {
@@ -226,7 +226,7 @@ async fn get_session_handoff(
 }
 
 async fn session_handoff_metadata(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     id: &str,
 ) -> Result<serde_json::Value, StatusCode> {
     if let Some(live) = state.get_session(id) {
@@ -322,7 +322,7 @@ fn live_session_metadata(s: &LiveSession) -> serde_json::Value {
 }
 
 fn session_handoff_payload(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     id: &str,
     session: serde_json::Value,
 ) -> SessionHandoffPayload {
@@ -330,7 +330,7 @@ fn session_handoff_payload(
 }
 
 fn session_handoff_payload_after(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     id: &str,
     session: serde_json::Value,
     after: i64,
@@ -467,7 +467,7 @@ pub(crate) struct SessionHandoffEndpoints {
     pub resolve_plan: String,
 }
 
-fn daemon_base_url(state: &DaemonState) -> String {
+fn daemon_base_url(state: &CollaborationCtx) -> String {
     format!("http://127.0.0.1:{}", state.bound_port)
 }
 
@@ -572,7 +572,7 @@ pub fn session_handoff_response_schema() -> Value {
 }
 
 async fn export_session_messages(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     session_id: &str,
 ) -> Result<Vec<TranscriptMessage>, String> {
     if let Some(live) = state.get_session(session_id) {
@@ -801,7 +801,7 @@ mod gap_read_tests {
     #[test]
     fn a_handoff_payload_never_carries_the_owner_token() {
         let state = crate::scratch_state::scratch_daemon();
-        let payload = session_handoff_payload(&state, "s", serde_json::json!({}));
+        let payload = session_handoff_payload(&crate::ctx_of(&state), "s", serde_json::json!({}));
         let shown = serde_json::to_string(&payload).unwrap();
         assert!(!shown.contains(&state.token), "{shown}");
     }

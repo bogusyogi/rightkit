@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: the collaboration routes, the slash-command renderers and the daily analyzer hold `ctx::CollaborationCtx` in place of the whole daemon state; `daemon_browser_workspace_routes` returns a router for any state.
+
 ## 0.1.2
 
 - Handoff recovery and its callbacks moved to `rightkit-agent-server-live::handoff`; `recover_orphaned_handoff` stays here as a call into it.

@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn execution_routes() -> Router<DaemonState> {
+pub fn execution_routes() -> Router<ExtensionsCtx> {
     Router::new()
         .route("/execution/backends", get(list_execution_backends))
         .route(

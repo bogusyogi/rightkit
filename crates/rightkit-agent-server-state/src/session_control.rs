@@ -186,12 +186,39 @@ impl SessionControl {
         self.0.dispatch_classifier()
     }
 
+    pub fn linked_isolation_refusal(
+        &self,
+        live: &LiveSession,
+        mode: rightkit_agent_policy::PermissionMode,
+        trust: rightkit_agent_policy::WorkspaceTrust,
+    ) -> Option<String> {
+        self.0.linked_isolation_refusal(live, mode, trust)
+    }
+
     pub fn sessions(&self) -> &Mutex<HashMap<String, Arc<LiveSession>>> {
         &self.0.sessions
     }
 
     pub fn storage(&self) -> Option<&SharedStorage> {
         self.0.storage.as_ref()
+    }
+
+    pub fn team_directory(&self) -> &dyn rightkit_agent_coding_tools::TeamDirectory {
+        &self.0
+    }
+
+    pub async fn submit_remote_channel_text_with_nonce(
+        &self,
+        id: &str,
+        channel_id: &str,
+        text: &str,
+        labels: (Option<&str>, Option<&str>),
+        nonce: Option<String>,
+    ) -> Result<i64, String> {
+        let (source, target) = labels;
+        self.0
+            .submit_remote_channel_text_with_nonce(id, channel_id, text, source, target, nonce)
+            .await
     }
 }
 

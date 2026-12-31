@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn remote_routes() -> Router<DaemonState> {
+pub fn remote_routes() -> Router<CollaborationCtx> {
     Router::new()
         .route("/remote/channels", get(get_remote_channels_handler))
         .route("/remote/telegram/status", get(get_telegram_status_handler))

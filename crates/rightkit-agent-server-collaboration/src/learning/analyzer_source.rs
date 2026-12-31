@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) struct DaemonAnalyzerSource<'a> {
-    pub(super) state: &'a crate::api::DaemonState,
+    pub(super) state: &'a crate::api::CollaborationCtx,
 }
 
 impl rightkit_agent_learning::AnalyzerSource for DaemonAnalyzerSource<'_> {

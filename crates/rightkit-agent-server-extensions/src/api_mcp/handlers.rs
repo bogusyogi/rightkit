@@ -35,7 +35,7 @@ pub(super) struct SaveMcpServer {
 }
 
 pub(super) async fn list_mcp_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Query(query): Query<McpManagementQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     // One malformed entry must not hide the good ones: list those that parse and name the rest.
@@ -123,7 +123,7 @@ pub(super) async fn mcp_server_status_handler() -> Json<serde_json::Value> {
 }
 
 pub(super) async fn save_mcp_server_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Json(body): Json<SaveMcpServer>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -172,7 +172,7 @@ pub(super) async fn save_mcp_server_handler(
 }
 
 pub(super) async fn delete_mcp_server_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,
     headers: HeaderMap,
@@ -213,7 +213,7 @@ pub(super) async fn delete_mcp_server_handler(
 
 /// MCP configuration is host state. Publish its replacement at the provider
 /// boundary so in-flight requests retain their immutable contract.
-pub(super) async fn publish_mcp_lifecycle(state: &DaemonState, server: &str, action: &str) {
+pub(super) async fn publish_mcp_lifecycle(state: &ExtensionsCtx, server: &str, action: &str) {
     let sessions = state
         .sessions
         .lock()
@@ -288,7 +288,7 @@ pub(super) async fn publish_mcp_lifecycle(state: &DaemonState, server: &str, act
 
 /// POST /mcp/servers/{name}/login — trigger OAuth login for a named server.
 pub(super) async fn login_mcp_server_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,
     headers: HeaderMap,
@@ -438,7 +438,7 @@ pub(super) async fn list_mcp_approvals_handler(
 /// POST /mcp/servers/{name}/approve — approve a workspace stdio server, bound to exactly its
 /// command, args and environment (contract R3). An untrusted workspace cannot be approved.
 pub(super) async fn approve_mcp_server_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,
     headers: HeaderMap,

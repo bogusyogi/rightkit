@@ -1,7 +1,7 @@
 use super::*;
 
 pub fn render_permissions_command(
-    state: &DaemonState,
+    state: &AccessCtx,
     args: &[String],
     active_session_id: Option<&str>,
 ) -> CommandResult {
@@ -119,7 +119,7 @@ pub fn permissions_command_mode(
 
 /// `None` when `word` is not a mode word (the caller then treats it as a session id).
 pub(super) fn set_permissions_mode_command(
-    state: &DaemonState,
+    state: &AccessCtx,
     word: &str,
     explicit_session: Option<&String>,
     active_session_id: Option<&str>,

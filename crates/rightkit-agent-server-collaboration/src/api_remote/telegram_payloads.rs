@@ -97,7 +97,7 @@ pub(super) fn telegram_users_payload(value: &serde_json::Value) -> serde_json::V
 }
 
 pub(super) fn telegram_test_payload(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     sql_binding_count: Option<usize>,
 ) -> serde_json::Value {
     let status = &state.telegram_status;
@@ -240,7 +240,7 @@ pub(super) fn telegram_test_payload(
     })
 }
 
-pub(super) fn telegram_state_label(state: &DaemonState) -> &'static str {
+pub(super) fn telegram_state_label(state: &CollaborationCtx) -> &'static str {
     let status = &state.telegram_status;
     if !status.token_configured {
         "not_configured"

@@ -147,7 +147,7 @@ mod resume_state_tests {
         assert_eq!(std::path::Path::new(&live.workspace_root), root);
         // `ensure_session` then applies the run's `--yolo` to the session just made.
         let again = crate::api_permissions::apply_live_permission_mode(
-            &state,
+            &rightkit_agent_server_commands::composition::access_ctx(&state),
             &live,
             rightkit_agent_policy::PermissionMode::Bypass,
             false,
@@ -369,7 +369,7 @@ mod isolation_refusal_tests {
         let (plain, repo) = (trusted(&plain), trusted(&repo));
         let switch = |live: &Arc<LiveSession>| {
             crate::api_permissions::apply_live_permission_mode(
-                &state,
+                &rightkit_agent_server_commands::composition::access_ctx(&state),
                 live,
                 PermissionMode::Bypass,
                 false,

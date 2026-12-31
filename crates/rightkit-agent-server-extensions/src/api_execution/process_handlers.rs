@@ -13,7 +13,7 @@ pub(super) async fn list_execution_workspaces(
 }
 
 pub(super) async fn list_execution_processes(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Query(query): Query<ExecutionProcessQuery>,
 ) -> Result<Json<serde_json::Value>, ExecutionError> {
     let workspace_filter = query
@@ -52,7 +52,7 @@ pub(super) async fn list_execution_processes(
 }
 
 pub(super) async fn create_execution_process(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Json(body): Json<CreateExecutionProcessRequest>,
 ) -> Result<Json<serde_json::Value>, ExecutionError> {
@@ -216,7 +216,7 @@ pub(super) async fn create_execution_process(
 }
 
 pub(super) async fn get_execution_process(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     Query(query): Query<ExecutionProcessQuery>,
 ) -> Result<Json<serde_json::Value>, ExecutionError> {
@@ -234,7 +234,7 @@ pub(super) async fn get_execution_process(
 }
 
 pub(super) async fn get_execution_process_logs(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     Query(query): Query<ExecutionProcessLogsQuery>,
 ) -> Result<Json<serde_json::Value>, ExecutionError> {
@@ -272,7 +272,7 @@ pub(super) async fn get_execution_process_logs(
 }
 
 pub(super) async fn kill_execution_process(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<ExecutionProcessQuery>,
@@ -370,7 +370,7 @@ pub(super) fn kill_outcome(
 }
 
 pub(super) async fn write_execution_process_stdin(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<ExecutionProcessQuery>,
@@ -452,7 +452,7 @@ pub(super) async fn write_execution_process_stdin(
 }
 
 pub(super) async fn resize_execution_process(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(size): Json<rightkit_sandbox::execution::PtySize>,
@@ -515,7 +515,7 @@ impl From<UnacknowledgedInputReconciliationChoice>
 }
 
 pub(super) async fn attach_execution_process(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(_query): Query<ExecutionProcessQuery>,
@@ -549,7 +549,7 @@ pub(super) async fn attach_execution_process(
 }
 
 pub(super) async fn detach_execution_process(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ExecutionError> {
@@ -565,7 +565,7 @@ pub(super) async fn detach_execution_process(
 }
 
 pub(super) async fn ack_execution_process(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<AcknowledgeExecutionProcessRequest>,
@@ -584,7 +584,7 @@ pub(super) async fn ack_execution_process(
 }
 
 pub(super) async fn create_execution_workspace(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Query(query): Query<ExecutionWorkspaceQuery>,
     Json(body): Json<CreateExecutionWorkspaceRequest>,
@@ -646,7 +646,7 @@ pub(super) async fn create_execution_workspace(
 }
 
 pub(super) async fn doctor_execution_backend(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<BackendDoctorQuery>,

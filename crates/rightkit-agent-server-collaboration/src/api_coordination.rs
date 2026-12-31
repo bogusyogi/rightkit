@@ -9,7 +9,7 @@ use rightkit_agent_skills::{CommandAction, CommandResult};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::api::{lock_recover, DaemonState};
+use crate::api::{lock_recover, CollaborationCtx};
 use crate::api_permissions::enforce_trusted_source_authority;
 use crate::api_stores::MessageHistoryRow;
 
@@ -17,7 +17,7 @@ use crate::api_stores::MessageHistoryRow;
 const DEFAULT_MESSAGE_PAGE: usize = 100;
 const MAX_MESSAGE_PAGE: usize = 500;
 
-pub fn coordination_routes() -> Router<DaemonState> {
+pub fn coordination_routes() -> Router<CollaborationCtx> {
     Router::new()
         .route("/messages", get(list_messages_handler))
         .route("/teams", get(list_teams_handler))
@@ -120,7 +120,7 @@ pub fn coordination_openapi_response_schema(method: &str, path: &str) -> Option<
     }
 }
 
-async fn list_teams_handler(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+async fn list_teams_handler(State(state): State<CollaborationCtx>) -> Json<serde_json::Value> {
     // Also picks up teams another process saved since this one last read the file.
     crate::api_stores::refresh_team_store(&state.team_store_path, &state.live_teams);
     let mut teams: Vec<_> = lock_recover(&state.live_teams, "state.live_teams")
@@ -165,7 +165,7 @@ fn message_page(
 }
 
 async fn list_messages_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Query(query): Query<MessagesQuery>,
 ) -> Json<serde_json::Value> {
     // Also picks up messages another process recorded since this one last read the file.
@@ -186,12 +186,17 @@ async fn list_messages_handler(
 }
 
 async fn delete_team_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
-    match rightkit_agent_coding_tools::TeamDirectory::delete_team(&state, name).await {
+    match rightkit_agent_coding_tools::TeamDirectory::delete_team(
+        state.control.team_directory(),
+        name,
+    )
+    .await
+    {
         Ok(summary) => Ok(Json(serde_json::json!({
             "deleted": true,
             "summary": summary,
@@ -211,7 +216,7 @@ fn team_json(team: &rightkit_agent_coding_tools::TeamDefinition) -> serde_json::
     })
 }
 
-pub fn render_teams_command(state: &DaemonState) -> CommandResult {
+pub fn render_teams_command(state: &CollaborationCtx) -> CommandResult {
     // Also picks up teams another process saved since this one last read the file.
     crate::api_stores::refresh_team_store(&state.team_store_path, &state.live_teams);
     let mut teams: Vec<_> = lock_recover(&state.live_teams, "state.live_teams")
@@ -258,7 +263,7 @@ pub fn render_teams_command(state: &DaemonState) -> CommandResult {
     command_ok(output)
 }
 
-pub fn render_messages_command(state: &DaemonState) -> CommandResult {
+pub fn render_messages_command(state: &CollaborationCtx) -> CommandResult {
     // Also picks up messages another process recorded since this one last read the file.
     crate::api_stores::refresh_message_history_store(
         &state.message_store_path,

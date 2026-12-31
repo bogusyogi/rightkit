@@ -15,8 +15,48 @@ use crate::daemon::residency::{
 };
 
 pub use rightkit_agent_server_supervision::idle_fence::{
-    MutationDrainFence, MutationDrainGuard, MutationDrainTimeout,
+    MutationAdmission, MutationDrainFence, MutationDrainGuard, MutationDrainTimeout,
 };
+
+/// How long a mutating request waits for an eviction to finish before it is refused.
+const ADMISSION_WAIT: Duration = Duration::from_secs(10);
+
+/// Admits one mutating request through `fence`, waiting while an eviction holds it.
+pub async fn admit_through(fence: &MutationDrainFence) -> Option<MutationAdmission> {
+    let deadline = tokio::time::Instant::now() + ADMISSION_WAIT;
+    loop {
+        if let Some(admission) = fence.try_admit() {
+            return Some(admission);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Router layer: every request that can change something is counted by the idle-eviction fence
+/// until its handler has answered, so a sweep never evicts under it. Reads pass uncounted.
+pub async fn admit_mutation(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::Method;
+    use axum::response::IntoResponse;
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return next.run(req).await;
+    }
+    let fence = rightkit_agent_server_supervision::idle_fence::idle_mutation_fence();
+    let Some(_admission) = admit_through(fence).await else {
+        return (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            [(axum::http::header::RETRY_AFTER, "1")],
+            "the daemon is releasing idle sessions; retry",
+        )
+            .into_response();
+    };
+    next.run(req).await
+}
 
 /// The mutation fence an idle sweep raises before it evicts, and how long it waits for admitted
 /// mutations to drain.
@@ -106,6 +146,10 @@ where
         }
     }
 
+    // Nothing to evict: no reason to hold mutating requests back.
+    if candidates.is_empty() {
+        return report;
+    }
     let Ok(_fence) = drain.try_begin_eviction(drain_timeout) else {
         report.drain_timed_out = true;
         return report;
@@ -148,7 +192,7 @@ pub(crate) fn is_idle_root(worker: &crate::daemon::clients::WorkerOwner) -> bool
 /// ([`crate::session_release::in_use`]), and the claim is released as soon as
 /// something does. Whatever arrives between this pass and the eviction is
 /// caught there: the same question is asked again with the live map locked.
-pub fn claim_idle_root_sessions(state: &crate::api::DaemonState) {
+pub fn claim_idle_root_sessions(state: &crate::api::AccessCtx) {
     // The live map is unlocked again before a claim is made or released.
     let roots: Vec<(String, bool)> = {
         let sessions = crate::api::lock_recover(&state.sessions, "sessions");
@@ -222,5 +266,32 @@ impl Drop for IdleEvictionLoop {
     fn drop(&mut self) {
         self.cancel.take();
         self.task.abort();
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_waits_out_an_eviction_and_is_refused_only_when_it_never_ends() {
+        let fence = MutationDrainFence::new();
+        let held = fence
+            .try_begin_eviction(Duration::from_millis(1))
+            .expect("an idle fence closes at once");
+        let waiting = fence.clone();
+        let request = tokio::spawn(async move { admit_through(&waiting).await.is_some() });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!request.is_finished(), "the request waits while fenced");
+        drop(held);
+        assert!(
+            request.await.expect("request task"),
+            "and is admitted after"
+        );
+
+        let _held = fence
+            .try_begin_eviction(Duration::from_millis(1))
+            .expect("the fence closes again");
+        assert!(admit_through(&fence).await.is_none());
     }
 }

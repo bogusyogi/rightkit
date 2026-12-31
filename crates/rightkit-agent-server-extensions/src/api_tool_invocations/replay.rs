@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn records_from_events(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     events: Vec<ProtocolEvent>,
 ) -> Vec<ToolInvocationRecord> {
     builders_from_events(state, events)
@@ -11,7 +11,7 @@ pub(super) fn records_from_events(
 }
 
 pub(super) fn builders_from_events(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     events: Vec<ProtocolEvent>,
 ) -> BTreeMap<String, InvocationBuilder> {
     replay_invocations(

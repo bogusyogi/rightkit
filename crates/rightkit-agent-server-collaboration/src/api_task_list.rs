@@ -2,7 +2,7 @@
 //! canonical TaskGraph (`rightkit_agent_orchestration::coding::task_list_projection`).
 //!
 //! Route-function shape matches `api_teams.rs::peer_team_routes()` exactly
-//! (per the lane packet): a `pub fn ..._routes() -> Router<DaemonState>`
+//! (per the lane packet): a `pub fn ..._routes() -> Router<CollaborationCtx>`
 //! that this module does not mount anywhere itself. No route is merged
 //! into the daemon's `Router`, and no `pub mod api_task_list;` line exists
 //! in `main_runtime_server.rs` yet — wiring those hub files is
@@ -13,9 +13,9 @@
 //! Tasks are per-session: the canonical flat list lives on
 //! `LiveSession::tasks` (`Arc<std::sync::Mutex<Vec<TaskNode>>>`,
 //! `engine/src/api_state_types.rs`), populated from
-//! `TaskGraphUpdated` events — not on `DaemonState`. Every route therefore
+//! `TaskGraphUpdated` events — not on `CollaborationCtx`. Every route therefore
 //! carries the session id in its path; each handler resolves the session
-//! via `DaemonState::get_session`, returns `404 NOT_FOUND` for an unknown
+//! via `CollaborationCtx::get_session`, returns `404 NOT_FOUND` for an unknown
 //! session (matching `api_sessions/orchestration.rs::get_session_agents`),
 //! then locks that session's `tasks` and calls straight through to
 //! `task_list_projection`'s functions, which build a canonical `TaskGraph`
@@ -35,7 +35,7 @@ use rightkit_agent_orchestration::coding::task_list_projection::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::api::DaemonState;
+use crate::api::CollaborationCtx;
 
 /// Matches the `now_iso()` convention used elsewhere in this crate
 /// (`api_attention.rs`, `api_delivery.rs`, `api_environments.rs`) rather
@@ -61,7 +61,7 @@ fn projection_error_status(err: &ProjectionError) -> StatusCode {
     }
 }
 
-pub fn task_list_routes() -> Router<DaemonState> {
+pub fn task_list_routes() -> Router<CollaborationCtx> {
     Router::new()
         .route(
             "/sessions/{session_id}/tasks",
@@ -100,7 +100,7 @@ pub fn task_list_routes() -> Router<DaemonState> {
 }
 
 async fn list_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(session_id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -111,7 +111,7 @@ async fn list_handler(
 }
 
 async fn get_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -124,7 +124,7 @@ async fn get_handler(
 }
 
 async fn ready_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(session_id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -137,7 +137,7 @@ async fn ready_handler(
 }
 
 async fn blocked_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(session_id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -168,7 +168,7 @@ struct CreateTaskBody {
 }
 
 async fn create_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(session_id): Path<String>,
     Json(body): Json<CreateTaskBody>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -207,7 +207,7 @@ struct PatchTaskBody {
 }
 
 async fn patch_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
     Json(body): Json<PatchTaskBody>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -232,7 +232,7 @@ async fn patch_handler(
 }
 
 async fn mark_active_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -245,7 +245,7 @@ async fn mark_active_handler(
 }
 
 async fn mark_done_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -258,7 +258,7 @@ async fn mark_done_handler(
 }
 
 async fn mark_failed_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -271,7 +271,7 @@ async fn mark_failed_handler(
 }
 
 async fn cancel_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
     let live = state
@@ -316,7 +316,7 @@ struct AssignOwnerBody {
 }
 
 async fn assign_owner_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
     Json(body): Json<AssignOwnerBody>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -336,7 +336,7 @@ struct ReorderBody {
 }
 
 async fn reorder_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path((session_id, id)): Path<(String, String)>,
     Json(body): Json<ReorderBody>,
 ) -> Result<StatusCode, StatusCode> {

@@ -1,6 +1,7 @@
 use super::*;
 use rightkit_agent_server_commands::composition::{
-    automation_ctx, benchmarks_ctx, health_ctx, runtime_ctx, session_routes_ctx,
+    access_ctx, automation_ctx, benchmarks_ctx, collaboration_ctx, extensions_ctx, health_ctx,
+    runtime_ctx, session_routes_ctx,
 };
 
 pub fn build_router(state: DaemonState) -> Router {
@@ -8,7 +9,7 @@ pub fn build_router(state: DaemonState) -> Router {
     let gateway_routes =
         crate::api_drivers::driver_capability_routes().with_state(session_routes_ctx(&state));
     let browser_workspace_routes =
-        crate::api_browser_workspace::daemon_browser_workspace_routes(state.clone());
+        crate::api_browser_workspace::daemon_browser_workspace_routes(collaboration_ctx(&state));
     // Workflow control plane (WP-09 / ADR-0021): the daemon mounts the
     // workflow REST surface only when the workflow feature gate is on AND a
     // per-router state was constructed at startup (storage available). When
@@ -33,8 +34,14 @@ pub fn build_router(state: DaemonState) -> Router {
             rightkit_agent_server_runtime::api_health::health_routes()
                 .with_state(health_ctx(&state)),
         )
-        .merge(rightkit_agent_server_extensions::api_accounts::account_routes())
-        .merge(rightkit_agent_server_collaboration::api_adapt::adapt_routes())
+        .merge(
+            rightkit_agent_server_extensions::api_accounts::account_routes()
+                .with_state(extensions_ctx(&state)),
+        )
+        .merge(
+            rightkit_agent_server_collaboration::api_adapt::adapt_routes()
+                .with_state(collaboration_ctx(&state)),
+        )
         .merge(api_contract_routes())
         .merge(crate::api_run_changes::run_changes_routes())
         .merge(
@@ -66,13 +73,13 @@ pub fn build_router(state: DaemonState) -> Router {
             rightkit_agent_server_session_routes::api_sessions::rewind_routes()
                 .with_state(state.session_control()),
         )
-        .merge(compaction_archive_routes())
+        .merge(compaction_archive_routes().with_state(extensions_ctx(&state)))
         .merge(context_fold_routes().with_state(state.session_reader()))
         .merge(side_question_routes().with_state(state.session_reader()))
-        .merge(session_handoff_routes())
-        .merge(permission_routes())
-        .merge(tool_schema_routes())
-        .merge(tool_invocation_routes())
+        .merge(session_handoff_routes().with_state(collaboration_ctx(&state)))
+        .merge(permission_routes().with_state(access_ctx(&state)))
+        .merge(tool_schema_routes().with_state(extensions_ctx(&state)))
+        .merge(tool_invocation_routes().with_state(extensions_ctx(&state)))
         .merge(toolset_routes().with_state(automation_ctx(&state)))
         .merge(trigger_routes().with_state(automation_ctx(&state)))
         .merge(spec_routes().with_state(crate::api_specs::SpecsCtx {
@@ -80,28 +87,28 @@ pub fn build_router(state: DaemonState) -> Router {
             spec_store_path: state.spec_store_path.clone(),
             control: state.session_control(),
         }))
-        .merge(execution_routes())
+        .merge(execution_routes().with_state(extensions_ctx(&state)))
         .merge(recipe_routes().with_state(automation_ctx(&state)))
         .merge(local_model_routes())
-        .merge(crate::hooks::hook_routes())
+        .merge(crate::hooks::hook_routes().with_state(collaboration_ctx(&state)))
         .route("/internal/takeover", post(takeover_handler))
         .route("/instructions", get(get_instructions_handler))
         .route("/context/discovery", get(get_capability_discovery_handler))
         .merge(memory_routes().with_state(state.memory_ctx()))
         .merge(notification_routes().with_state(automation_ctx(&state)))
-        .merge(remote_routes())
-        .merge(settings_routes())
-        .merge(crate::api_provider_auth::provider_auth_routes())
+        .merge(remote_routes().with_state(collaboration_ctx(&state)))
+        .merge(settings_routes().with_state(extensions_ctx(&state)))
+        .merge(crate::api_provider_auth::provider_auth_routes().with_state(extensions_ctx(&state)))
         .merge(rightkit_agent_server_commands::api_commands::command_routes())
-        .merge(mcp_routes())
+        .merge(mcp_routes().with_state(extensions_ctx(&state)))
         .merge(lsp_routes())
-        .merge(plugin_routes())
+        .merge(plugin_routes().with_state(extensions_ctx(&state)))
         .merge(skills_routes().with_state(state.skills_ctx()))
         .merge(skill_benchmark_routes().with_state(benchmarks_ctx(&state)))
-        .merge(coordination_routes())
+        .merge(coordination_routes().with_state(collaboration_ctx(&state)))
         .merge(crate::api_fs_watch::router().with_state(state.fs_watch_ctx()))
-        .merge(crate::api_external_observations::routes())
-        .merge(crate::api_task_list::task_list_routes())
+        .merge(crate::api_external_observations::routes().with_state(extensions_ctx(&state)))
+        .merge(crate::api_task_list::task_list_routes().with_state(collaboration_ctx(&state)))
         .merge(
             rightkit_agent_server_automation::api_schedules::schedule_routes()
                 .with_state(automation_ctx(&state)),
@@ -110,7 +117,10 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(skillopt_routes().with_state(state.skillopt_ctx()))
         .merge(benchmark_routes().with_state(benchmarks_ctx(&state)))
         .merge(crate::api_benchmarks::soak_routes::soak_routes().with_state(benchmarks_ctx(&state)))
-        .merge(rightkit_agent_server_access::api_clients::client_routes());
+        .merge(
+            rightkit_agent_server_access::api_clients::client_routes()
+                .with_state(access_ctx(&state)),
+        );
     if let Some(routes) = workflow_routes {
         management_routes = management_routes.merge(routes);
     }
@@ -121,12 +131,15 @@ pub fn build_router(state: DaemonState) -> Router {
     // independent sessions and processes, distinct from `coordination_routes()`'s parent-child
     // subagent team definitions (see api_teams.rs module doc).
     if crate::host_options::peer_teams() {
-        management_routes = management_routes.merge(crate::api_teams::peer_team_routes());
+        management_routes = management_routes
+            .merge(crate::api_teams::peer_team_routes().with_state(collaboration_ctx(&state)));
     }
     // One restricted background review request against the configured provider (a provider call).
     if crate::host_options::membrane_background_review() {
-        management_routes =
-            management_routes.merge(crate::api_membrane_background::membrane_background_routes());
+        management_routes = management_routes.merge(
+            crate::api_membrane_background::membrane_background_routes()
+                .with_state(collaboration_ctx(&state)),
+        );
     }
     if crate::host_options::cloud_workspaces() {
         management_routes = management_routes
@@ -137,24 +150,31 @@ pub fn build_router(state: DaemonState) -> Router {
             );
     }
     if crate::host_options::browser_consent_routes() {
-        management_routes =
-            management_routes.merge(crate::api_browser_consent::browser_consent_routes());
+        management_routes = management_routes.merge(
+            crate::api_browser_consent::browser_consent_routes().with_state(access_ctx(&state)),
+        );
     }
     if crate::host_options::license_status_route() {
-        management_routes =
-            management_routes.merge(crate::api_license_status::license_status_routes());
+        management_routes = management_routes.merge(
+            crate::api_license_status::license_status_routes()
+                .with_state(collaboration_ctx(&state)),
+        );
     }
     if crate::host_options::guest_shares() {
-        management_routes = management_routes.merge(crate::guest_shares::share_routes());
+        management_routes = management_routes
+            .merge(crate::guest_shares::share_routes().with_state(access_ctx(&state)));
     }
     if crate::host_options::web_scoped_credential() && crate::api_web::web_client_enabled() {
-        management_routes = management_routes.merge(crate::web_credentials::credential_routes());
+        management_routes = management_routes
+            .merge(crate::web_credentials::credential_routes().with_state(access_ctx(&state)));
     }
     let management_routes = management_routes
         .with_state(state)
         .layer(middleware::from_fn(
             rightkit_memory_client::api_memright::memory_request_context,
         ))
+        // Counted by the idle-eviction fence; inside the token gate, so only admitted callers count.
+        .layer(middleware::from_fn(crate::idle_eviction::admit_mutation))
         // Gate the API behind the per-launch token (it also resolves guest bearers).
         .layer(middleware::from_fn_with_state(
             auth_token,

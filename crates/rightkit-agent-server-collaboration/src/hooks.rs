@@ -33,7 +33,7 @@ use serde::Deserialize;
 mod hooks_management;
 pub use hooks_management::*;
 
-pub fn hook_routes() -> Router<crate::api::DaemonState> {
+pub fn hook_routes() -> Router<crate::api::CollaborationCtx> {
     Router::new()
         .route("/hooks/status", get(get_hook_status))
         .merge(hook_management_routes())

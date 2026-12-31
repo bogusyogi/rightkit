@@ -11,14 +11,14 @@ use serde_json::{json, Map, Value};
 
 use crate::api::{
     lock_recover, now_iso, parse_workspace_trust_label, workspace_trust_key, workspace_trust_label,
-    DaemonState, LiveSession,
+    AccessCtx, LiveSession,
 };
 use crate::api_stores::{
     update_permission_rule_store, upsert_workspace_trust_record, write_permission_rule_store,
     PersistentPermissionRule, PersistentPermissionRuleStore, WorkspaceTrustRecord,
 };
 
-pub fn permission_routes() -> Router<DaemonState> {
+pub fn permission_routes() -> Router<AccessCtx> {
     Router::new()
         .route(
             "/sessions/{id}/permission-mode",
@@ -132,7 +132,7 @@ pub use handlers::*;
 /// Tools rule 62: `Bypass` in an untrusted workspace is refused with a message naming the trust
 /// state; the live mode is left unchanged. `granted`: the caller named the trust too (`--yolo`).
 pub fn apply_live_permission_mode(
-    state: &DaemonState,
+    state: &AccessCtx,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
     granted: bool,
@@ -161,7 +161,7 @@ mod workspace_trust_answer_tests {
         let scratch = tempfile::tempdir().expect("scratch");
         let root = scratch.path().canonicalize().expect("canonical");
         let root = root.to_str().expect("utf-8 path");
-        let mut state = crate::scratch_state::scratch_daemon();
+        let mut state = crate::ctx_of(&crate::scratch_state::scratch_daemon());
         state.workspace_trust_store_path = scratch.path().join("workspace-trust.json");
         upsert_workspace_trust_record(
             &state.workspace_trust_store_path,

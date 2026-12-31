@@ -1,4 +1,4 @@
-use crate::api::{lock_recover, require_license_feature, DaemonState};
+use crate::api::{lock_recover, ExtensionsCtx};
 use crate::api_permissions::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, Query, State},
