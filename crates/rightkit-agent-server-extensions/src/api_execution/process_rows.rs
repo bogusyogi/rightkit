@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn live_execution_processes(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     workspace_filter: Option<&std::path::Path>,
     include_output: bool,
 ) -> Vec<ExecutionProcessRow> {
@@ -56,7 +56,7 @@ pub(super) fn started_by_label(role: Option<&str>, parent: Option<&str>) -> Stri
 }
 
 pub(super) fn live_execution_processes_filtered(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     workspace_filter: Option<&std::path::Path>,
     filter: &ProcessListFilter,
     include_output: bool,
@@ -108,7 +108,7 @@ pub(super) fn rfc3339_from_ns(ns: u128) -> String {
 }
 
 pub(super) fn live_execution_process(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     id: &str,
     include_output: bool,
 ) -> Result<

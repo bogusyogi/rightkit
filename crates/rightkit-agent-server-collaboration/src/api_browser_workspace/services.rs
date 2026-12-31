@@ -1,6 +1,6 @@
 //! The `BrowserWorkspaceServices` trait contract, the fragment-owned
 //! annotation/control state, and the production daemon adapter that
-//! implements the trait against `DaemonState`.
+//! implements the trait against `CollaborationCtx`.
 //!
 //! Lane discipline (D3 — shared browser workspace), preserved verbatim from
 //! the pre-decomposition monolith:
@@ -37,7 +37,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::Mutex;
 
-use crate::api::DaemonState;
+use crate::api::CollaborationCtx;
 
 use super::policy::browser_capability_verdict;
 use super::types::{
@@ -309,20 +309,20 @@ pub async fn forget_browser_session(session_id: &str) {
 /// by agent tools in each live session.
 #[derive(Clone)]
 pub struct DaemonBrowserWorkspaceServices {
-    daemon: DaemonState,
+    daemon: CollaborationCtx,
     operator: Arc<StdMutex<DaemonBrowserOperatorState>>,
 }
 
 impl DaemonBrowserWorkspaceServices {
     #[cfg(test)]
-    pub fn new(daemon: DaemonState) -> Self {
+    pub fn new(daemon: CollaborationCtx) -> Self {
         Self {
             daemon,
             operator: Arc::new(StdMutex::new(DaemonBrowserOperatorState::default())),
         }
     }
 
-    fn shared(daemon: DaemonState) -> Self {
+    fn shared(daemon: CollaborationCtx) -> Self {
         Self {
             daemon,
             operator: Arc::clone(&shared_browser_workspace().operator),
@@ -741,7 +741,10 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
     }
 }
 
-pub fn daemon_browser_workspace_routes(daemon: DaemonState) -> Router<DaemonState> {
+pub fn daemon_browser_workspace_routes<S>(daemon: CollaborationCtx) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
     // A deleted session's pause, policy, action log and annotations go with it.
     rightkit_agent_server_live::session_end::on_session_deleted(|session_id| {
         Box::pin(async move { forget_browser_session(&session_id).await })
@@ -750,7 +753,7 @@ pub fn daemon_browser_workspace_routes(daemon: DaemonState) -> Router<DaemonStat
         Arc::new(DaemonBrowserWorkspaceServices::shared(daemon)),
         shared_browser_workspace().state.clone(),
     )
-    .with_state::<DaemonState>(())
+    .with_state::<S>(())
 }
 
 #[cfg(test)]

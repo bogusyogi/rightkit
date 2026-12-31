@@ -22,7 +22,7 @@
 use super::*;
 
 /// Mount the operator-facing endpoints onto an Axum `Router`.
-pub(crate) fn hook_management_routes() -> Router<crate::api::DaemonState> {
+pub(crate) fn hook_management_routes() -> Router<crate::api::CollaborationCtx> {
     Router::new()
         .route("/hooks/list", get(list_hooks_handler))
         .route("/hooks/test", post(test_hooks_handler))

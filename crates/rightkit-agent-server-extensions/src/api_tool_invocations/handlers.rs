@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn list_session_tool_invocations_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ToolInvocationRecord>>, StatusCode> {
     if let Some(records) = storage_records_for_session(&state, &id).await {
@@ -14,7 +14,7 @@ pub(super) async fn list_session_tool_invocations_handler(
 }
 
 pub(super) async fn get_tool_invocation_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<ToolInvocationRecord>, StatusCode> {
     if let Some(record) = storage_record_by_id(&state, &id).await {
@@ -30,7 +30,7 @@ pub(super) async fn get_tool_invocation_handler(
 }
 
 pub(super) async fn get_tool_invocation_events_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ToolInvocationEventRow>>, StatusCode> {
     if let Some(events) = storage_events_by_invocation(&state, &id).await {
@@ -45,7 +45,7 @@ pub(super) async fn get_tool_invocation_events_handler(
 }
 
 pub(super) async fn cancel_tool_invocation_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<CancelToolInvocationBody>,
@@ -149,7 +149,7 @@ pub(super) async fn cancel_tool_invocation_handler(
 }
 
 pub(super) async fn find_invocation(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     invocation_id: &str,
 ) -> Result<Option<InvocationBuilder>, StatusCode> {
     for session in state.list_sessions() {
@@ -180,7 +180,7 @@ pub(super) async fn find_invocation(
 }
 
 pub(super) async fn session_events(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     session_id: &str,
 ) -> Result<Vec<ProtocolEvent>, StatusCode> {
     if let Some(live) = state.get_session(session_id) {

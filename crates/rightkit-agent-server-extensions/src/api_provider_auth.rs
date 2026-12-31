@@ -121,7 +121,7 @@ fn trusted(headers: &HeaderMap) -> Result<(), StatusCode> {
         .map_err(|_| StatusCode::FORBIDDEN)
 }
 
-pub fn provider_auth_routes() -> Router<crate::api::DaemonState> {
+pub fn provider_auth_routes() -> Router<crate::api::ExtensionsCtx> {
     Router::new()
         .route("/provider-auth/{provider}", get(status).delete(logout))
         .route("/provider-auth/{provider}/login", post(login_start))

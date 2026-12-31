@@ -767,7 +767,9 @@ pub(super) async fn serve(
             }
         },
     );
-    crate::learning::spawn_daily_analyzer(std::sync::Arc::new(state.clone()));
+    crate::learning::spawn_daily_analyzer(std::sync::Arc::new(
+        rightkit_agent_server_commands::composition::collaboration_ctx(&state),
+    ));
 
     // Workflow processing uses same writer as HTTP handlers. Startup replay
     // happens before polling; shutdown drops this task through daemon watch.

@@ -19,23 +19,46 @@ pub async fn execute_daemon_command(
         )),
         "instructions" => Some(command_instructions(&cmd.args)),
         "diff" => Some(command_diff(&cmd.args).await),
-        "export" => Some(command_export(state, &cmd.args, active_session_id).await),
-        "summary" => Some(command_summary(state, &cmd.args, active_session_id).await),
-        "handoff" | "bridge" | "ide" | "desktop" | "mobile" | "teleport" => {
-            Some(command_handoff(state, &cmd.args, active_session_id).await)
-        }
+        "export" => Some(
+            command_export(
+                &crate::composition::collaboration_ctx(state),
+                &cmd.args,
+                active_session_id,
+            )
+            .await,
+        ),
+        "summary" => Some(
+            command_summary(
+                &crate::composition::collaboration_ctx(state),
+                &cmd.args,
+                active_session_id,
+            )
+            .await,
+        ),
+        "handoff" | "bridge" | "ide" | "desktop" | "mobile" | "teleport" => Some(
+            command_handoff(
+                &crate::composition::collaboration_ctx(state),
+                &cmd.args,
+                active_session_id,
+            )
+            .await,
+        ),
         "mcp" => Some(command_mcp(state, &cmd.args).await),
         "browser-consent" if crate::host_options::browser_consent_routes() => {
             Some(crate::api_browser_consent::command_browser_consent(&cmd.args).await)
         }
         "plugin" | "plugins" => Some(command_plugins(state, &cmd.args, active_session_id).await),
-        "teams" => Some(render_teams_command(state)),
-        "messages" => Some(render_messages_command(state)),
+        "teams" => Some(render_teams_command(
+            &crate::composition::collaboration_ctx(state),
+        )),
+        "messages" => Some(render_messages_command(
+            &crate::composition::collaboration_ctx(state),
+        )),
         "usage" => Some(command_usage(state, &cmd.args, active_session_id).await),
         "schedules" => Some(command_schedules(&cmd.args)),
         "skills" => Some(command_skills(state)),
         "spec" => Some(command_spec(state, &cmd.args, active_session_id).await),
-        "memory" => Some(render_memory_command(state, &cmd.args).await),
+        "memory" => Some(render_memory_command(&state.memory_ctx(), &cmd.args).await),
         "model" => Some(command_model(state, &cmd.args, active_session_id).await),
         // Same canonical route authority as `model` — effort-only updates
         // preserve committed model/provider inside `update_session_effort`,

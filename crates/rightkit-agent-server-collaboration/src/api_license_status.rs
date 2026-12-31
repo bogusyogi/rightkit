@@ -14,13 +14,13 @@
 use axum::{extract::State, http::StatusCode, response::Json, routing::get, Router};
 use serde_json::{json, Value};
 
-use crate::api::DaemonState;
+use crate::api::CollaborationCtx;
 
-pub fn license_status_routes() -> Router<DaemonState> {
+pub fn license_status_routes() -> Router<CollaborationCtx> {
     Router::new().route("/license/status", get(get_status))
 }
 
-async fn get_status(State(state): State<DaemonState>) -> (StatusCode, Json<Value>) {
+async fn get_status(State(state): State<CollaborationCtx>) -> (StatusCode, Json<Value>) {
     let (tier, delivered, deliveries) = match state.license_gate.as_ref() {
         Some(gate) => (gate.tier_label(), gate.delivered(), gate.deliveries()),
         None => ("free", false, 0),

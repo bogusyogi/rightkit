@@ -11,7 +11,7 @@ pub(super) fn apply_recent_deliveries(
 }
 
 pub(super) fn base_remote_channel_descriptor(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     id: &str,
     sql_telegram_binding_count: Option<usize>,
 ) -> Option<rightkit_bot_messaging::RemoteChannelDescriptor> {

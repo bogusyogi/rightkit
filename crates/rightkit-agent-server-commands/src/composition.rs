@@ -129,3 +129,53 @@ pub fn access_ctx(state: &DaemonState) -> rightkit_agent_server_access::ctx::Acc
         control: state.session_control(),
     }
 }
+
+/// What the collaboration routes and the daily analyzer hold.
+pub fn collaboration_ctx(
+    state: &DaemonState,
+) -> rightkit_agent_server_collaboration::ctx::CollaborationCtx {
+    rightkit_agent_server_collaboration::ctx::CollaborationCtx {
+        storage: state.storage.clone(),
+        sessions: state.sessions.clone(),
+        database_path: state.database_path.clone(),
+        live_teams: state.live_teams.clone(),
+        team_store_path: state.team_store_path.clone(),
+        message_history: state.message_history.clone(),
+        message_store_path: state.message_store_path.clone(),
+        telegram_status: state.telegram_status.clone(),
+        license_gate: state.license_gate.clone(),
+        license_enforced: state.license_enforced,
+        engine_cfg: state.engine_cfg.clone(),
+        token: state.token.clone(),
+        bound_port: state.bound_port,
+        runtime_middleware: state.runtime_middleware.clone(),
+        learning: state.learning.clone(),
+        memory_consolidation_status: state.memory_consolidation_status.clone(),
+        workspace_trust_store: state.workspace_trust_store.clone(),
+        license: state.license(),
+        control: state.session_control(),
+    }
+}
+
+/// What the extension routes hold.
+pub fn extensions_ctx(state: &DaemonState) -> rightkit_agent_server_extensions::ctx::ExtensionsCtx {
+    rightkit_agent_server_extensions::ctx::ExtensionsCtx {
+        storage: state.storage.clone(),
+        sessions: state.sessions.clone(),
+        settings: state.settings.clone(),
+        plugin_dir: state.plugin_dir.clone(),
+        plugin_marketplace_path: state.plugin_marketplace_path.clone(),
+        mcp_user_config_path: state.mcp_user_config_path.clone(),
+        execution_backends: state.execution_backends.clone(),
+        session_plugin_activations: state.session_plugin_activations.clone(),
+        provider_extensions: state.provider_extensions.clone(),
+        mcp_pool: state.mcp_pool.clone(),
+        tool_invocation_cancellations: state.tool_invocation_cancellations.clone(),
+        external_observations: state.external_observations.clone(),
+        inference_scheduler: state.inference_scheduler.clone(),
+        agent_registry: state.agent_registry.clone(),
+        runtime_middleware: state.runtime_middleware.clone(),
+        license: state.license(),
+        control: state.session_control(),
+    }
+}

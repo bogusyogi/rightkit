@@ -201,6 +201,24 @@ impl SessionControl {
     pub fn storage(&self) -> Option<&SharedStorage> {
         self.0.storage.as_ref()
     }
+
+    pub fn team_directory(&self) -> &dyn rightkit_agent_coding_tools::TeamDirectory {
+        &self.0
+    }
+
+    pub async fn submit_remote_channel_text_with_nonce(
+        &self,
+        id: &str,
+        channel_id: &str,
+        text: &str,
+        labels: (Option<&str>, Option<&str>),
+        nonce: Option<String>,
+    ) -> Result<i64, String> {
+        let (source, target) = labels;
+        self.0
+            .submit_remote_channel_text_with_nonce(id, channel_id, text, source, target, nonce)
+            .await
+    }
 }
 
 mod sealed {

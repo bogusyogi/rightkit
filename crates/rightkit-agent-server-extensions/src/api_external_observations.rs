@@ -1,6 +1,6 @@
 //! PL-009 authenticated external-observation intake and corrective delivery.
 
-use crate::api::DaemonState;
+use crate::api::ExtensionsCtx;
 use crate::daemon::external_observations::{
     ExternalObservationInput, ObservationError, ReactionPolicy,
 };
@@ -23,12 +23,12 @@ pub(crate) struct ObservationBody {
     approval_granted: bool,
 }
 
-pub fn routes() -> Router<DaemonState> {
+pub fn routes() -> Router<ExtensionsCtx> {
     Router::new().route("/sessions/{session_id}/external-observations", post(intake))
 }
 
 pub(crate) async fn intake(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ObservationBody>,
@@ -152,7 +152,7 @@ mod tests {
         };
         // The refusal comes before the session and storage lookups, so nothing is written.
         let result = intake(
-            State(state),
+            State(crate::ctx_of(&state)),
             Path("no-such-session".to_string()),
             HeaderMap::new(),
             Json(body),

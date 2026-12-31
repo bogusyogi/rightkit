@@ -12,7 +12,7 @@ use axum::{
 };
 use rightkit_agent_engine_core::adapt_consumer::{ApplicationReceipt, SealedRemediationProposalV1};
 
-use crate::api::DaemonState;
+use crate::api::CollaborationCtx;
 
 #[path = "adapt_application_host.rs"]
 pub mod adapt_application_host;
@@ -20,7 +20,7 @@ pub mod adapt_application_host;
 use adapt_application_host::daemon_adapt_application_host;
 pub use adapt_application_host::{install_adapt_application_host, AdaptApplicationHost};
 
-pub fn adapt_routes() -> Router<DaemonState> {
+pub fn adapt_routes() -> Router<CollaborationCtx> {
     Router::new().route("/adapt/proposals/apply", post(apply_adapt_proposal_handler))
 }
 
