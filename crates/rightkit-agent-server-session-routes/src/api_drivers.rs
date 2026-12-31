@@ -5,8 +5,7 @@ use axum::{
     Json, Router,
 };
 use rightkit_agent_coding_tools::{
-    SpawnRuntimeKind, SubagentContinuity, SubagentSpawnOptions, SubagentSpawner, ToolRegistry,
-    ToolResult,
+    SpawnRuntimeKind, SubagentContinuity, SubagentSpawnOptions, ToolRegistry, ToolResult,
 };
 use rightkit_agents::driver_host::cli_runtime::AgentRuntimeExecutor;
 use rightkit_agents::driver_host::{

@@ -116,6 +116,15 @@ impl SessionRoutesCtx {
             .await
     }
 
+    pub async fn run_conductor(
+        &self,
+        session_id: &str,
+        goal: &str,
+        dry_run: bool,
+    ) -> Result<rightkit_agent_orchestration::coding::orchestrator::RunOutcome, String> {
+        self.control.run_conductor(session_id, goal, dry_run).await
+    }
+
     pub fn interrupt_live_children_of(&self, parent_id: &str) -> usize {
         self.control.interrupt_live_children_of(parent_id)
     }
