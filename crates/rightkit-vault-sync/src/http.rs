@@ -768,7 +768,7 @@ mod retry_tests {
         assert_eq!(ask(&base), Some(ServerTrouble::Unavailable));
         let _ = handle.join();
         // An answer that is no challenge, and a plain refusal of this device.
-        for (status, trouble) in [(200, Some(ServerTrouble::Unavailable)), (403, None)] {
+        for (status, trouble) in [(200, Some(ServerTrouble::Unavailable)), (401, None), (403, None)] {
             let (base, _, handle) = spawn_sequence_server(vec![status]);
             assert_eq!(ask(&base), trouble, "{status}");
             let _ = handle.join();
