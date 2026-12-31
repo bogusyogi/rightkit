@@ -692,7 +692,12 @@ public struct LicenseActivationClient: Sendable {
         // An activation or a removal during the wait owns the record; the answer was about the old one.
         let latest = await store.load()
         guard let answer, latest == current else { return latest }
-        if answer.shouldPersist { try? await store.save(answer.license) }
+        if answer.shouldPersist {
+            do { try await store.save(answer.license) } catch {
+                let kept = await store.load()
+                if kept != current { return kept }
+            }
+        }
         return answer.license
     }
 

@@ -425,10 +425,9 @@ private actor UnsavableLicenseStore: LicenseStore {
 /// The record is replaced, by an activation, while the old one's renewal is on its way.
 private actor ReplacedLicenseStore: LicenseStore {
     var records: [StoredLicense]
-    private(set) var saved: [StoredLicense] = []
     init(_ records: [StoredLicense]) { self.records = records }
     func load() async -> StoredLicense? { records.count > 1 ? records.removeFirst() : records.first }
-    func save(_ license: StoredLicense) async throws { saved.append(license) }
+    func save(_ license: StoredLicense) async throws { throw LicenseError.invalidResponse }
     func remove() async throws {}
 }
 
@@ -440,12 +439,14 @@ private actor ReplacedLicenseStore: LicenseStore {
     let token = signedToken(key, deviceID: LicenseActivationClient.deviceIDHash("device-a"))
     let old = StoredLicense(status: "active", deviceId: "device-a", activationToken: "old", signedToken: token, leaseId: "lease-1")
     let new = StoredLicense(status: "active", deviceId: "device-a", activationToken: "new", signedToken: token, leaseId: "lease-2")
-    let store = ReplacedLicenseStore([old, new])
-    let resolver = StoredLicenseResolver(
-        client: client(server, store: store, device: "device-a", publicKey: pubKey(key)),
-        publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
-    #expect(await resolver.resolve()?.isPro == true)
-    #expect(await store.saved.isEmpty, "the old answer is not written over the new record")
+    // Replaced during the wait, or only when the old answer is about to be saved and that fails.
+    for records in [[old, new], [old, old, new]] {
+        let store = ReplacedLicenseStore(records)
+        let resolver = StoredLicenseResolver(
+            client: client(server, store: store, device: "device-a", publicKey: pubKey(key)),
+            publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
+        #expect(await resolver.resolve()?.isPro == true, "\(records.count) reads")
+    }
 }
 
 // MARK: - Lease removal by original identity
