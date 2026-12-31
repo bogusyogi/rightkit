@@ -3,6 +3,7 @@
 ## 0.1.2
 
 - Add `SessionReader`, the handle that folds a session and reads its fold archives.
+- Add `require_license_feature`, moved from `rightkit-agent-server-access`, and re-export `enforce_trusted_source_authority`.
 
 ## 0.1.1
 

@@ -17,7 +17,6 @@ path = "src/lib.rs"
 route-sources = []
 
 [dependencies]
-rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
 rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }

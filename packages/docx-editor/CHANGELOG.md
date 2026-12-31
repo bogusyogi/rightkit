@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
+- Fixed: a loaded file with the dates and title of the open one was ignored, and a save could write the old text into it.
+- Fixed: suggesting mode was lost when a file was loaded, and an earlier file that finished loading late replaced the newer one.
+- Fixed: two tracked changes could get one id, and comment changes made in the same moment overwrote each other.
+- Fixed: read mode answered that a change was made, a file that failed to open renamed the document, Enter in Paste Special pasted an old clipboard, and fields in popups lost their focus and keys.
 - Fixed: ArrowUp/ArrowDown used the line of the previous arrow press after a click, an edit or an undo had moved the caret, and jumped back.
 - Fixed: Ctrl/Cmd+Enter in the AI response preview accepted an empty text while the result was still being made or after it failed, replacing the selection with nothing.
 - Fixed, **not built or tested**: a save with a header or footer still open no longer leaves the document marked unsaved.

@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
+- `rightkit-job-queue` is taken with `default-features = false`. Its `default` feature is empty, but its name alone made Cargo build the queue twice beside callers that turn defaults off.
 - Test: `EventBroadcaster::stream` over a real local socket: a reader cut off inside a frame resumes after the last whole one; a cursor older than the log, or from before an engine restart, gets `dropped` (bogusyogi/prana#686, #734).
 
 ## 0.2.3

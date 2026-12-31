@@ -15,6 +15,7 @@
  * so that ProseMirror's internal measurements stay valid.
  */
 
+import { takeLoaded } from './loadedDocuments';
 import { useRef, useEffect, useCallback, useImperativeHandle, forwardRef, memo } from 'react';
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
@@ -396,6 +397,7 @@ const HiddenProseMirrorComponent = forwardRef<HiddenProseMirrorRef, HiddenProseM
       // first-mount updateState (createView already set the initial state).
       isInitializedRef.current = true;
       lastDocumentIdRef.current = getDocumentId(document);
+      takeLoaded(document);
 
       // Notify that view is ready (use ref to avoid dependency issues)
       onEditorViewReadyRef.current?.(viewRef.current);
@@ -441,7 +443,9 @@ const HiddenProseMirrorComponent = forwardRef<HiddenProseMirrorRef, HiddenProseM
       // Only reset state if:
       // 1. Not yet initialized (first mount)
       // 2. Document identity changed (truly external change like loading a new file)
-      if (isInitializedRef.current && currentDocId === lastDocumentIdRef.current) {
+      // 3. A file was loaded, even one with the same dates and title
+      const newlyLoaded = takeLoaded(document);
+      if (!newlyLoaded && isInitializedRef.current && currentDocId === lastDocumentIdRef.current) {
         return;
       }
 

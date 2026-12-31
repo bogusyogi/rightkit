@@ -1,6 +1,5 @@
 //! Workspace files, specifications, worktrees, environments and delivery routes.
 
-use rightkit_agent_server_access::api_permissions;
 #[cfg(test)]
 use rightkit_agent_server_access::inline_host_init;
 use rightkit_agent_server_contract::store_write;
@@ -19,6 +18,10 @@ pub mod api_specs;
 pub mod api_workspace;
 pub mod api_worktree_pool;
 
+mod api_permissions {
+    pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
+    pub(crate) use rightkit_agent_server_stores::api_stores::strip_verbatim_prefix;
+}
 mod api {
     #[cfg(test)]
     pub(crate) use rightkit_agent_server_state::api::workspace_trust_key;

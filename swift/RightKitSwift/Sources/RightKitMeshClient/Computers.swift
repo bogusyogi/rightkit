@@ -200,6 +200,11 @@ public final class ComputerList<Client> {
         pairingError = nil
         do {
             let step = try await mesh.beginPairing(qr: trimmed)
+            guard case .checking = pairing else {
+                // Cancelled while the check ran: the late reply must not revive the pairing.
+                if step.joined { await reload() } else { await mesh.cancelPairing(id: step.id) }
+                return
+            }
             if step.joined {
                 pairing = .paired(name: step.hostName)
                 await reload()
@@ -207,6 +212,7 @@ public final class ComputerList<Client> {
                 pairing = .confirm(step)
             }
         } catch {
+            guard case .checking = pairing else { return }
             pairing = .idle
             pairingError = error.localizedDescription
         }

@@ -46,6 +46,8 @@ public struct ChatOutgoing: Identifiable {
     public let text: String
     public let date = Date.now
     public fileprivate(set) var state: Stage = .sending
+    /// The ids of my turns that already existed when this message was sent. Only a turn outside this set can settle it.
+    fileprivate(set) var known: Set<String> = []
 
     public var canRetry: Bool {
         if case .failed = state { return true }
@@ -165,12 +167,15 @@ public final class ChatThread {
     }
 
     private func settleOutgoing() {
-        let mine = Set(turns.filter(\.fromMe).map(\.text))
-        for item in outgoing where mine.contains(item.text) {
+        // An identical turn that was already here when the message was sent does not settle it.
+        func arrived(_ item: ChatOutgoing) -> Bool {
+            turns.contains { $0.fromMe && $0.text == item.text && !item.known.contains($0.id) }
+        }
+        for item in outgoing where arrived(item) {
             if case .done(let receipt) = item.state { receipts[item.text] = receipt }
         }
         outgoing.removeAll { item in
-            if case .done = item.state { return mine.contains(item.text) }
+            if case .done = item.state { return arrived(item) }
             return false
         }
     }
@@ -185,7 +190,7 @@ public final class ChatThread {
     public func send() async {
         let text = trimmed
         guard canSend else { return }
-        let item = ChatOutgoing(text: text)
+        let item = ChatOutgoing(text: text, known: Set(turns.filter(\.fromMe).map(\.id)))
         outgoing.append(item)
         draft = ""
         sends += 1
