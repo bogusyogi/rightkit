@@ -180,15 +180,20 @@ public final class VaultPhoneSync {
     /// Signs in and downloads while the person is still being verified, so that the pass after the unlock only has to
     /// open what came. It costs nothing when it fails. A lock drops it, so call it after `session.didBecomeActive()`.
     public func prepare() {
-        guard !signOutUnfinished, running == nil, let vaultURL, let stateURL,
-              let account = defaults.string(forKey: Self.accountKey),
-              let origin = defaults.string(forKey: Self.originKey),
-              let device = try? deviceKeys.loadDeviceState(account: account),
-              let fields = try? Self.json(Self.request(vaultURL: vaultURL, stateURL: stateURL, account: account,
-                                                       origin: origin, manual: false, device: device)) else { return }
-        let request = VaultOneUseRequest(fields)
+        guard !signOutUnfinished, running == nil, let request = earlyRequest() else { return }
         let library = self.library
         Task.detached(priority: .userInitiated) { try? request.use(library.preparePhoneSync) }
+    }
+
+    private func keepSigningSeed(of device: VaultPersistedDeviceState) {
+        guard (try? deviceKeys.loadSigningSeed(account: device.account)) != device.signSeed else { return }
+        try? deviceKeys.saveSigningSeed(account: device.account, signSeed: device.signSeed)
+    }
+
+    private func earlyRequest() -> VaultOneUseRequest? {
+        guard let vaultURL, let account = defaults.string(forKey: Self.accountKey),
+              let origin = defaults.string(forKey: Self.originKey) else { return nil }
+        return VaultEarlyRequest.make(vaultURL: vaultURL, account: account, origin: origin, deviceKeys: deviceKeys)
     }
 
     /// Runs a pass whenever another device changed something, until the task is cancelled, the vault locks or the server
@@ -243,13 +248,11 @@ public final class VaultPhoneSync {
     }
 
     private func startWaiting() -> Task<LiveAnswer, Never>? {
-        guard let vaultURL, let stateURL,
-              let account = defaults.string(forKey: Self.accountKey),
-              let origin = defaults.string(forKey: Self.originKey),
-              let device = try? deviceKeys.loadDeviceState(account: account),
-              let fields = try? Self.json(Self.request(vaultURL: vaultURL, stateURL: stateURL, account: account,
-                                                       origin: origin, manual: false, device: device)) else { return nil }
-        let request = VaultOneUseRequest(fields)
+        // The vault is open, so the whole state may be read for a device that has no seed apart yet.
+        if session.isUnlocked, let account = defaults.string(forKey: Self.accountKey),
+           (try? deviceKeys.loadSigningSeed(account: account)) == nil,
+           let device = try? deviceKeys.loadDeviceState(account: account) { keepSigningSeed(of: device) }
+        guard let request = earlyRequest() else { return nil }
         let library = self.library
         let mark = liveMark
         let started = signOuts
@@ -258,7 +261,7 @@ public final class VaultPhoneSync {
             // It blocks for as long as nothing changes, so it gets a thread that no other task waits for.
             return await withCheckedContinuation { done in
                 DispatchQueue.global(qos: .utility).async {
-                    // The request, with the device's keys in it, is gone before the wait.
+                    // The request, with the signing seed in it, is gone before the wait.
                     let wait = try? request.use { try library.phoneChange(requestJSON: $0, mark: mark) }
                     let reply = try? wait?()
                     let said = reply.flatMap { try? JSONDecoder().decode(LiveReply.self, from: $0) }
@@ -331,6 +334,8 @@ public final class VaultPhoneSync {
             guard let device = try deviceKeys.loadDeviceState(account: account) else {
                 throw ProviderError.needsApp(.notEnrolled)
             }
+            // Also for a device set up before the seed was kept apart.
+            keepSigningSeed(of: device)
             // Codes of a finished recovery are never sent again: the server no longer knows the old one.
             let finished = defaults.string(forKey: Self.recoveredKey) == account
             if finished { forgetRecoveryCodes(account: account) }

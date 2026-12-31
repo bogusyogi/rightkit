@@ -51,7 +51,11 @@ public final class VaultAutoFillSync: @unchecked Sendable {
     /// Starts the download. Call it as a request begins, before the person is verified.
     func prepare() {
         let task = Task.detached(priority: .userInitiated) { [self] in
-            guard let request = try? request(), !Task.isCancelled else { return }
+            // The person is not verified yet, so not `request()`: that one reads the seed that opens what comes down.
+            guard let address = VaultSyncAddress.read(shared), FileManager.default.fileExists(atPath: vaultURL.path),
+                  let request = VaultEarlyRequest.make(vaultURL: vaultURL, account: address.account,
+                                                       origin: address.origin, deviceKeys: deviceKeys),
+                  !Task.isCancelled else { return }
             try? request.use(library.preparePhoneSync)
         }
         lock.withLock { preparing = task }

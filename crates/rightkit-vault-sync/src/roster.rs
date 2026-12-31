@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use crate::codec::{ct_eq, hex_32, hex_vec, sha256, valid_name, Enc, Hash, ZERO_HASH};
 use crate::error::{Error, Result};
 use crate::hybrid::SUITE_HYBRID;
-use crate::identity::{verify, DeviceId, DeviceKeys};
+use crate::identity::{verify, DeviceId, DeviceSigner};
 
 /// Devices one account may hold, revoked ones not counted.
 pub const MAX_DEVICES: usize = 32;
@@ -97,7 +97,7 @@ pub struct RosterEntry {
 
 impl RosterEntry {
     /// The first entry of an account: `keys` enrolls itself.
-    pub fn bootstrap(account: &str, keys: &DeviceKeys) -> RosterEntry {
+    pub fn bootstrap(account: &str, keys: &DeviceSigner) -> RosterEntry {
         let mut entry = RosterEntry {
             suite: SUITE_HYBRID,
             account: account.to_string(),
@@ -156,12 +156,12 @@ impl RosterEntry {
     }
 
     /// Set the signer's signature. `keys` must be the signer's.
-    pub fn sign(&mut self, keys: &DeviceKeys) {
+    pub fn sign(&mut self, keys: &DeviceSigner) {
         self.signature = keys.sign(&self.signing_bytes());
     }
 
     /// Set the enrolled device's own signature. `keys` must be the enrolled device's.
-    pub fn countersign(&mut self, keys: &DeviceKeys) {
+    pub fn countersign(&mut self, keys: &DeviceSigner) {
         self.subject_signature = keys.sign(&self.signing_bytes());
     }
 

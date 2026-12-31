@@ -21,11 +21,11 @@ use rightkit_password_vault::{Vault, AGENT_COLLECTION};
 use rightkit_vault_sync::driver::unsent_in;
 use rightkit_vault_sync::header::Header;
 use rightkit_vault_sync::header_sync::{published, SignedHeader};
-use rightkit_vault_sync::mirror::{Door, Fail, Mirror};
+use rightkit_vault_sync::mirror::{Door, Fail, Mirror, ReadFrom};
 use rightkit_vault_sync::wire::base64_encode;
 use rightkit_vault_sync::{
-    header_body, recovery_device_keys, Config, DeviceKeys, HttpSyncServer, ServerTrouble,
-    SignInState, Snapshot, SyncClient, SyncServer,
+    header_body, recovery_device_keys, Config, DeviceKeys, DeviceSigner, HttpSyncServer,
+    ServerTrouble, SignInState, Snapshot, SyncClient, SyncServer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -84,7 +84,7 @@ pub struct Enrolment<'a> {
     pub snapshot_json: &'a str,
 }
 
-pub(crate) fn device_keys(seeds: &[u8; 64]) -> Result<DeviceKeys, Failure> {
+pub fn device_keys(seeds: &[u8; 64]) -> Result<DeviceKeys, Failure> {
     let (sign, enc) = seeds.split_at(32);
     let half = |bytes: &[u8]| {
         <[u8; 32]>::try_from(bytes)
@@ -301,7 +301,7 @@ impl Runner {
     }
 }
 
-/// Who runs a pass, and for which saved state [`read_ahead`] downloaded, if it did.
+/// Who runs a pass, and for which saved state [`Early`] downloaded, if it did.
 #[derive(Clone, Copy)]
 pub struct By {
     pub runner: Runner,
@@ -311,18 +311,25 @@ pub struct By {
 /// Which saved state something was read for.
 pub type StateMark = [u8; 32];
 
+fn state_unreadable() -> Failure {
+    Failure::new("vault_format", "the sync state is not readable")
+}
+
 /// The saved sync state. It holds no key, so it is read before the person is verified.
+fn state_bytes(state_path: &Path) -> Result<Vec<u8>, Failure> {
+    let small = std::fs::metadata(state_path).is_ok_and(|m| m.len() <= MAX_STATE_BYTES);
+    if !small {
+        return Err(state_unreadable());
+    }
+    std::fs::read(state_path).map_err(|_| state_unreadable())
+}
+
 fn load_state(
     state_path: &Path,
     account: &str,
     seeds: &[u8; 64],
 ) -> Result<(Mirror, StateMark), Failure> {
-    let unreadable = || Failure::new("vault_format", "the sync state is not readable");
-    let small = std::fs::metadata(state_path).is_ok_and(|m| m.len() <= MAX_STATE_BYTES);
-    if !small {
-        return Err(unreadable());
-    }
-    let bytes = std::fs::read(state_path).map_err(|_| unreadable())?;
+    let bytes = state_bytes(state_path)?;
     let mirror = Mirror::load(
         &bytes,
         STATE_FORMAT,
@@ -330,25 +337,39 @@ fn load_state(
         device_keys(seeds)?,
         Some(AGENT_COLLECTION),
     )
-    .map_err(|_| unreadable())?;
+    .map_err(|_| state_unreadable())?;
     Ok((mirror, Sha256::digest(&bytes).into()))
 }
 
-/// Signs in and asks for what the next pass reads, while the person is still being verified. `server` keeps the answers
-/// for the pass that follows on it; they are ciphertext, and that pass checks them. The mark goes to [`sync_by`]: they are
-/// for the state it names and no other.
-pub fn read_ahead(
-    state_path: &Path,
-    account: &str,
-    seeds: &[u8; 64],
-    server: &dyn SyncServer,
-) -> Result<StateMark, Failure> {
-    let (mirror, mark) = load_state(state_path, account, seeds)?;
-    mirror
-        .client()
-        .read_ahead(server)
-        .map_err(|_| Failure::new("offline", "the server did not answer"))?;
-    Ok(mark)
+/// What a download before the person is verified needs. It is made of the saved state and the signing seed alone: with the
+/// other seed, what comes down could be opened without the root key.
+pub struct Early {
+    from: ReadFrom,
+    mark: StateMark,
+}
+
+impl Early {
+    /// With who signs in, for [`server_for`].
+    pub fn of(
+        state_path: &Path,
+        account: &str,
+        sign_seed: &[u8; 32],
+    ) -> Result<(Early, DeviceSigner), Failure> {
+        let bytes = state_bytes(state_path)?;
+        let (from, signer) =
+            ReadFrom::of(&bytes, STATE_FORMAT, account, sign_seed).ok_or_else(state_unreadable)?;
+        let mark = Sha256::digest(&bytes).into();
+        Ok((Early { from, mark }, signer))
+    }
+
+    /// Asks for what the next pass reads. `server` keeps the answers for the pass that follows on it; they are ciphertext,
+    /// and that pass checks them. The mark goes to [`sync_by`]: they are for the state it names and no other.
+    pub fn read_ahead(&self, server: &dyn SyncServer) -> Result<StateMark, Failure> {
+        self.from
+            .read_ahead(server)
+            .map_err(|_| Failure::new("offline", "the server did not answer"))?;
+        Ok(self.mark)
+    }
 }
 
 /// [`sync_by`] for the app.
@@ -559,14 +580,14 @@ fn follow_header<D: Door>(
 pub fn server_for(
     origin: &str,
     account: &str,
-    seeds: &[u8; 64],
+    device: impl Into<DeviceSigner>,
 ) -> Result<HttpSyncServer, Failure> {
     let refused = || Failure::malformed("the sync server is not an https address");
     let host = origin
         .strip_prefix("https://")
         .map(|rest| rest.strip_suffix('/').unwrap_or(rest))
         .ok_or_else(refused)?;
-    HttpSyncServer::first_party_device(host, account, device_keys(seeds)?, Box::new(|| None))
+    HttpSyncServer::first_party_device(host, account, device, Box::new(|| None))
         .map_err(|_| refused())
 }
 

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_vault_provider::{ops, phone, signals, Failure};
 use rightkit_vault_sync::wire::base64_decode;
-use rightkit_vault_sync::{HttpSyncServer, Live, LiveWait, SyncServer};
+use rightkit_vault_sync::{DeviceId, HttpSyncServer, Live, LiveWait, SyncServer};
 use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -134,20 +134,42 @@ struct Sync {
     autofill: bool,
 }
 
-/// A server that has signed in and holds the answers of `rkvp_phone_prepare`. It keeps the device's keys, so it lives
-/// only until the pass it was made for, or this long.
+/// What signs in before the person is verified: the seed that opens things is refused here, not ignored.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Early {
+    state_path: String,
+    account: String,
+    origin: String,
+    sign_seed_b64: String,
+}
+
+impl Early {
+    fn read(raw: &str) -> Result<(phone::Early, HttpSyncServer, Early, DeviceId), Failure> {
+        let input: Early =
+            serde_json::from_str(raw).map_err(|_| Failure::malformed("early request"))?;
+        let refused = || Failure::malformed("signing seed");
+        let decoded = Zeroizing::new(base64_decode(&input.sign_seed_b64).ok_or_else(refused)?);
+        let seed = Zeroizing::new(<[u8; 32]>::try_from(decoded.as_slice()).map_err(|_| refused())?);
+        let (early, signer) =
+            phone::Early::of(Path::new(&input.state_path), &input.account, &seed)?;
+        let device = signer.id().clone();
+        let server = phone::server_for(&input.origin, &input.account, signer)?;
+        Ok((early, server, input, device))
+    }
+}
+
+/// A server that has signed in and holds the answers of `rkvp_phone_prepare`, which are sealed to a key that is not here.
+/// It lives only until the pass it was made for, or this long.
 struct Prepared {
     origin: String,
     account: String,
-    seeds: Zeroizing<[u8; 64]>,
+    device: DeviceId,
     server: HttpSyncServer,
     mark: phone::StateMark,
     until: Instant,
 }
 
-/// Both seeds are held, though only the signing one signs in: a device's id is derived from both public keys, so there are no
-/// `DeviceKeys` without the other. The same process reads both from the Keychain without a person's verification; the root
-/// key is not among them.
 const PREPARED_FOR: Duration = Duration::from_secs(30);
 static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
 /// Moves at every drop: a download under way then keeps nothing.
@@ -170,12 +192,13 @@ fn prepared() -> std::sync::MutexGuard<'static, Option<Prepared>> {
 
 /// Signs in at the sync server and downloads what is new, while the person is still being verified. Needs no root key and
 /// changes nothing on the device: the next `rkvp_phone_sync` of the same account uses it. Blocks like that call. A
-/// failure costs nothing but the time it would have saved. It keeps the device's keys for the pass that follows, for half
-/// a minute at most; NULL drops them now, as at a lock or when the person turns away, and ends the waits for changes.
+/// failure costs nothing but the time it would have saved. It keeps the answers and the signing key for the pass that
+/// follows, for half a minute at most; NULL drops them now, as at a lock or when the person turns away, and ends the waits for changes.
 ///
 /// # Safety
 ///
-/// `request_json` is NULL or a NUL-terminated UTF-8 string: the request of `rkvp_phone_sync`.
+/// `request_json` is NULL or a NUL-terminated UTF-8 string: `{state_path, account, origin, sign_seed_b64}`. A request with
+/// the device's other seed is refused.
 #[no_mangle]
 pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 {
     run(|| {
@@ -191,16 +214,8 @@ pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 
         let drops = DROPS.load(Ordering::SeqCst);
         // SAFETY: the caller promises a NUL-terminated string valid for the call.
         let raw = unsafe { text(request_json) }?;
-        let input: Sync =
-            serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
-        let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
-        let server = phone::server_for(&input.origin, &input.account, &device_seeds)?;
-        let mark = phone::read_ahead(
-            Path::new(&input.state_path),
-            &input.account,
-            &device_seeds,
-            &server,
-        )?;
+        let (early, server, input, device) = Early::read(raw)?;
+        let mark = early.read_ahead(&server)?;
         let mut prepared = self::prepared();
         if DROPS.load(Ordering::SeqCst) != drops {
             return Ok(());
@@ -208,7 +223,7 @@ pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 
         *prepared = Some(Prepared {
             origin: input.origin,
             account: input.account,
-            seeds: device_seeds,
+            device,
             server,
             mark,
             until: Instant::now() + PREPARED_FOR,
@@ -237,7 +252,7 @@ pub struct RkvpLive {
 ///
 /// # Safety
 ///
-/// `request_json` is a NUL-terminated UTF-8 string, the request of `rkvp_phone_sync`; `mark` is NULL or one too;
+/// `request_json` is a NUL-terminated UTF-8 string, the request of `rkvp_phone_prepare`; `mark` is NULL or one too;
 /// `out_live` points to writable memory for one pointer.
 #[no_mangle]
 pub unsafe extern "C" fn rkvp_phone_live_begin(
@@ -263,10 +278,8 @@ pub unsafe extern "C" fn rkvp_phone_live_begin(
             // SAFETY: as above.
             Some(unsafe { text(mark) }?)
         };
-        let input: Sync =
-            serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
-        let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
-        let wait: LiveWait = phone::server_for(&input.origin, &input.account, &device_seeds)?
+        let (_, server, ..) = Early::read(raw)?;
+        let wait: LiveWait = server
             .live_wait(mark)
             .ok_or_else(|| Failure::new("offline", "the server did not answer"))?;
         let handle = Box::into_raw(Box::new(Waiting { wait, stop })).cast::<RkvpLive>();
@@ -328,16 +341,17 @@ pub unsafe extern "C" fn rkvp_phone_sync(
         let input: Sync =
             serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
         let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
+        let keys = phone::device_keys(&device_seeds)?;
         let ready = prepared().take().filter(|p| {
             Instant::now() < p.until
                 && p.origin == input.origin
                 && p.account == input.account
-                && *p.seeds == *device_seeds
+                && p.device == *keys.id()
         });
         let (server, ahead) = match ready {
             Some(ready) => (ready.server, Some(ready.mark)),
             None => (
-                phone::server_for(&input.origin, &input.account, &device_seeds)?,
+                phone::server_for(&input.origin, &input.account, keys)?,
                 None,
             ),
         };

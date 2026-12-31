@@ -7,6 +7,7 @@
 - The live line (`SyncServer::live_wait`, `GET /v2/sync/live`): a device that is open is told at once when another one changed something, and runs a pass.
 - `SyncServer::forget_ahead`: a host whose saved state changed drops what was read ahead for the earlier one. A write drops it too.
 - A device takes up the counter of its own checkpoint when the server has one that it could not save.
+- `DeviceSigner`: what a device signs with, without the seed that opens wraps. A connection holds this and no longer `DeviceKeys`. `mirror::ReadFrom` tells from the saved state, with the signing seed alone, what to read ahead.
 
 ## 0.3.9
 

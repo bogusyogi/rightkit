@@ -44,35 +44,26 @@ impl core::fmt::Display for DeviceId {
     }
 }
 
-/// The keys of one device. The secrets never leave it and are zeroed on drop.
-pub struct DeviceKeys {
+/// What a device signs with, and its public keys. It opens nothing: a connection holds this and not [`DeviceKeys`].
+pub struct DeviceSigner {
     signing: SigningKey,
-    enc_seed: Zeroizing<[u8; 32]>,
     sign_key: [u8; 32],
     enc_key: KemKey,
     id: DeviceId,
 }
 
-impl DeviceKeys {
-    pub fn generate() -> Result<DeviceKeys> {
-        let sign_seed = Zeroizing::new(random_array::<32>()?);
-        let enc_seed = Zeroizing::new(random_array::<32>()?);
-        DeviceKeys::from_seeds(&sign_seed, &enc_seed)
-    }
-
-    /// For a host that keeps the seeds in the OS credential store.
-    pub fn from_seeds(sign_seed: &[u8; 32], enc_seed: &[u8; 32]) -> Result<DeviceKeys> {
+impl DeviceSigner {
+    /// From the signing seed and the public half of the other key, as the roster has it.
+    pub fn from_seed(sign_seed: &[u8; 32], enc_key: KemKey) -> DeviceSigner {
         let signing = SigningKey::from_bytes(sign_seed);
         let sign_key = signing.verifying_key().to_bytes();
-        let enc_key = hybrid::public_of(enc_seed)?;
         let id = DeviceId::derive(&sign_key, &enc_key);
-        Ok(DeviceKeys {
+        DeviceSigner {
             signing,
-            enc_seed: Zeroizing::new(*enc_seed),
             sign_key,
             enc_key,
             id,
-        })
+        }
     }
 
     pub fn id(&self) -> &DeviceId {
@@ -89,6 +80,49 @@ impl DeviceKeys {
 
     pub fn sign(&self, message: &[u8]) -> Vec<u8> {
         self.signing.sign(message).to_bytes().to_vec()
+    }
+}
+
+impl core::fmt::Debug for DeviceSigner {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "DeviceSigner({})", self.id)
+    }
+}
+
+/// The keys of one device. The secrets never leave it and are zeroed on drop.
+pub struct DeviceKeys {
+    signer: DeviceSigner,
+    enc_seed: Zeroizing<[u8; 32]>,
+}
+
+impl core::ops::Deref for DeviceKeys {
+    type Target = DeviceSigner;
+
+    fn deref(&self) -> &DeviceSigner {
+        &self.signer
+    }
+}
+
+/// The seed that opens wraps is zeroed here.
+impl From<DeviceKeys> for DeviceSigner {
+    fn from(keys: DeviceKeys) -> DeviceSigner {
+        keys.signer
+    }
+}
+
+impl DeviceKeys {
+    pub fn generate() -> Result<DeviceKeys> {
+        let sign_seed = Zeroizing::new(random_array::<32>()?);
+        let enc_seed = Zeroizing::new(random_array::<32>()?);
+        DeviceKeys::from_seeds(&sign_seed, &enc_seed)
+    }
+
+    /// For a host that keeps the seeds in the OS credential store.
+    pub fn from_seeds(sign_seed: &[u8; 32], enc_seed: &[u8; 32]) -> Result<DeviceKeys> {
+        Ok(DeviceKeys {
+            signer: DeviceSigner::from_seed(sign_seed, hybrid::public_of(enc_seed)?),
+            enc_seed: Zeroizing::new(*enc_seed),
+        })
     }
 
     /// Open a wrap sealed to this device's X-Wing key.

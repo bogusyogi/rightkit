@@ -2120,8 +2120,18 @@ private final class InMemoryDeviceKeyStore: VaultDeviceKeyPersistence, @unchecke
         states[state.account] = state
     }
 
+    private var signing: [String: Data] = [:]
+    /// Every read of the whole state, and with it of the seed that opens things.
+    private(set) var fullReads = 0
+    var refuseFullReads = false
+
+    func loadSigningSeed(account: String) throws -> Data? { signing[account] }
+    func saveSigningSeed(account: String, signSeed: Data) throws { signing[account] = signSeed }
+
     func loadDeviceState(account: String) throws -> VaultPersistedDeviceState? {
-        states[account]
+        fullReads += 1
+        if refuseFullReads { throw ProviderError.unavailable }
+        return states[account]
     }
 
     func updateSyncSnapshot(account: String, snapshotJSON: String) throws {
@@ -2140,6 +2150,7 @@ private final class InMemoryDeviceKeyStore: VaultDeviceKeyPersistence, @unchecke
     func clearDeviceState(account: String) throws {
         if failClear { throw ProviderError.unavailable }
         states.removeValue(forKey: account)
+        signing.removeValue(forKey: account)
     }
 }
 
@@ -3865,6 +3876,7 @@ final class VaultAutoFillSyncTests: XCTestCase {
         try devices.saveDeviceState(VaultPersistedDeviceState(
             account: "acct_made_up", deviceID: "", rootDevice: "", signSeed: Data(repeating: 1, count: 32),
             encSeed: Data(repeating: 2, count: 32), syncSnapshotJSON: ""))
+        try devices.saveSigningSeed(account: "acct_made_up", signSeed: Data(repeating: 1, count: 32))
         let sync = VaultAutoFillSync(library: library, vaultURL: url, deviceKeys: devices, shared: shared)
         let backend = VaultCopyBackend(library: library, vaultURL: url, rootKeys: keys, writes: true, sync: sync)
         let controller = SyncingController()
@@ -3921,12 +3933,14 @@ final class VaultAutoFillSyncTests: XCTestCase {
         VaultSyncAddress.remove(shared)
         controller.prepareCredentialList(for: site)
         await eventually { controller.lists.count == 1 }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(library.prepared.isEmpty)
         VaultSyncAddress(account: "acct_made_up", origin: "https://sync.example").write(shared)
         try devices.updateSyncSnapshot(account: "acct_made_up", snapshotJSON: "{}")
         controller.prepareCredentialList(for: site)
         await eventually { controller.lists.count == 2 }
         try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertTrue(library.syncRequests.isEmpty && library.prepared.isEmpty)
+        XCTAssertTrue(library.syncRequests.isEmpty)
     }
 
     private func coordinator(_ store: KeptIdentityStore) -> IdentitySyncCoordinator {
@@ -3983,6 +3997,16 @@ final class VaultAutoFillSyncTests: XCTestCase {
         let (kept, saves) = await (store.kept, store.saves)
         XCTAssertEqual(saves, 1)
         XCTAssertTrue(kept.isEmpty)
+    }
+
+    func testTheDownloadBeforeFaceIDReadsOnlyTheSigningSeed() async throws {
+        let (controller, _) = try open()
+        devices.refuseFullReads = true
+        library.listing = listing(["old"])
+        controller.prepareCredentialList(for: site)
+        await eventually { library.prepared.count == 1 }
+        let asked = try XCTUnwrap(try JSONSerialization.jsonObject(with: library.prepared[0]) as? [String: Any])
+        XCTAssertEqual(Set(asked.keys), ["state_path", "account", "origin", "sign_seed_b64"])
     }
 
     func testACancelledRequestDropsWhatWasDownloadedForIt() throws {

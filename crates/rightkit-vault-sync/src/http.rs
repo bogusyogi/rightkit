@@ -22,7 +22,7 @@ use rightkit_http::{
 };
 use zeroize::Zeroizing;
 
-use crate::identity::DeviceKeys;
+use crate::identity::DeviceSigner;
 use crate::session::sign_in;
 use crate::transport::{FileStore, Live, LiveWait, RefusalCode, Route, StoredFile, TransportError};
 use crate::wire::{millis, Answer, Carrier, WireServer, MAX_ANSWER_BYTES};
@@ -66,7 +66,7 @@ pub(crate) struct DeviceSession {
     base: String,
     audience: String,
     account: String,
-    keys: DeviceKeys,
+    keys: DeviceSigner,
     stored: TokenSource,
     // The token, or `None` after a refusal, and when to ask again.
     kept: Mutex<Option<(Option<Zeroizing<String>>, Instant)>>,
@@ -78,7 +78,7 @@ impl DeviceSession {
     pub(crate) fn first_party(
         host: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<Self, TransportError> {
         let host = checked_host(host)?;
@@ -91,7 +91,7 @@ impl DeviceSession {
             base: base.clone(),
             audience: base,
             account: account.to_string(),
-            keys,
+            keys: keys.into(),
             stored,
             kept: Mutex::new(None),
             trouble: Mutex::new(None),
@@ -103,7 +103,7 @@ impl DeviceSession {
         base_url: &str,
         audience: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<Self, TransportError> {
         let base = checked_base_url(base_url)?;
@@ -118,7 +118,7 @@ impl DeviceSession {
             base,
             audience: aud,
             account: account.to_string(),
-            keys,
+            keys: keys.into(),
             stored,
             kept: Mutex::new(None),
             trouble: Mutex::new(None),
@@ -385,7 +385,7 @@ impl HttpSyncServer {
     pub fn first_party_device(
         host: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<HttpSyncServer, TransportError> {
         let session = DeviceSession::first_party(host, account, keys, stored)?;
@@ -400,7 +400,7 @@ impl HttpSyncServer {
         base_url: &str,
         audience: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<HttpSyncServer, TransportError> {
         let session =

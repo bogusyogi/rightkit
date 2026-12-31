@@ -421,6 +421,26 @@ fn a_recovered_phone_gets_the_vault_and_its_saves_reach_the_desktop() -> R {
     Ok(())
 }
 
+/// With the signing seed and nothing else of the device.
+fn early(phone: &Phone, account: &str) -> R<Early> {
+    let sign_seed: [u8; 32] = phone.seeds[..32].try_into()?;
+    let (early, signer) = Early::of(&phone.state, account, &sign_seed)?;
+    assert_eq!(signer.id(), device_keys(&phone.seeds)?.id());
+    Ok(early)
+}
+
+#[test]
+fn the_early_download_needs_the_signing_seed_of_a_device_on_the_list() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    run(&phone, &server, &desktop.account, &root, codes())?;
+    early(&phone, &desktop.account)?.read_ahead(&server)?;
+    assert!(Early::of(&phone.state, &desktop.account, &[9; 32]).is_err());
+    assert!(Early::of(&phone.state, "another-account", &[3; 32]).is_err());
+    Ok(())
+}
+
 #[test]
 fn what_was_read_for_an_earlier_state_is_not_used() -> R {
     let server = MemServer::default();
@@ -446,12 +466,12 @@ fn what_was_read_for_an_earlier_state_is_not_used() -> R {
             &server,
         )
     };
-    let mark = read_ahead(&phone.state, &desktop.account, &phone.seeds, &server)?;
+    let mark = early(&phone, &desktop.account)?.read_ahead(&server)?;
     let before = held(&server.0).forgot;
     again(mark)?;
     assert_eq!(held(&server.0).forgot, before, "the state it was read for");
 
-    let mark = read_ahead(&phone.state, &desktop.account, &phone.seeds, &server)?;
+    let mark = early(&phone, &desktop.account)?.read_ahead(&server)?;
     let mut vault = open(&phone, &root)?;
     save(&mut vault, "saved meanwhile", "https://example.com")?;
     drop(vault);

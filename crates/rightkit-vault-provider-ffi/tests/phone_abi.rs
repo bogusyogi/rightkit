@@ -139,6 +139,14 @@ fn a_signal_that_is_not_one_is_refused() -> TestResult {
 fn a_drop_needs_no_request_and_a_wait_with_a_bad_one_is_refused() -> TestResult {
     // SAFETY: NULL is the call that drops what is held.
     assert_eq!(unsafe { rkvp_phone_prepare(std::ptr::null()) }, OK);
+    // The seed that opens things does not come before the person is verified.
+    let early = json!({
+        "state_path": "nowhere", "account": "a", "origin": "https://sync.example",
+        "sign_seed_b64": base64_encode(&[1; 32]), "enc_seed_b64": base64_encode(&[2; 32]),
+    });
+    let early = CString::new(early.to_string())?;
+    // SAFETY: a NUL-terminated string.
+    assert_eq!(unsafe { rkvp_phone_prepare(early.as_ptr()) }, INVALID);
     let request = CString::new("{}")?;
     let mut live = std::ptr::null_mut();
     // SAFETY: a NUL-terminated string, no mark and a writable pointer.
