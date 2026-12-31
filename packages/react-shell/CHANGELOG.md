@@ -1,5 +1,6 @@
 # Changelog
 ## 0.9.9
+- Changed: the title bar is 40px high, was 52px (`--rk-titlebar-height`, also in the desk layout, whose tabs keep the usual 8px above them). An app that sets the variable to 52px or draws 52px itself should drop that; on macOS move the traffic lights up with it, to an inset of about 16.75.
 - Added: class `rk-clear-caption` for an app's own full-window layer, which covered minimise, maximise and close (Windows, Linux).
 - Fixed: a refused minimise, maximise or close was lost. It is now a console error, or goes to the window adapter's `onRefused`.
 - Added: the maximize button shows the restore icon while the window is maximized, when the window adapter has `isMaximized` (`@rightkit/tauri-shell` 0.1.9 on rightkit-tauri-shell 0.10.10). `maximized` still decides when passed.

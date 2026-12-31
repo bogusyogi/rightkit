@@ -123,7 +123,7 @@ The default titlebar is sized by tokens, so an app can reproduce its own titleba
 
 | Token | Default | Controls |
 |---|---|---|
-| `--rk-titlebar-height` | `52px` | Bar height |
+| `--rk-titlebar-height` | `40px` | Bar height, one for every app. macOS: centre the traffic lights in it; the inset is about 16.75 for 40px (calculated from a measured bar, check it in your app) |
 | `--rk-sidebar-width` | `220px` | Start-cluster width over the sidebar column |
 | `--rk-titlebar-start-pad` | `16px` | Left padding of the start cluster |
 | `--rk-titlebar-side-pad-end` | `14px` | Right padding of the start cluster |

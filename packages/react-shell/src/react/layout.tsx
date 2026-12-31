@@ -718,7 +718,7 @@ export interface AppShellProps {
   statusFooter?: ReactNode;
   /**
    * Layout family. `"classic"` (default) is the 0.8 frame. `"desk"` is the suite desktop layout (Pulse/Prana, CodeRight):
-   * a 52px title bar, the app's identity at the top of the sidebar ({@link AppShellProps.sidebarHeader}), and the plane as
+   * a 40px title bar, the app's identity at the top of the sidebar ({@link AppShellProps.sidebarHeader}), and the plane as
    * an inset sheet with an outline that the selected row and the fused page tab join.
    */
   variant?: "classic" | "desk";

@@ -140,3 +140,9 @@ test("every focus ring takes the one shared width and the theme's colour", () =>
   for (const ring of rings) assert.match(ring, /var\(--rk-focus-width, 1px\)/, ring);
   assert.ok(declarations(read("shell.css")).includes("| :root | --rk-focus-width: 1px"));
 });
+
+// One title bar height in every app, 40px (31 December 2026).
+test("the title bar is 40px in every layout", () => {
+  const heights = declarations(read("shell.css")).filter((d) => d.includes("| --rk-titlebar-height:"));
+  assert.deepEqual(heights, ["| :root | --rk-titlebar-height: 40px"]);
+});
