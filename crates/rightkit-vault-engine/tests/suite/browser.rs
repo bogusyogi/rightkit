@@ -647,6 +647,112 @@ fn an_offer_is_one_browsers_new_only_creates_and_a_lock_drops_offers() {
 }
 
 #[test]
+fn an_update_changes_only_the_login_it_showed() {
+    let (browser, id) = browser("shown");
+    let extension = Extension::new(14);
+    let Some(extension) = extension else { return };
+    browser.pair(&extension);
+    browser.open(&extension);
+    let login = json!({ "origin": PAGE, "username": "u", "password": "new-made-up" });
+    let shown = browser.signed(&extension, "popup.offer", login.clone());
+    assert_eq!(
+        shown.pointer("/result/kind"),
+        Some(&json!("update")),
+        "{shown}"
+    );
+    assert_eq!(shown.pointer("/result/id"), Some(&json!(id)), "{shown}");
+
+    // The shown login goes to the trash and another takes its user name.
+    let collection = window(&browser.commands, "vault.collections", json!({}))
+        .pointer("/collections/0/id")
+        .cloned();
+    window(&browser.commands, "vault.trash", json!({ "id": id }));
+    let other = window(
+        &browser.commands,
+        "vault.save",
+        json!({ "collection": collection, "kind": "login", "title": "Other", "username": "u",
+            "origins": [PAGE], "secrets": { "password": "other-made-up" } }),
+    )
+    .get("id")
+    .cloned();
+    let named = json!({ "offer": shown.pointer("/result/offer"), "id": id });
+    for more in [json!({}), named] {
+        let mut params = login.clone();
+        if let (Some(map), Some(more)) = (params.as_object_mut(), more.as_object()) {
+            map.extend(more.clone());
+            map.insert("token".into(), browser.click(&extension, "popup", PAGE));
+        }
+        let kept = browser.signed(&extension, "popup.keep", params);
+        assert_eq!(
+            kept.pointer("/error/code"),
+            Some(&json!("conflict")),
+            "{kept}"
+        );
+    }
+    let kept = window(
+        &browser.commands,
+        "vault.reveal",
+        json!({ "id": other, "field": "password" }),
+    );
+    assert_eq!(kept.get("value"), Some(&json!("other-made-up")));
+}
+
+#[test]
+fn a_popup_lock_and_an_unpair_drop_the_browsers_offers() {
+    let (browser, id) = browser("dropped");
+    let extension = Extension::new(15);
+    let Some(extension) = extension else { return };
+    browser.pair(&extension);
+    browser.open(&extension);
+    let login = json!({ "origin": PAGE, "username": "", "password": "new-made-up" });
+    let offer = || {
+        browser
+            .signed(&extension, "popup.offer", login.clone())
+            .pointer("/result/offer")
+            .cloned()
+    };
+    let pick = |number: Option<Value>| {
+        let mut params = login.clone();
+        if let Some(map) = params.as_object_mut() {
+            map.insert("offer".into(), number.unwrap_or_default());
+            map.insert("id".into(), json!(id));
+            map.insert("token".into(), browser.click(&extension, "popup", PAGE));
+        }
+        browser.signed(&extension, "popup.keep", params)
+    };
+    let reopen = || {
+        *extension.session.borrow_mut() = None;
+        browser.open(&extension);
+    };
+
+    let number = offer();
+    let locked = browser.signed(&extension, "popup.lock", json!({}));
+    assert_eq!(locked.get("ok"), Some(&json!(true)), "{locked}");
+    reopen();
+    let stale = pick(number);
+    assert_eq!(
+        stale.pointer("/error/code"),
+        Some(&json!("not_offered")),
+        "{stale}"
+    );
+
+    let number = offer();
+    let unpaired = browser.pairing.call(
+        "vault.browser.unpair",
+        &json!({ "key": extension.public() }),
+    );
+    assert!(unpaired.is_ok());
+    browser.pair(&extension);
+    reopen();
+    let stale = pick(number);
+    assert_eq!(
+        stale.pointer("/error/code"),
+        Some(&json!("not_offered")),
+        "{stale}"
+    );
+}
+
+#[test]
 fn the_popup_passes_only_what_it_names_and_nothing_while_an_agent_works() {
     let (browser, id) = browser("rules");
     let extension = Extension::new(10);

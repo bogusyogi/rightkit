@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-engine"
-version = "0.8.4"
+version = "0.8.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent."

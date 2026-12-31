@@ -147,11 +147,11 @@ impl Core {
     }
 
     /// The capture an answer was about is dropped, unless the person can try again. A newer one stays.
-    fn settle(&self, tab: &JsValue, id: Option<u64>, answered: &Res<()>) {
+    fn settle(&self, tab: &JsValue, id: Option<u64>, answered: &Res<()>, keeps: fn(&str) -> bool) {
         let again = answered
             .as_ref()
             .err()
-            .is_some_and(|fail| holds::keeps_after(fail.code()));
+            .is_some_and(|fail| keeps(fail.code()));
         if !again && self.answers(tab, id).is_ok() {
             self.drop_pending(tab);
         }
@@ -458,7 +458,7 @@ impl Bg {
             self.host_call("capture", params).await.map(drop)
         }
         .await;
-        self.core.settle(tab, id, &saved);
+        self.core.settle(tab, id, &saved, holds::keeps_after_queue);
         saved
     }
 
@@ -495,16 +495,22 @@ impl Bg {
                     if let Some((id, offer)) = chosen {
                         keep.insert("id".into(), json!(id));
                         keep.insert("offer".into(), json!(offer.offer));
-                    } else if held.offer.as_ref().is_some_and(|offer| offer.kind == "new") {
-                        // Drawn as "save new": the app must not update anything for it.
-                        keep.insert("new".into(), true.into());
+                    } else if let Some(offer) = held.offer.as_ref() {
+                        if offer.kind == "new" {
+                            // Drawn as "save new": the app must not update anything for it.
+                            keep.insert("new".into(), true.into());
+                        } else if let Some(shown) = &offer.id {
+                            // Drawn as "update": no other login than the one shown.
+                            keep.insert("id".into(), json!(shown));
+                            keep.insert("offer".into(), json!(offer.offer));
+                        }
                     }
                 }
                 self.host_call("popup.keep", keep).await.map(drop)
             }
         }
         .await;
-        self.core.settle(tab, id, &answered);
+        self.core.settle(tab, id, &answered, holds::keeps_after);
         answered
     }
 
@@ -536,7 +542,7 @@ impl Bg {
             number,
             Captured {
                 id,
-                origin: origin.clone(),
+                origin,
                 username: capture.username,
                 password: capture.password,
                 at: now(),
@@ -547,12 +553,7 @@ impl Bg {
         let core = self.core.clone();
         let tab_again = tab.clone();
         let expire = Closure::once_into_js(move || {
-            let gone = core
-                .shared
-                .borrow_mut()
-                .pending
-                .get(number, now(), &origin)
-                .is_none();
+            let gone = core.shared.borrow_mut().pending.expire(number, id, now());
             if gone {
                 core.clear_badge(&tab_again);
             }
@@ -574,8 +575,7 @@ impl Bg {
             return Err("bad_message".into());
         }
         let tab = get(&get(sender, "tab"), "id");
-        // A page script that cannot tell says nothing, and counts as touched.
-        let activated = message.get("activated").and_then(Value::as_bool) != Some(false);
+        let activated = holds::by_the_person(message);
         if self.core.mode().offers {
             return self.offer(tab, origin, capture, activated).await;
         }

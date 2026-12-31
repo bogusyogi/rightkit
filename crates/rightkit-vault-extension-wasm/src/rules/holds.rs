@@ -79,6 +79,9 @@ pub struct Offer {
     /// The logins the person may pick, where the app could not tell which is meant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<Candidate>,
+    /// The login a plain update showed, sent back so that no other is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// One login of an offer: nothing secret, and any other member of the app's answer is dropped.
@@ -119,6 +122,10 @@ impl Offer {
             title: text("title"),
             offer: verdict.get("offer").and_then(Value::as_u64),
             candidates,
+            id: verdict
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             kind,
         })
     }
@@ -157,7 +164,22 @@ pub fn keeps_after(code: &str) -> bool {
             | "timeout"
             | "host_unavailable"
             | "engine_unavailable"
+            // What the app could not do for its own reason: a key store that did not answer, no collection yet.
+            | "internal"
     )
+}
+
+/// The same for a sign-in sent to the app's queue, where a second send queues a second copy: it is kept only where
+/// the first certainly queued nothing.
+pub fn keeps_after_queue(code: &str) -> bool {
+    matches!(code, "offer_replaced" | "internal")
+}
+
+/// Whether the person had a part in a submit the page agent reported: their click or key just before it, or their own
+/// typing in the form. A page script that says neither cannot tell, and counts as the person's.
+pub fn by_the_person(message: &Value) -> bool {
+    message.get("activated").and_then(Value::as_bool) != Some(false)
+        || message.get("typed").and_then(Value::as_bool) == Some(true)
 }
 
 #[derive(Default)]
@@ -182,6 +204,18 @@ impl PendingStore {
 
     pub fn drop_tab(&mut self, tab: i64) -> bool {
         self.by_tab.remove(tab).is_some()
+    }
+
+    /// The timer of capture `id` fired. It ends that capture alone, once its time is up; `true` where the tab then
+    /// holds nothing.
+    pub fn expire(&mut self, tab: i64, id: Option<u64>, now: f64) -> bool {
+        match self.by_tab.get(tab) {
+            None => true,
+            Some(held) if held.id == id && !live(held.at, PENDING_TTL_MS, now) => {
+                self.by_tab.remove(tab).is_some()
+            }
+            Some(_) => false,
+        }
     }
 
     /// Whether an answer naming `id` is about the capture the tab holds. No id names none, and a tab that holds

@@ -136,10 +136,13 @@ pub fn binding_for(form: &PageForm, target: &FillTarget) -> FormBinding {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Login {
     pub form_id: String,
+    /// Where the form sends, for [`same_step`]; the page is told nothing of it.
+    #[serde(skip)]
+    pub form_action: Option<String>,
     pub password_key: String,
     pub username_key: Option<String>,
 }
@@ -213,6 +216,7 @@ pub fn choose_login(page: &PageReport, target: &FillTarget) -> Result<Login, &'s
         };
         return Ok(Login {
             form_id: form.form_id.clone(),
+            form_action: form.form_action.clone(),
             password_key: only.key.clone(),
             username_key: username_key_on_page(page, &form.form_id, &only.key),
         });
@@ -249,11 +253,11 @@ pub fn choose_fill(
     }
 }
 
-/// What was chosen before the host was asked must still be what is chosen after: a user name step is the same field of the
-/// same form going to the same place, and neither kind turns into the other.
+/// What was chosen before the host was asked must still be what is chosen after: the same fields of the same form going
+/// to the same place, and neither kind turns into the other.
 pub fn same_step(before: &Chosen, after: &Chosen) -> Result<(), &'static str> {
     match (before, after) {
-        (Chosen::Password(_), Chosen::Password(_)) => Ok(()),
+        (Chosen::Password(before), Chosen::Password(after)) if before == after => Ok(()),
         (Chosen::UserName(before), Chosen::UserName(after)) if before == after => Ok(()),
         _ => Err("binding_changed"),
     }
@@ -277,6 +281,10 @@ fn choose_user_step(
     if password_in_reach || asks_for_a_code {
         return Err("no_login_form");
     }
+    // The page's own address counts too: outside a form it is all there is. A page that does not say is not offered.
+    let Some(address) = raw.get("address").and_then(Value::as_str).and_then(judged) else {
+        return Err("no_login_form");
+    };
     let mut found = None;
     for form in &page.forms {
         // A second field to type into makes it a sign-up, a contact form or something not understood.
@@ -284,7 +292,7 @@ fn choose_user_step(
         let [only] = targets.as_slice() else {
             continue;
         };
-        if !names_the_user(only, form, raw) {
+        if !names_the_user(only, form, raw, &address) {
             continue;
         }
         guard_form(
@@ -385,12 +393,44 @@ fn has_token(field: &Field, token: &str) -> bool {
         .any(|t| t == token)
 }
 
-/// Whether the path, query or fragment of an address is one of [`NOT_A_SIGN_IN`]. A query value that is an address
-/// itself says where the person goes after the sign-in, and nothing about this page.
+/// The longest address that is judged. A longer one names no user name step.
+const MAX_ADDRESS_BYTES: usize = 8192;
+/// Query names, squeezed, that say where the person goes after the sign-in.
+const RETURN_PARAMETERS: [&str; 17] = [
+    "continue",
+    "return",
+    "returnto",
+    "returnurl",
+    "redirect",
+    "redirecturl",
+    "redirecturi",
+    "redirectto",
+    "next",
+    "followup",
+    "goto",
+    "dest",
+    "destination",
+    "url",
+    "target",
+    "service",
+    "relaystate",
+];
+
+fn judged(address: &str) -> Option<url::Url> {
+    (address.len() <= MAX_ADDRESS_BYTES)
+        .then(|| url::Url::parse(address).ok())
+        .flatten()
+}
+
+/// Whether the path, query or fragment of an address is one of [`NOT_A_SIGN_IN`]. The value of a return parameter that
+/// is an address or a path says where the person goes after the sign-in, and nothing about this page.
 fn is_other_business(address: &url::Url) -> bool {
     let query: String = address
         .query_pairs()
-        .filter(|(_, value)| !value.starts_with('/') && !value.contains("://"))
+        .filter(|(name, value)| {
+            let returns = RETURN_PARAMETERS.contains(&squeezed(name).as_str());
+            !(returns && (value.starts_with('/') || value.contains("://")))
+        })
         .map(|(name, value)| format!("{name}={value}&"))
         .collect();
     let rest = squeezed(&format!(
@@ -403,7 +443,7 @@ fn is_other_business(address: &url::Url) -> bool {
 
 /// `autocomplete="username"`; `autocomplete="email"` in a form that sends to a sign-in address; or, with a submit
 /// control, a name that can mean nothing else. Only the first counts outside a form.
-fn names_the_user(field: &Field, form: &PageForm, raw: &Value) -> bool {
+fn names_the_user(field: &Field, form: &PageForm, raw: &Value, address: &url::Url) -> bool {
     let kind = field.kind.to_lowercase();
     // A text area or a list to choose from makes it a comment or contact form.
     if !matches!(kind.as_str(), "" | "text" | "email" | "tel")
@@ -423,13 +463,12 @@ fn names_the_user(field: &Field, form: &PageForm, raw: &Value) -> bool {
     {
         return false;
     }
-    // The page's own address counts too: outside a form it is all there is. A page that does not say is not offered.
-    let parsed = |address: &str| url::Url::parse(address).ok();
-    let Some(address) = raw.get("address").and_then(Value::as_str).and_then(parsed) else {
-        return false;
+    // An address too long to judge says nothing good.
+    let action = match form.form_action.as_deref() {
+        Some(action) if action.len() > MAX_ADDRESS_BYTES => return false,
+        action => action.and_then(judged),
     };
-    let action = form.form_action.as_deref().and_then(parsed);
-    if is_other_business(&address) || action.as_ref().is_some_and(is_other_business) {
+    if is_other_business(address) || action.as_ref().is_some_and(is_other_business) {
         return false;
     }
     if has_token(field, "username") {

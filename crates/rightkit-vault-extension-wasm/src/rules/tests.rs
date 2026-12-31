@@ -261,6 +261,7 @@ fn an_offer_with_candidates_holds_no_secret_and_each_choice_names_its_login() {
         title: String::new(),
         offer: None,
         candidates: Vec::new(),
+        id: None,
     });
     assert_eq!(offer.offer, Some(7));
     assert!(offer.names("a") && !offer.names("b"));
@@ -319,6 +320,119 @@ fn an_answer_names_the_capture_held_and_some_refusals_keep_it() {
         assert!(holds::keeps_after(code), "{code}");
     }
     assert!(!holds::keeps_after("nothing_to_save") && !holds::keeps_after("locked"));
+}
+
+#[test]
+fn a_timer_ends_only_its_own_capture_and_a_queued_one_is_not_sent_twice() {
+    let capture = |id: u64, origin: &str, at: f64| holds::Captured {
+        origin: origin.to_string(),
+        username: "sam".to_string(),
+        password: "made-up".to_string(),
+        at,
+        offer: None,
+        id: Some(id),
+    };
+    let mut pending = holds::PendingStore::default();
+    pending.set(1, capture(1, "https://one.example", 0.0));
+    pending.set(1, capture(2, "https://two.example", 100.0));
+    let ttl = holds::PENDING_TTL_MS;
+    assert!(!pending.expire(1, Some(1), ttl));
+    assert_eq!(pending.size(), 1);
+    assert!(!pending.expire(1, Some(2), ttl));
+    assert!(pending.expire(1, Some(2), ttl + 100.0));
+    assert_eq!(pending.size(), 0);
+    assert!(pending.expire(1, Some(1), ttl));
+
+    for code in ["timeout", "engine_unavailable", "host_unavailable"] {
+        assert!(!holds::keeps_after_queue(code), "{code}");
+    }
+    assert!(holds::keeps_after_queue("offer_replaced") && holds::keeps_after("internal"));
+
+    assert!(holds::by_the_person(&json!({})));
+    assert!(holds::by_the_person(&json!({ "activated": true })));
+    assert!(holds::by_the_person(
+        &json!({ "activated": false, "typed": true })
+    ));
+    assert!(!holds::by_the_person(
+        &json!({ "activated": false, "typed": false })
+    ));
+    let update = holds::Offer::read(&json!({ "kind": "update", "offer": 3, "id": "a" }));
+    assert_eq!(update.and_then(|o| o.id), Some("a".to_string()));
+}
+
+#[test]
+fn a_name_step_write_names_the_password_fields_it_was_judged_with() {
+    let hidden = with(
+        raw_field("p", "password", "current-password"),
+        "/facts/display",
+        "none",
+    );
+    let raw = step_page(
+        &format!("{SITE}/in"),
+        true,
+        vec![named("u", "text", "username", "username"), hidden],
+    );
+    let Ok(login::Chosen::UserName(step)) = chosen(&raw) else {
+        unreachable!("a name step")
+    };
+    let write = page::user_name_write(&step, &raw, SITE, "sam");
+    assert!(write.pointer("/expect/passwords/p").is_some(), "{write}");
+    assert!(write.pointer("/expect/passwords/u").is_none(), "{write}");
+}
+
+#[test]
+fn only_a_return_address_in_the_query_is_left_out_of_the_judgement() {
+    let at = |path: &str| {
+        let raw = step_page(
+            &format!("{SITE}/in"),
+            true,
+            vec![named("u", "text", "username", "username")],
+        );
+        chosen(&member(
+            raw,
+            "address",
+            Some(json!(format!("{SITE}{path}"))),
+        ))
+    };
+    for path in [
+        "/login?continue=%2Fsignup",
+        "/login?ReturnUrl=%2Fforgot",
+        "/login?RelayState=https%3A%2F%2Fsite.example%2Fregister",
+        "/login?redirect_uri=%2Fcontact",
+    ] {
+        assert!(at(path).is_ok(), "{path}");
+    }
+    for path in [
+        "/help?form=/contact",
+        "/help?page=https://site.example/signup",
+    ] {
+        assert!(at(path).is_err(), "{path}");
+    }
+    let long = format!("/login?state={}", "a".repeat(9000));
+    assert!(at(&long).is_err());
+}
+
+#[test]
+fn a_password_step_must_still_be_the_same_form_when_it_is_written() {
+    let password = |action: &str, key: &str| {
+        chosen(&step_page(
+            &format!("{SITE}{action}"),
+            true,
+            vec![raw_field(key, "password", "current-password")],
+        ))
+    };
+    let (Ok(before), Ok(same), Ok(elsewhere), Ok(another)) = (
+        password("/in", "p"),
+        password("/in", "p"),
+        password("/other", "p"),
+        password("/in", "q"),
+    ) else {
+        unreachable!("all four pages are filled")
+    };
+    assert_eq!(login::same_step(&before, &same), Ok(()));
+    for after in [&elsewhere, &another] {
+        assert_eq!(login::same_step(&before, after), Err("binding_changed"));
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! said never to ask about.
 //!
 //! ```text
-//! popup.offer {origin, username, password}  -> {kind: "none" | "new" | "update", title, offer?, candidates?}
+//! popup.offer {origin, username, password}  -> {kind: "none" | "new" | "update", title, offer?, id?, candidates?}
 //! popup.keep  {origin, username, password, offer?, id?, new?}
 //!                                           -> {kind}        spends a click bound to the origin
 //! popup.never {origin}                      -> {}
@@ -243,7 +243,21 @@ impl PopupVault {
         Ok(match self.decide(vault, &login)? {
             Offer::Nothing => json!({ "kind": "none", "title": "" }),
             Offer::New => json!({ "kind": "new", "title": "" }),
-            Offer::Update { title, .. } => json!({ "kind": "update", "title": title }),
+            // The login shown is named, so that no other is changed for this answer.
+            Offer::Update {
+                id,
+                revision,
+                title,
+            } => {
+                let number = asker.offers().remember_update(
+                    asker.key,
+                    &login.origin,
+                    login.username,
+                    (id.clone(), revision),
+                    Instant::now(),
+                );
+                json!({ "kind": "update", "title": title, "offer": number, "id": id })
+            }
             // `new` to an extension that does not read candidates: it offers, and saves, a new login.
             Offer::Choose(candidates) => {
                 let named = candidates
@@ -288,7 +302,20 @@ impl PopupVault {
         }
         match self.decide(vault, &login)? {
             Offer::Nothing => Ok(json!({ "kind": "none" })),
-            Offer::Update { id, revision, .. } => self.change_password(&id, revision, &login),
+            Offer::Update { id, revision, .. } => {
+                // An extension that sends no `id` still changes only what it was shown.
+                let another = asker
+                    .offers()
+                    .shown_update(asker.key, &login.origin, login.username, Instant::now())
+                    .is_some_and(|(shown, at)| *shown != id || *at != revision);
+                if another {
+                    return Err(refuse(
+                        "conflict",
+                        "that login changed since it was offered",
+                    ));
+                }
+                self.change_password(&id, revision, &login)
+            }
             Offer::New | Offer::Choose(_) => self.create_captured(&login),
         }
     }
@@ -500,6 +527,8 @@ mod tests {
         add(&mut vault, &own, "Other", "sam", "https://other.example");
         let trashed = add(&mut vault, &own, "Trashed", "sam", SITE);
         assert!(vault.delete(&trashed).is_ok());
+        let binned = add(&mut vault, &own, "Binned", "sam", SITE);
+        assert!(vault.trash(&binned, 2_000).is_ok());
         assert_eq!(meant(&vault, ""), Vec::<String>::new());
 
         let first = add(&mut vault, &own, "A first", "sam", SITE);

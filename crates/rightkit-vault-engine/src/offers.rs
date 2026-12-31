@@ -17,6 +17,8 @@ struct Offered {
     origin: String,
     username: String,
     items: Vec<(String, u64)>,
+    /// Drawn as "update this login": its one item is the login that was shown.
+    update: bool,
     at: Instant,
 }
 
@@ -60,9 +62,49 @@ impl Offers {
             origin: origin.to_string(),
             username: username.to_string(),
             items,
+            update: false,
             at: now,
         });
         self.last
+    }
+
+    /// As [`Offers::remember`], for a plain update of the one login shown.
+    pub(crate) fn remember_update(
+        &mut self,
+        key: &str,
+        origin: &str,
+        username: &str,
+        shown: (String, u64),
+        now: Instant,
+    ) -> u64 {
+        let number = self.remember(key, origin, username, vec![shown], now);
+        if let Some(one) = self.open.last_mut() {
+            one.update = true;
+        }
+        number
+    }
+
+    /// The login and revision the last plain update offered to this browser showed, if it is still open. An answer
+    /// that names no login must mean this one.
+    pub(crate) fn shown_update(
+        &self,
+        key: &str,
+        origin: &str,
+        username: &str,
+        now: Instant,
+    ) -> Option<&(String, u64)> {
+        self.open
+            .iter()
+            .rev()
+            .find(|one| {
+                one.update
+                    && now.saturating_duration_since(one.at) < OFFER_TTL
+                    && one.key == key
+                    && one.origin == origin
+                    && one.username == username
+            })?
+            .items
+            .first()
     }
 
     /// Drops the oldest of the offers `counts` picks until one more stays within `most`.

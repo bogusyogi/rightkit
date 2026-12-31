@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.5
+
+- A plain update names the login it showed: `popup.offer` answers `{kind: "update", title, offer, id}` and `popup.keep {offer, id}` changes that login only, unchanged since. An extension that sends no `id` is refused with `conflict` where the decision would now change another login, or another revision, than the one offered.
+
 ## 0.8.4
 
 - A sign-in no longer picks the login to update by itself unless exactly one login of the origin has the captured user name. With no user name (even for a site with one login), or several logins with it, `popup.offer` answers `{kind: "new", title: "", offer, candidates: [{id, title, username}]}` (at most 10, no password). `popup.keep {origin, username, password, offer, id}` changes the picked login, only if it was among the offered, for that origin, unchanged since (`not_offered`, `conflict`). Without `id` a new login is saved, which is what an older extension does.
