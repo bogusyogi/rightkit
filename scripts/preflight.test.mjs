@@ -526,6 +526,8 @@ test("G47: a past failure that is back is refused, and an open one is listed onl
   assert.deepEqual(problems(["R2"], { R2: "owner" }), []);
   assert.deepEqual(problems([], { R2: "owner" }), ["R2: R2 holds again"]);
   assert.deepEqual(problems([], { R3: "owner" }), ["R3: R3 is listed as open but has no check in regressions.json"]);
+  const late = regressionProblems({ register, run: () => ({ ok: false, late: true }) }).map((p) => p.problem);
+  assert.ok(late.length > 0 && late.every((p) => p.includes("was not checked") && !p.includes("is back")));
 });
 
 test("G48: tests behind a feature that no build turns on are refused, and pass once .gate.toml names it", (t) => {
