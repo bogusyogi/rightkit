@@ -40,7 +40,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(rightkit_agent_server_session_routes::api_sessions::sessions_routes())
         .merge(compaction_archive_routes())
         .merge(context_fold_routes().with_state(state.session_reader()))
-        .merge(side_question_routes())
+        .merge(side_question_routes().with_state(state.session_reader()))
         .merge(session_handoff_routes())
         .merge(permission_routes())
         .merge(tool_schema_routes())
@@ -169,38 +169,44 @@ mod fold_route_tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn fold_routes_stay_behind_the_token() {
+    async fn fold_and_side_question_routes_stay_behind_the_token() {
         let id = "router-fold";
         let state = scratch_daemon();
         let root = std::env::temp_dir();
         drop(state.create_session(id, None, &root.to_string_lossy(), "fold", None));
         let router = build_router(state);
-        let request = |bearer: Option<&str>| {
-            let mut request = Request::post(format!("/sessions/{id}/context-fold"))
-                .header("content-type", "application/json");
-            if let Some(token) = bearer {
-                request = request.header("authorization", format!("Bearer {token}"));
-            }
-            request
-                .body(Body::from(
-                    r#"{"subtaskId":"s","startMarker":"a","endMarker":"b","summary":"c"}"#,
-                ))
-                .expect("fold request")
-        };
+        let routes = [
+            (
+                "context-fold",
+                r#"{"subtaskId":"s","startMarker":"a","endMarker":"b","summary":"c"}"#,
+            ),
+            ("side-question", r#"{"question":"why?"}"#),
+        ];
+        for (route, body) in routes {
+            let request = |bearer: Option<&str>| {
+                let mut request = Request::post(format!("/sessions/{id}/{route}"))
+                    .header("content-type", "application/json");
+                if let Some(token) = bearer {
+                    request = request.header("authorization", format!("Bearer {token}"));
+                }
+                request.body(Body::from(body)).expect("session request")
+            };
 
-        let refused = router
-            .clone()
-            .oneshot(request(None))
-            .await
-            .expect("fold route");
-        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+            let refused = router
+                .clone()
+                .oneshot(request(None))
+                .await
+                .expect("session route");
+            assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
 
-        // No engine runs without a provider, so the mounted route finds no channel.
-        let admitted = router
-            .oneshot(request(Some("test-token")))
-            .await
-            .expect("fold route");
-        assert_eq!(admitted.status(), StatusCode::CONFLICT);
+            // No engine runs without a provider, so the mounted route finds no channel.
+            let admitted = router
+                .clone()
+                .oneshot(request(Some("test-token")))
+                .await
+                .expect("session route");
+            assert_eq!(admitted.status(), StatusCode::CONFLICT);
+        }
     }
 
     #[tokio::test]
