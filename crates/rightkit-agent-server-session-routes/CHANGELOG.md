@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: session, driver and cloud-workspace routes take `ctx::SessionRoutesCtx` in place of the daemon state.
+
 ## 0.1.3
 
 - No longer depends on `rightkit-agent-server-access`, `-extensions` or `-collaboration`: stored rules come from `-services`, accounts from `-launch`, handoff recovery and deleted-session clean-up from `-live`.

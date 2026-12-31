@@ -33,7 +33,7 @@ fn need_session(command: &str) -> CommandResult {
 
 /// The session's workspace folder, or a ready failure result.
 async fn workspace_of(state: &DaemonState, session_id: &str) -> Result<String, CommandResult> {
-    match session_workspace_root(state, session_id).await {
+    match session_workspace_root(&crate::composition::session_routes_ctx(state), session_id).await {
         Ok(Some(root)) if !root.trim().is_empty() => Ok(root),
         Ok(_) => Err(fail(format!(
             "Session {session_id} has no workspace folder."

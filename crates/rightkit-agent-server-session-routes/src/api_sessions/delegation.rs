@@ -401,8 +401,7 @@ mod delegated_rule_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stored_allow_does_not_apply_to_a_delegated_session() {
-        let state = crate::scratch_state::scratch_daemon();
-        let mut state = crate::ctx_of(&state);
+        let mut daemon = crate::scratch_state::scratch_daemon();
         let dir = tempfile::tempdir().unwrap();
         let rules = dir.path().join("rules.json");
         std::fs::write(
@@ -410,7 +409,8 @@ mod delegated_rule_tests {
             r#"{"user":[{"pattern":"write_file","effect":"allow"}],"projects":{}}"#,
         )
         .unwrap();
-        state.permission_rule_store_path = rules;
+        daemon.permission_rule_store_path = rules;
+        let state = crate::ctx_of(&daemon);
         let decision = |id: &str| {
             let live = state.create_session_with_options(
                 id,
