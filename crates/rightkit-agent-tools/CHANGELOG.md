@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- `right-ctl qa close` waits up to 60 s, not 10, for processes the dev app started: a browser that is still closing on a loaded computer is no failure. One that stays is still reported.
+
 ## 0.5.3
 
 - Fixed: `right-ctl qa open` leaves no session behind when the system kills the dev app at its start and the app cannot answer for its restore either. Such a session could never be closed.
