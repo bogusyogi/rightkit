@@ -2,13 +2,20 @@
 //! (an overlay icon) and the tray icon. macOS needs neither: the Dock has a badge and the menu bar
 //! shows text beside the icon.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::image::Image;
 
 /// Digits 0 to 9 and `+`, white on transparent, one cell each. Drawn from Inter Bold (OFL 1.1).
 const DIGITS: &[u8] = include_bytes!("../assets/badge-digits.png");
 const CELLS: u32 = 11;
-/// White on this reaches 4.5:1.
-const FILL: [f32; 3] = [200.0, 50.0, 43.0];
+/// The colour behind the count, as `0xRRGGBB`. White on the default red reaches 4.5:1.
+static FILL: AtomicU32 = AtomicU32::new(0x00C8_322B);
+
+/// Set the colour behind the white count on the taskbar button and the tray icon. Call it before
+/// the first count is shown; keep it dark enough to read white on. macOS draws its own badge.
+pub fn set_fill([r, g, b]: [u8; 3]) {
+    FILL.store(u32::from_be_bytes([0, r, g, b]), Ordering::Relaxed);
+}
 /// Side of the overlay icon. Windows scales it to the taskbar's size.
 #[cfg(any(windows, test))]
 const OVERLAY_SIDE: u32 = 64;
@@ -115,6 +122,8 @@ fn draw(rgba: &mut [u8], side: u32, text: &str, [x, y, w, h]: [f32; 4]) -> Resul
         .map(|b| if b == b'+' { 10.0 } else { f32::from(b - b'0') })
         .collect();
     let radius = w.min(h) / 2.0;
+    let [_, r, g, b] = FILL.load(Ordering::Relaxed).to_be_bytes();
+    let fill = [r, g, b].map(f32::from);
     for py in 0..side {
         for px in 0..side {
             let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
@@ -130,7 +139,7 @@ fn draw(rgba: &mut [u8], side: u32, text: &str, [x, y, w, h]: [f32; 4]) -> Resul
             let at = ((py * side + px) * 4) as usize;
             let under = f32::from(rgba[at + 3]) / 255.0;
             let alpha = cover + under * (1.0 - cover);
-            for (channel, fill) in FILL.iter().enumerate() {
+            for (channel, fill) in fill.iter().enumerate() {
                 let top = fill + (255.0 - fill) * ink;
                 let below = f32::from(rgba[at + channel]) * under * (1.0 - cover);
                 rgba[at + channel] = ((top * cover + below) / alpha).round() as u8;
@@ -187,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overlay_is_a_red_shape_with_white_digits_and_clear_corners() {
+    fn the_overlay_has_white_digits_clear_corners_and_the_app_s_colour() {
         for count in [1, 8, 42, 250] {
             let image = overlay(count).unwrap().unwrap();
             assert_eq!(alpha(&image, 0, 0), 0, "{count}");
@@ -202,6 +211,12 @@ mod tests {
             overlay(3).unwrap().unwrap().rgba(),
             overlay(8).unwrap().unwrap().rgba()
         );
+        // The colour is one for the process, so it is changed and put back here, not in a test beside this one.
+        set_fill([16, 16, 17]);
+        let black = overlay(42).unwrap().unwrap();
+        set_fill([200, 50, 43]);
+        assert!(black.rgba().chunks(4).any(|p| p == [16, 16, 17, 255]));
+        assert!(black.rgba().chunks(4).any(|p| p == [255; 4]));
     }
 
     #[test]

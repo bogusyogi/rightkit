@@ -56,6 +56,7 @@ pub mod consent;
 #[cfg(feature = "viewer")]
 pub mod content_webview;
 mod count_badge;
+pub use count_badge::set_fill as set_badge_fill;
 #[cfg(feature = "crash")]
 pub mod crash_commands;
 #[cfg(feature = "crash")]
@@ -694,9 +695,9 @@ impl ShellBuilder {
         self
     }
     /// What closing the main window does. The last of `close_to_tray` and `close_behavior` wins.
-    /// [`CloseBehavior::HideToBackground`] is for an app with no tray: it leaves the Dock while
-    /// hidden on macOS and is reachable from wherever the host reveals it (a menu-bar item, a
-    /// notch, a hotkey, a second launch).
+    /// [`CloseBehavior::HideToBackground`] leaves the Dock while hidden on macOS. The app stays
+    /// reachable from its tray, or from wherever else the host reveals it (a notch, a hotkey, a
+    /// second launch).
     pub fn close_behavior(mut self, behavior: CloseBehavior) -> Self {
         self.close_to_tray = matches!(
             behavior,

@@ -88,7 +88,8 @@ pub(super) fn plugin(config: &'static ShellConfig) -> TauriPlugin<Wry> {
         // Closing the window hides it to the tray; Quit (tray, or the last window going away)
         // asks the renderer to drain undo-send timers first and waits for `finish_quit`, which
         // drains the outbox in the core and stops it.
-        .close_behavior(CloseBehavior::HideToTray)
+        // On macOS the Dock icon goes with the window; the menu bar icon stays.
+        .close_behavior(CloseBehavior::HideToBackground)
         .quit_drain(true)
         .tray((config.tray)())
         .repair_cache(false)

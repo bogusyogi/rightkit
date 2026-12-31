@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `set_badge_fill([r, g, b])`: the colour behind the unread count on the Windows taskbar button and the tray icon. The default stays red.
+
 ## 0.10.9
 
 - Fixed (Windows): in a hidden session the tooltip of a focused control showed on the screen as a window of its own.
