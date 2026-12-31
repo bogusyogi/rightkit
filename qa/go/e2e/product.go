@@ -25,6 +25,8 @@ type Product struct {
 	TrustQuestion        string
 	TrustConfirmation    string
 	StateUnavailable     string
+	TesterName           string
+	TesterState          string
 }
 
 var product Product
