@@ -165,10 +165,7 @@ pub(super) fn schedule_workspace_root(q: &ScheduleWorkspaceQuery) -> PathBuf {
     }
 }
 
-pub fn schedules_store_path(root: &FsPath) -> PathBuf {
-    root.join(rightkit_agent_config::state_dir_name())
-        .join("schedules.json")
-}
+pub use rightkit_agent_server_stores::api_stores::{schedule_store, schedules_store_path};
 
 pub(super) fn schedule_runs_store_path(root: &FsPath) -> PathBuf {
     root.join(rightkit_agent_config::state_dir_name())
@@ -185,10 +182,6 @@ pub(super) fn unpaused_count(records: &Map<String, Value>) -> usize {
         .values()
         .filter(|record| record.get("paused").and_then(Value::as_bool) != Some(true))
         .count()
-}
-
-pub fn schedule_store(root: &FsPath) -> ScheduleStore {
-    ScheduleStore::new(schedules_store_path(root))
 }
 
 pub fn load_api_schedules(root: &FsPath) -> Result<HashMap<String, ScheduleEntry>, String> {

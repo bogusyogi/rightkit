@@ -5,6 +5,7 @@ use rightkit_agent_engine_core::Conduit;
 use rightkit_agent_engine_protocol::{now_iso, ProtocolEvent, TranscriptMessage};
 use rightkit_agent_server_live::budget::SessionRuntimeOptions;
 use rightkit_agent_server_log::{lock_recover, SharedStorage};
+pub use rightkit_agent_server_stores::api_stores::parse_workspace_trust_label;
 use std::sync::{Arc, Mutex};
 
 pub fn normalize_mcp_channel(channel: Option<String>) -> String {
@@ -75,16 +76,6 @@ pub fn workspace_trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'
         rightkit_agent_policy::WorkspaceTrust::Trusted => "trusted",
         rightkit_agent_policy::WorkspaceTrust::Sandboxed => "sandboxed",
         rightkit_agent_policy::WorkspaceTrust::Locked => "locked",
-    }
-}
-
-pub fn parse_workspace_trust_label(raw: &str) -> Option<rightkit_agent_policy::WorkspaceTrust> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "untrusted" => Some(rightkit_agent_policy::WorkspaceTrust::Untrusted),
-        "trusted" => Some(rightkit_agent_policy::WorkspaceTrust::Trusted),
-        "sandboxed" => Some(rightkit_agent_policy::WorkspaceTrust::Sandboxed),
-        "locked" => Some(rightkit_agent_policy::WorkspaceTrust::Locked),
-        _ => None,
     }
 }
 

@@ -4,5 +4,6 @@ use rightkit_agent_server_stores::api_stores;
 
 pub mod changes;
 pub mod completion_tests;
+pub mod file_policy;
 pub mod git_workspace;
 pub mod managed;

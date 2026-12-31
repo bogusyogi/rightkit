@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- `workspace_trust_for` moved to the stores crate and the idle mutation fence and `idle_resource_metrics` to the supervision crate; all are re-exported here. The benchmark session teardown moved to `rightkit-agent-server-runtime` and is no longer exported here.
+
 ## 0.1.1
 
 - `WorkspaceQuery` and `require_license_feature` moved to the contract and state crates; both are re-exported here.

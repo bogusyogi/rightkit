@@ -1,13 +1,9 @@
 //! Daemon health, diagnostics, skills and optional evaluation routes.
 
-use rightkit_agent_server_access::{api_clients, api_permissions, inline_host_init};
-use rightkit_agent_server_automation::{api_schedules, scheduler};
 use rightkit_agent_server_context::{context_status, membrane_binding};
 use rightkit_agent_server_contract::{host_options, store_write};
-use rightkit_agent_server_extensions::{api_mcp, api_plugins};
 use rightkit_agent_server_host::{cli_log, host_identity, refused};
 use rightkit_agent_server_log::audit;
-use rightkit_agent_server_projects::api_workspace;
 use rightkit_agent_server_provider::skill_loop;
 use rightkit_agent_server_state::daemon_state;
 #[cfg(test)]
@@ -21,10 +17,43 @@ pub mod doctor;
 pub mod harness_radar_feed;
 
 mod api {
-    pub(crate) use rightkit_agent_server_access::require_license_feature;
     pub(crate) use rightkit_agent_server_state::api::{
-        lock_recover, now_iso, now_millis, DaemonState, DriverToolRequest, LiveSession,
-        SessionRuntimeOptions,
+        lock_recover, now_iso, now_millis, require_license_feature, DaemonState, DriverToolRequest,
+        LiveSession, SessionRuntimeOptions,
+    };
+}
+
+mod api_clients {
+    #[cfg(feature = "benchmarks")]
+    pub(crate) use crate::api_benchmarks::teardown::{
+        stop_live_sessions, terminate_sessions, terminate_sessions_with,
+    };
+    pub(crate) use rightkit_agent_server_supervision::idle_fence::idle_resource_metrics;
+}
+mod api_mcp {
+    pub(crate) use rightkit_agent_server_tools::mcp_config::read_mcp_config_file;
+}
+mod api_permissions {
+    pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
+}
+mod api_plugins {
+    pub(crate) use rightkit_agent_server_state::plugins::sync_runtime_middleware_from_plugins;
+}
+mod api_schedules {
+    pub(crate) use rightkit_agent_server_stores::api_stores::{
+        schedule_store, schedules_store_path,
+    };
+}
+mod api_workspace {
+    pub(crate) use rightkit_agent_server_workspace::file_policy::resolve_workspace_file;
+}
+mod inline_host_init {
+    pub(crate) use rightkit_agent_server_stores::api_stores::workspace_trust_for;
+}
+mod scheduler {
+    pub(crate) use rightkit_scheduler::model::{DeliveryTarget, ScheduleEntry};
+    pub(crate) use rightkit_scheduler::time::{
+        current_epoch_minute, next_due_epoch_minute_in_time_zone, normalize_time_zone,
     };
 }
 
