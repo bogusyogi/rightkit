@@ -13,9 +13,19 @@
  */
 import type { WindowControlAdapter } from "@rightkit/platform-ui";
 
+export type CaptionAction = "minimize" | "maximize" | "close";
+
+/** The window adapter, with two answers a host may add. */
+export interface CaptionAdapter extends WindowControlAdapter {
+  /** Whether the window is maximized now. With it, the maximize button shows the restore icon by itself. */
+  isMaximized?(): Promise<boolean>;
+  /** The window refused an action. Default: one console error. */
+  onRefused?(action: CaptionAction, error: unknown): void;
+}
+
 export interface AppShellBridge {
   /** Caption buttons for Windows/Linux; macOS draws native traffic lights. */
-  window?: WindowControlAdapter;
+  window?: CaptionAdapter;
   /** Route a URL to the system browser (webview navigation policy lives in the shell). */
   openExternal?: (url: string) => void | Promise<void>;
   /**

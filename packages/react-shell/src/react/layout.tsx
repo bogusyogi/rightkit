@@ -26,11 +26,10 @@ import {
   createWindowControls,
   platformCapabilities,
   type Platform,
-  type WindowControlAdapter,
   type WindowControlLabels,
 } from "@rightkit/platform-ui";
 import { Kbd, usePlatform } from "@rightkit/platform-ui/react";
-import type { AppShellBridge } from "../bridge.js";
+import type { AppShellBridge, CaptionAdapter, CaptionAction } from "../bridge.js";
 import type { Command } from "../commands.js";
 import { filterNavGroups, firstNavItem, flattenNav, navNeighborIndex, type NavGroup, type NavItem } from "../nav.js";
 import { THEME_CHOICES, type ThemeChoice } from "../theme.js";
@@ -112,16 +111,35 @@ export function FuseCurves({ fill, size = 12, side = "right" }: { fill?: string;
 
 /** Blur first so the focus ring does not stick when the window re-activates. */
 /** Click handler of a caption button: optionally blur, then run the window action, swallowing its rejection. Exported for tests. */
-export const blurThen = (fn: () => Promise<void>, blur = true) => (event: MouseEvent<HTMLButtonElement>) => {
+export const blurThen = (fn: () => Promise<void>, blur = true, onError?: (error: unknown) => void) => (event: MouseEvent<HTMLButtonElement>) => {
   if (blur) event.currentTarget.blur();
-  void fn().catch(() => undefined);
+  void fn().catch((error: unknown) => onError?.(error));
 };
+const logRefusal = (action: CaptionAction, error: unknown) => console.error(`The window refused to ${action}`, error);
+
+/** Follows the window's own state: maximizing by button, snap, double-click or keyboard always resizes the page. */
+function useMaximized(adapter: CaptionAdapter, given: boolean | undefined): boolean {
+  const [read, setRead] = useState(false);
+  useEffect(() => {
+    if (given !== undefined || !adapter.isMaximized) return;
+    let latest = 0;
+    const check = () => {
+      const turn = ++latest;
+      // An older host does not know the question; the button then keeps its square.
+      adapter.isMaximized?.().then((value) => { if (turn === latest) setRead(value === true); }, () => undefined);
+    };
+    check();
+    window.addEventListener("resize", check);
+    return () => { latest = -1; window.removeEventListener("resize", check); };
+  }, [adapter, given]);
+  return given ?? read;
+}
 
 /** Replacement glyphs for the caption buttons. A glyph left out keeps its built-in SVG. */
 export interface CaptionGlyphs {
   minimize?: ReactNode;
   maximize?: ReactNode;
-  /** Shown on the maximize button while `maximized` is true. Falls back to `maximize`, then the built-in square. */
+  /** Shown on the maximize button while the window is maximized. Falls back to `maximize`, then the built-in icon. */
   restore?: ReactNode;
   close?: ReactNode;
 }
@@ -154,13 +172,13 @@ export function CaptionControls({
   labels = createWindowControlLabels(),
   className,
   glyphs,
-  maximized = false,
+  maximized: givenMaximized,
   buttonClasses,
   titles,
   blurOnClick = true,
   buttons,
 }: {
-  adapter: WindowControlAdapter;
+  adapter: CaptionAdapter;
   labels?: WindowControlLabels;
   className?: string;
   glyphs?: CaptionGlyphs;
@@ -171,6 +189,8 @@ export function CaptionControls({
   buttons?: CaptionButtons;
 }) {
   const controls = useMemo(() => createWindowControls(adapter), [adapter]);
+  const maximized = useMaximized(adapter, givenMaximized);
+  const refused = (action: CaptionAction) => (error: unknown) => (adapter.onRefused ? adapter.onRefused(action, error) : logRefusal(action, error));
   const titleOf = (key: "minimize" | "maximize" | "close"): string | undefined => {
     if (titles === false) return undefined;
     const override = titles?.[key];
@@ -181,20 +201,22 @@ export function CaptionControls({
   return (
     <div className={cx("rk-caption", className)}>
       {buttons?.minimize === false ? null : (
-        <button type="button" className={cx("rk-caption__btn", buttonClasses?.minimize)} title={titleOf("minimize")} aria-label={labels.minimize} onClick={blurThen(controls.minimize, blurOnClick)}>
+        <button type="button" className={cx("rk-caption__btn", buttonClasses?.minimize)} title={titleOf("minimize")} aria-label={labels.minimize} onClick={blurThen(controls.minimize, blurOnClick, refused("minimize"))}>
           {glyphs?.minimize ?? (
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.5" width="10" height="1" fill="currentColor" /></svg>
           )}
         </button>
       )}
       {buttons?.maximize === false ? null : (
-        <button type="button" className={cx("rk-caption__btn", buttonClasses?.maximize)} title={titleOf("maximize")} aria-label={labels.maximize} onClick={blurThen(controls.toggleMaximize, blurOnClick)}>
-          {maximizeGlyph ?? (
+        <button type="button" className={cx("rk-caption__btn", buttonClasses?.maximize)} title={titleOf("maximize")} aria-label={labels.maximize} onClick={blurThen(controls.toggleMaximize, blurOnClick, refused("maximize"))}>
+          {maximizeGlyph ?? (maximized ? (
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" data-rk-restore=""><path d="M0.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2" fill="none" stroke="currentColor" /></svg>
+          ) : (
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" /></svg>
-          )}
+          ))}
         </button>
       )}
-      <button type="button" className={cx("rk-caption__btn rk-caption__close", buttonClasses?.close)} title={titleOf("close")} aria-label={labels.close} onClick={blurThen(controls.close, blurOnClick)}>
+      <button type="button" className={cx("rk-caption__btn rk-caption__close", buttonClasses?.close)} title={titleOf("close")} aria-label={labels.close} onClick={blurThen(controls.close, blurOnClick, refused("close"))}>
         {glyphs?.close ?? (
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5 9.5 9.5M9.5 0.5 0.5 9.5" stroke="currentColor" strokeWidth="1" /></svg>
         )}
@@ -222,13 +244,13 @@ export interface TitlebarProps {
   titleFill?: boolean;
   /** Right cluster, left of the caption buttons. */
   end?: ReactNode;
-  windowControls?: WindowControlAdapter;
+  windowControls?: CaptionAdapter;
   windowControlLabels?: WindowControlLabels;
   /** Replacement caption glyphs. Each one left out keeps the built-in SVG. */
   captionGlyphs?: CaptionGlyphs;
   /**
-   * True while the window is maximized: the maximize button shows `captionGlyphs.restore`. The window adapter does not
-   * report window state, so the app passes it. Default false.
+   * True while the window is maximized: the maximize button shows the restore icon. Left out, the shell asks
+   * the adapter's `isMaximized` when it has one. Pass it to decide in the app.
    */
   maximized?: boolean;
   /** Extra class per caption button (`minimize`, `maximize`, `close`), after the built-in classes. */
@@ -696,7 +718,7 @@ export interface AppShellProps {
   statusFooter?: ReactNode;
   /**
    * Layout family. `"classic"` (default) is the 0.8 frame. `"desk"` is the suite desktop layout (Pulse/Prana, CodeRight):
-   * a 52px title bar, the app's identity at the top of the sidebar ({@link AppShellProps.sidebarHeader}), and the plane as
+   * a 40px title bar, the app's identity at the top of the sidebar ({@link AppShellProps.sidebarHeader}), and the plane as
    * an inset sheet with an outline that the selected row and the fused page tab join.
    */
   variant?: "classic" | "desk";
@@ -718,7 +740,7 @@ export interface AppShellProps {
   /** Native bridge (`@rightkit/tauri-shell`); `window` supplies caption buttons. */
   bridge?: AppShellBridge;
   /** @deprecated Use `bridge.window`. */
-  windowControls?: WindowControlAdapter;
+  windowControls?: CaptionAdapter;
   windowControlLabels?: WindowControlLabels;
   /** Which caption buttons the default titlebar draws. See `TitlebarProps.captionButtons`. */
   captionButtons?: CaptionButtons;

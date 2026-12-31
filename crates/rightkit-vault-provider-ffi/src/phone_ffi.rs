@@ -24,6 +24,30 @@ fn now() -> Result<std::time::Duration, Failure> {
         .map_err(|_| Failure::internal("the clock is before 1970"))
 }
 
+fn seed(b64: &str) -> Result<Zeroizing<[u8; 32]>, Failure> {
+    let refused = || Failure::malformed("device seeds");
+    let decoded = Zeroizing::new(base64_decode(b64).ok_or_else(refused)?);
+    <[u8; 32]>::try_from(decoded.as_slice())
+        .map(Zeroizing::new)
+        .map_err(|_| refused())
+}
+
+/// This device's seeds, and whether the vault keeps the encryption seed (`phone::seeds_kept`).
+pub(crate) fn seeds_with(
+    vault_path: &str,
+    root_key: &[u8],
+    sign_b64: &str,
+    enc_b64: Option<&str>,
+) -> Result<(Zeroizing<[u8; 64]>, bool), Failure> {
+    let given = enc_b64.map(seed).transpose()?;
+    phone::seeds_kept(
+        Path::new(vault_path),
+        root_key,
+        &*seed(sign_b64)?,
+        given.as_deref(),
+    )
+}
+
 pub(crate) fn seeds(sign_b64: &str, enc_b64: &str) -> Result<Zeroizing<[u8; 64]>, Failure> {
     let refused = || Failure::malformed("device seeds");
     let mut both = Zeroizing::new([0u8; 64]);
@@ -126,7 +150,9 @@ struct Sync {
     #[serde(default)]
     manual: bool,
     sign_seed_b64: String,
-    enc_seed_b64: String,
+    /// Absent once the vault keeps it: an answer with `enc_seed_kept` says so.
+    #[serde(default)]
+    enc_seed_b64: Option<String>,
     #[serde(default)]
     recovery: Option<phone::Recovery>,
     /// The AutoFill extension runs this pass, not the app.
@@ -340,7 +366,18 @@ pub unsafe extern "C" fn rkvp_phone_sync(
         let key = unsafe { bytes(root_key, root_key_len) }?;
         let input: Sync =
             serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
-        let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
+        let given = input.enc_seed_b64.map(Zeroizing::new);
+        let (device_seeds, kept) = match &given {
+            // Only the app gives the vault a seed: its sign-out waits for its own pass and not for this one, which may
+            // hold the seed of a vault that has been replaced since.
+            Some(given) if input.autofill => (seeds(&input.sign_seed_b64, given)?, false),
+            given => seeds_with(
+                &input.vault_path,
+                key,
+                &input.sign_seed_b64,
+                given.as_ref().map(|seed| seed.as_str()),
+            )?,
+        };
         let keys = phone::device_keys(&device_seeds)?;
         let ready = prepared().take().filter(|p| {
             Instant::now() < p.until
@@ -373,6 +410,9 @@ pub unsafe extern "C" fn rkvp_phone_sync(
             &device_seeds,
             &server,
         )?;
+        if let Some(map) = status.as_object_mut() {
+            map.insert("enc_seed_kept".to_string(), kept.into());
+        }
         let code = status.get("code").and_then(serde_json::Value::as_str);
         if let Some(why) = code.and_then(|code| phone::blocked_by(code, server.trouble())) {
             if let Some(map) = status.as_object_mut() {

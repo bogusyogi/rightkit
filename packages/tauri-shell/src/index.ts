@@ -586,7 +586,7 @@ const fromBase64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.
  * type-checks and runs the real `ShellProvider` against `shell.bridge()`.
  */
 export interface ShellBridge {
-  window: { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void> };
+  window: { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void>; isMaximized(): Promise<boolean> };
   openExternal: (url: string) => Promise<void>;
   onMenuAction: (handler: (actionId: string) => void) => Promise<() => void>;
   setNativeTheme: (theme: 'light' | 'dark' | 'system') => Promise<void>;
@@ -748,6 +748,8 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       minimize: () => invoke<void>('rk_shell_window', { action: 'minimize' }),
       toggleMaximize: () => invoke<void>('rk_shell_window', { action: 'toggle-maximize' }),
       close: () => invoke<void>('rk_shell_window', { action: 'close' }),
+      /** Whether the calling window is maximized. Rejects on a host older than rightkit-tauri-shell 0.10.10. */
+      isMaximized: () => invoke<boolean>('rk_shell_window', { action: 'is-maximized' }),
       startDrag: () => invoke<void>('rk_shell_window', { action: 'start-drag' }),
       open: (spec: WindowSpec) => invoke<string>('rk_shell_open_window', { spec }),
       /** macOS: nudge the traffic lights from their default origin (dx right, dy down). */
@@ -1037,6 +1039,7 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       minimize: () => api.window.minimize(),
       toggleMaximize: () => api.window.toggleMaximize(),
       close: () => api.window.close(),
+      isMaximized: () => api.window.isMaximized(),
     },
     openExternal: (url) => api.openExternal(url),
     // One id stream for native menu items, tray menu items and deep links (`deep-link:<raw url>`),

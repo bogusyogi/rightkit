@@ -128,11 +128,12 @@ func (i *Isolation) observe() ([32]byte, error) {
 			path string
 			info fs.FileInfo
 		}
-		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		err = filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			info, err := d.Info()
+			// Not d.Info(): on Windows the walk reads a folder's size as 0 and its time late, so it would not match below.
+			info, err := os.Lstat(path)
 			if err != nil {
 				return err
 			}

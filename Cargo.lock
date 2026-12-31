@@ -16372,7 +16372,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "blake3",
  "cairo-rs",
@@ -17244,7 +17244,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.9"
+version = "0.10.11"
 dependencies = [
  "block2",
  "image",
@@ -17749,7 +17749,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -17773,7 +17773,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-android",

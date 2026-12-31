@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- `phone::seeds_kept`: the vault keeps the device's encryption seed in a local record, sealed under the root key and moved with it. A host that still holds the seed gives it once and may then remove it.
+
 ## 0.2.6
 
 - `phone::sync_by`: the AutoFill extension runs a pass of its own (`Runner::AutoFill`). It and the app take turns with a lease, and it leaves a changed vault header to the app.

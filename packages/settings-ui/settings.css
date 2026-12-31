@@ -14,7 +14,7 @@
 .rk-settings__item, .rk-settings__hit { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--rk-ink); font: inherit; text-align: left; cursor: pointer; }
 .rk-settings__item:hover, .rk-settings__hit:hover { background: var(--rk-fill); }
 .rk-settings__item.is-active { background: var(--rk-sel); font-weight: 600; }
-.rk-settings__item:focus-visible, .rk-settings__hit:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 0; }
+.rk-settings__item:focus-visible, .rk-settings__hit:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 0; }
 .rk-settings__hit { padding-left: 30px; color: var(--rk-ink-2); font-size: 12.5px; }
 .rk-settings__icon { display: inline-grid; place-items: center; width: 18px; height: 18px; color: var(--rk-ink-2); }
 .rk-settings__icon > svg { width: 16px; height: 16px; }
@@ -53,7 +53,7 @@
 .rk-accent-swatches { display: flex; gap: 8px; }
 .rk-swatch { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--rk-line-strong); cursor: pointer; }
 .rk-swatch.is-on { box-shadow: 0 0 0 2px var(--rk-plane), 0 0 0 4px var(--rk-ink); }
-.rk-swatch:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 3px; }
+.rk-swatch:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 3px; }
 .rk-diag { max-height: 260px; overflow: auto; margin: 0 0 22px; padding: 12px 14px; border-radius: 10px; background: var(--rk-sunk); font: 12px/1.5 var(--rk-font-mono); white-space: pre-wrap; word-break: break-word; }
 @media (max-width: 640px) {
   .rk-settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -115,7 +115,7 @@
 .rk-settings-modal__actions { display: flex; align-items: center; gap: 6px; }
 .rk-settings-modal__close { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 1px solid var(--rk-line-strong); border-radius: 50%; background: var(--rk-panel); color: var(--rk-ink-2); cursor: pointer; transition: background-color .15s, color .15s; }
 .rk-settings-modal__close:hover { background: var(--rk-fill); color: var(--rk-ink); }
-.rk-settings-modal__close:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-settings-modal__close:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-settings-modal__close:disabled { opacity: .45; cursor: default; }
 .rk-settings-modal__banner, .rk-settings-modal__confirm { margin: 12px 20px 0; }
 .rk-settings-modal__body { height: min(68vh, 660px); }

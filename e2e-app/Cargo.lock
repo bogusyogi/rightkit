@@ -6725,7 +6725,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "blake3",
  "cairo-rs",
@@ -6936,7 +6936,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.9"
+version = "0.10.11"
 dependencies = [
  "block2",
  "libc",

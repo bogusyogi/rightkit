@@ -123,7 +123,7 @@ The default titlebar is sized by tokens, so an app can reproduce its own titleba
 
 | Token | Default | Controls |
 |---|---|---|
-| `--rk-titlebar-height` | `52px` | Bar height |
+| `--rk-titlebar-height` | `40px` | Bar height, one for every app. macOS: centre the traffic lights in it; the inset is about 16.75 for 40px (calculated from a measured bar, check it in your app) |
 | `--rk-sidebar-width` | `220px` | Start-cluster width over the sidebar column |
 | `--rk-titlebar-start-pad` | `16px` | Left padding of the start cluster |
 | `--rk-titlebar-side-pad-end` | `14px` | Right padding of the start cluster |
@@ -157,12 +157,11 @@ import { AppFrame, Plane, Titlebar, NavList } from "@rightkit/react-shell/react"
 //    :root { --rk-titlebar-height: 44px; --rk-top-bg: #1b1b1f; --rk-top-border: 1px solid #2a2a2f;
 //            --rk-caption-hover-bg: #2a2a2f; --rk-caption-margin-start: 0px; --rk-top-end-gap: 6px; }
 
-// 2. Pass the old icons as caption glyphs, and tell Titlebar when the window is maximized.
+// 2. Pass the old icons as caption glyphs. An adapter with `isMaximized` swaps in `restore` by itself.
 <AppFrame>
   <Titlebar
     platform="windows"
     windowControls={windowAdapter}
-    maximized={isMaximized}
     captionGlyphs={{ minimize: <MinIcon />, maximize: <MaxIcon />, restore: <RestoreIcon />, close: <CloseIcon /> }}
     start={<SidebarToggle />}
     title="Library"
@@ -171,6 +170,12 @@ import { AppFrame, Plane, Titlebar, NavList } from "@rightkit/react-shell/react"
   <Plane>{children}</Plane>
 </AppFrame>
 ```
+
+### Layers of your own over the window
+
+Give every element that covers the whole window (a dropdown's click catcher, a dimmed backdrop) the class `rk-clear-caption`. It leaves out the corner of the Windows and Linux window buttons, so minimise, maximise and close work while it is open; `.rk-overlay` and `.rk-menu-scrim` do this already. The class sets nothing else.
+
+When the window refuses to minimise, maximise or close, the shell writes one console error. An adapter with `onRefused(action, error)` gets it instead.
 
 Check the result against the old app in light and dark. Each value that differs from the default should appear in the token table above.
 

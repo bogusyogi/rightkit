@@ -131,6 +131,13 @@ func (s *Session) Key(key string) {
 	s.order("key", map[string]any{"key": key}, nil)
 }
 
+// ClipboardKey presses a chord that writes the computer's clipboard, such as Chord("c"). Save the clipboard first and put
+// it back: a person may have copied something. On a Mac a plain Key refuses such a chord.
+func (s *Session) ClipboardKey(key string) {
+	s.t.Helper()
+	s.order("key", map[string]any{"key": key, "clipboard": true}, nil)
+}
+
 // Write types at the caret.
 func (s *Session) Write(text string) {
 	s.t.Helper()
