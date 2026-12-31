@@ -266,7 +266,8 @@ func (c *Config) compile(target string) (string, error) {
 	if err := lines.Err(); err != nil || library == "" {
 		return "", fmt.Errorf("%s made no static library for %s (crate-type staticlib): %v", want, target, err)
 	}
-	listed, err := c.output("nm", "-gU", library)
+	// Rust's LLVM is newer than Xcode's, whose nm fails on the bitcode Rust ships in its standard library.
+	listed, err := c.output("nm", "-gU", "--no-llvm-bc", library)
 	if err != nil {
 		return "", err
 	}
