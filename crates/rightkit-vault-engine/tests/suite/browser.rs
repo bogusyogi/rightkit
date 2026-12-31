@@ -87,12 +87,8 @@ struct Engine {
 }
 
 fn code_of(error: &JobError) -> UpstreamError {
-    match error.code.as_ref() {
-        "unpaired" => UpstreamError::Unpaired,
-        "no_gesture" => UpstreamError::NoGesture,
-        "locked" => UpstreamError::Locked,
-        _ => UpstreamError::Refused,
-    }
+    // The native host's own list: a code it does not pass on must fail here as it would in a browser.
+    UpstreamError::of(error.code.as_ref())
 }
 
 impl Gate for Engine {
@@ -460,6 +456,194 @@ fn a_sign_in_is_offered_and_kept_on_the_real_vault_and_an_offer_is_not_the_owner
         json!({ "id": id, "field": "password" }),
     );
     assert_eq!(revealed["value"], "new-made-up");
+}
+
+#[test]
+fn a_sign_in_that_could_mean_several_logins_changes_only_the_one_picked_from_the_offer() {
+    let (browser, id) = browser("choose");
+    let extension = Extension::new(11);
+    let Some(extension) = extension else { return };
+    browser.pair(&extension);
+    browser.open(&extension);
+    let login = |username: &str, password: &str| json!({ "origin": PAGE, "username": username, "password": password });
+    let offer = |username: &str, password: &str| {
+        browser
+            .signed(&extension, "popup.offer", login(username, password))
+            .get("result")
+            .cloned()
+            .unwrap_or_default()
+    };
+    let keep = |username: &str, password: &str, choice: Option<(&Value, &str)>| {
+        let mut params = login(username, password);
+        if let Some(map) = params.as_object_mut() {
+            map.insert("token".into(), browser.click(&extension, "popup", PAGE));
+            if let Some((number, id)) = choice {
+                map.insert("offer".into(), number.clone());
+                map.insert("id".into(), json!(id));
+            }
+        }
+        browser.signed(&extension, "popup.keep", params)
+    };
+    let password = |id: &str| {
+        window(
+            &browser.commands,
+            "vault.reveal",
+            json!({ "id": id, "field": "password" }),
+        )
+        .get("value")
+        .cloned()
+    };
+    let kind = |answer: &Value| answer.pointer("/result/kind").cloned();
+    let code = |answer: &Value| answer.pointer("/error/code").cloned();
+
+    // No user name: even the only login of the site is not picked without the person.
+    let asked = offer("", "no-name-made-up");
+    assert_eq!(asked.get("kind"), Some(&json!("new")), "{asked}");
+    let first = asked.pointer("/candidates/0/id");
+    assert_eq!(first, Some(&json!(id)), "{asked}");
+    assert!(!asked.to_string().contains("made-up"), "{asked}");
+    let number = asked.get("offer").cloned().unwrap_or_default();
+
+    // An id the offer did not name, another user name and no offer number are refused.
+    for (username, number, chosen) in [
+        ("", number.clone(), "another"),
+        ("u", number.clone(), id.as_str()),
+        ("", Value::Null, id.as_str()),
+    ] {
+        let refused = keep(username, "no-name-made-up", Some((&number, chosen)));
+        assert_eq!(code(&refused), Some(json!("not_offered")), "{refused}");
+    }
+    assert_eq!(password(&id), Some(json!("old-made-up")));
+    let kept = keep("", "no-name-made-up", Some((&number, &id)));
+    assert_eq!(kind(&kept), Some(json!("update")), "{kept}");
+    assert_eq!(password(&id), Some(json!("no-name-made-up")));
+    let again = offer("", "no-name-made-up");
+    assert_eq!(again.get("kind"), Some(&json!("none")), "{again}");
+
+    // Without a choice a new login is saved and the old one stays.
+    let updated = keep("u", "first-made-up", None);
+    assert_eq!(kind(&updated), Some(json!("update")), "{updated}");
+    let asked = offer("", "second-made-up");
+    let number = asked.get("offer").cloned().unwrap_or_default();
+    let saved = keep("", "second-made-up", None);
+    assert_eq!(kind(&saved), Some(json!("new")), "{saved}");
+    assert_eq!(password(&id), Some(json!("first-made-up")));
+
+    // A login that changed after the offer is left alone.
+    let updated = keep("u", "third-made-up", None);
+    assert_eq!(kind(&updated), Some(json!("update")), "{updated}");
+    let stale = keep("", "fourth-made-up", Some((&number, &id)));
+    assert_eq!(code(&stale), Some(json!("conflict")), "{stale}");
+    assert_eq!(password(&id), Some(json!("third-made-up")));
+}
+
+#[test]
+fn an_offer_is_one_browsers_new_only_creates_and_a_lock_drops_offers() {
+    let (browser, id) = browser("offers");
+    let (Some(extension), Some(other)) = (Extension::new(12), Extension::new(13)) else {
+        return;
+    };
+    for one in [&extension, &other] {
+        browser.pair(one);
+        browser.open(one);
+    }
+    let call = |who: &Extension, method: &str, password: &str, more: Value| {
+        let mut params = json!({ "origin": PAGE, "username": "", "password": password });
+        if let (Some(map), Some(more)) = (params.as_object_mut(), more.as_object()) {
+            map.extend(more.clone());
+            if method == "popup.keep" {
+                map.insert("token".into(), browser.click(who, "popup", PAGE));
+            }
+        }
+        browser.signed(who, method, params)
+    };
+    let number = |answer: &Value| answer.pointer("/result/offer").cloned();
+    let code = |answer: &Value| answer.pointer("/error/code").cloned();
+    let kind = |answer: &Value| answer.pointer("/result/kind").cloned();
+    let logins = || {
+        window(&browser.commands, "vault.list", json!({}))
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+    };
+    let password = || {
+        window(
+            &browser.commands,
+            "vault.reveal",
+            json!({ "id": id, "field": "password" }),
+        )
+        .get("value")
+        .cloned()
+    };
+
+    let asked = call(&extension, "popup.offer", "one-made-up", json!({}));
+    let pick = json!({ "offer": number(&asked), "id": id });
+    let stolen = call(&other, "popup.keep", "one-made-up", pick.clone());
+    assert_eq!(code(&stolen), Some(json!("not_offered")), "{stolen}");
+
+    // "Save new" beside a login of the same user name creates and changes nothing, also when asked twice.
+    let new = json!({ "new": true, "username": "u" });
+    let before = logins();
+    let made = call(&extension, "popup.keep", "two-made-up", new.clone());
+    assert_eq!(kind(&made), Some(json!("new")), "{made}");
+    let again = call(&extension, "popup.keep", "two-made-up", new);
+    assert_eq!(kind(&again), Some(json!("none")), "{again}");
+    assert_eq!(logins(), before + 1);
+    assert_eq!(password(), Some(json!("old-made-up")));
+
+    // Of several candidates only the picked one changes, and asking again after it is no error.
+    let asked = call(&extension, "popup.offer", "three-made-up", json!({}));
+    assert!(asked.pointer("/result/candidates/1").is_some(), "{asked}");
+    let pick = json!({ "offer": number(&asked), "id": id });
+    let kept = call(&extension, "popup.keep", "three-made-up", pick.clone());
+    assert_eq!(kind(&kept), Some(json!("update")), "{kept}");
+    let again = call(&extension, "popup.keep", "three-made-up", pick);
+    assert_eq!(kind(&again), Some(json!("none")), "{again}");
+    assert_eq!(password(), Some(json!("three-made-up")));
+    let others = window(&browser.commands, "vault.list", json!({}))
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for item in others {
+        let other_id = item.get("id").cloned().unwrap_or_default();
+        if other_id != json!(id) {
+            let kept = window(
+                &browser.commands,
+                "vault.reveal",
+                json!({ "id": other_id, "field": "password" }),
+            );
+            assert_eq!(kept.get("value"), Some(&json!("two-made-up")));
+        }
+    }
+
+    // A lock of the vault drops every offer.
+    let asked = call(&extension, "popup.offer", "four-made-up", json!({}));
+    let pick = json!({ "offer": number(&asked), "id": id });
+    window(&browser.commands, "vault.lock", json!({}));
+    window(
+        &browser.commands,
+        "vault.unlock",
+        json!({ "password": "made-up test passphrase 41" }),
+    );
+    *extension.session.borrow_mut() = None;
+    browser.open(&extension);
+    let stale = call(&extension, "popup.keep", "four-made-up", pick);
+    assert_eq!(code(&stale), Some(json!("not_offered")), "{stale}");
+    assert_eq!(password(), Some(json!("three-made-up")));
+
+    // A site never to be asked about gets no candidates and no write.
+    let never = browser.signed(&extension, "popup.never", json!({ "origin": PAGE }));
+    assert_eq!(never.get("ok"), Some(&json!(true)), "{never}");
+    let asked = call(&extension, "popup.offer", "five-made-up", json!({}));
+    assert_eq!(kind(&asked), Some(json!("none")), "{asked}");
+    let refused = call(
+        &extension,
+        "popup.keep",
+        "five-made-up",
+        json!({ "new": true }),
+    );
+    assert_eq!(kind(&refused), Some(json!("none")), "{refused}");
 }
 
 #[test]

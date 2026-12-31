@@ -86,6 +86,10 @@ pub enum Code {
     Unpaired,
     /// A fill without a fresh click of its own.
     NoGesture,
+    /// The login picked for an update was not offered for this sign-in, or the offer is over.
+    NotOffered,
+    /// The login changed after it was offered.
+    Conflict,
     /// An agent is at work, so the browser gets nothing.
     AgentActive,
     EngineUnavailable,
@@ -112,6 +116,8 @@ impl Code {
             Code::SignatureRequired => "signature_required",
             Code::Unpaired => "unpaired",
             Code::NoGesture => "no_gesture",
+            Code::NotOffered => "not_offered",
+            Code::Conflict => "conflict",
             Code::AgentActive => "agent_active",
             Code::EngineUnavailable => "engine_unavailable",
             Code::EngineRefused => "engine_refused",
@@ -133,6 +139,8 @@ impl From<UpstreamError> for Code {
             UpstreamError::NoVault => Code::NoVault,
             UpstreamError::Unpaired => Code::Unpaired,
             UpstreamError::NoGesture => Code::NoGesture,
+            UpstreamError::NotOffered => Code::NotOffered,
+            UpstreamError::Conflict => Code::Conflict,
             UpstreamError::AgentActive => Code::AgentActive,
             UpstreamError::Unavailable => Code::EngineUnavailable,
             UpstreamError::Refused => Code::EngineRefused,

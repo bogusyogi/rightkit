@@ -114,7 +114,8 @@ function fake(
             : sent;
           requests.push({ method, params });
           const answer = paired?.(method, params) ?? answers[method]?.();
-          queueMicrotask(() => onHost({ v: 1, id: sent.id, ok: true, result: answer }));
+          const code = answer?.refuse;
+          queueMicrotask(() => onHost(code ? { v: 1, id: sent.id, ok: false, error: { code } } : { v: 1, id: sent.id, ok: true, result: answer }));
         },
         onMessage: { addListener: (listener) => void (onHost = listener) },
         onDisconnect: { addListener: (listener) => void (events.disconnect = listener) },
@@ -150,7 +151,9 @@ function fake(
       events.message(message, sender, (reply) => resolve(reply as { ok: boolean }));
     });
   const asked = (method: string) => requests.filter((request) => request.method === method);
-  return { state, events, toPage, badges, send, asked, injections };
+  // The number of the capture the popup would draw now.
+  const captureId = async () => ((await send({ type: "popup:state", tabId: TAB })).result?.pending as { captureId?: number } | null)?.captureId;
+  return { state, events, toPage, badges, send, asked, injections, captureId };
 }
 
 test("background: omitted limits take the defaults, given ones win", () => {
@@ -223,7 +226,7 @@ test("background: a capture is kept only from the top frame content script, then
   }
   assert.deepEqual(await f.send(CAPTURE, CONTENT), { ok: true, result: {} });
   assert.deepEqual(f.badges.at(-1), { tabId: TAB, text: "P" });
-  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, updateId: "i1" }), { ok: true, result: {} });
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, updateId: "i1", captureId: await f.captureId() }), { ok: true, result: {} });
   const params = f.asked("capture")[0]?.params;
   assert.equal(params?.username, "sam");
   assert.equal(params?.password, "synthetic-pass");
@@ -295,7 +298,7 @@ test("background: a dismissed capture is gone, and only the popup can dismiss it
   const f = fake();
   await f.send(CAPTURE, CONTENT);
   assert.deepEqual(await f.send({ type: "popup:dismiss", tabId: TAB }, CONTENT), { ok: false, code: "bad_sender" });
-  assert.deepEqual(await f.send({ type: "popup:dismiss", tabId: TAB }), { ok: true, result: {} });
+  assert.deepEqual(await f.send({ type: "popup:dismiss", tabId: TAB, captureId: await f.captureId() }), { ok: true, result: {} });
   assert.deepEqual(f.badges.at(-1), { tabId: TAB, text: "" });
   assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB }), { ok: false, code: "nothing_to_save" });
 });
@@ -446,12 +449,96 @@ test("background: a sign-in is held only when the app offers to keep it, and kep
   assert.equal(await pendingNow(), null);
   kind = "update";
   await f.send(CAPTURE, CONTENT);
-  assert.deepEqual(await pendingNow(), { username: "sam", updateId: "offer", updateTitle: "One", never: true });
+  const { captureId, ...drawn } = (await pendingNow()) as Record<string, unknown>;
+  assert.deepEqual(drawn, { username: "sam", updateId: "offer", updateTitle: "One", never: true });
   asked.length = 0;
-  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB }), { ok: true, result: {} });
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, captureId }), { ok: true, result: {} });
   const keep = asked.find((one) => one.method === "popup.keep");
   assert.deepEqual(keep?.params, { origin: ORIGIN, username: "sam", password: "synthetic-pass", token: "once" });
   assert.equal(await pendingNow(), null);
+});
+
+// An app that offers to keep every sign-in and refuses `popup.keep` with each code of `refusals` first.
+function offering(kind: "new" | "update" = "new", refusals: string[] = []) {
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({ key: "public", body: JSON.stringify({ method, params }), signature: "s" }),
+  };
+  const candidates = [{ id: "a", title: "One", username: "sam" }];
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  const f = fake({ ...gestureOptions(), signer, offers: { badge: "S" } }, [], (method, params) => {
+    asked.push({ method, params });
+    if (method === "popup.offer") return kind === "new" ? { kind, title: "", offer: 7, candidates } : { kind, title: "One" };
+    if (method === "pair") return { state: "paired" };
+    if (method === "gesture") return { token: "once" };
+    if (method === "popup.never") return {};
+    if (method !== "popup.keep") return undefined;
+    const code = refusals.shift();
+    return code ? { refuse: code } : { kind: "update" };
+  });
+  const written = () => asked.filter((one) => one.method === "popup.keep" || one.method === "popup.never");
+  return { f, candidates, written };
+}
+
+test("background: an offer with candidates saves the one picked, or a new login, and no login the offer did not name", async () => {
+  const { f, candidates, written } = offering();
+  await f.send(CAPTURE, CONTENT);
+  const pending = (await f.send({ type: "popup:state", tabId: TAB })).result?.pending as Record<string, unknown>;
+  assert.deepEqual(pending.choices, candidates);
+  const captureId = await f.captureId();
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, choiceId: "b", captureId }), { ok: false, code: "not_offered" });
+  assert.equal(written().length, 0);
+  // The held password is still there to try again.
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, choiceId: "a", captureId }), { ok: true, result: {} });
+  assert.deepEqual(written()[0]?.params, { origin: ORIGIN, username: "sam", password: "synthetic-pass", token: "once", id: "a", offer: 7 });
+  await f.send(CAPTURE, CONTENT);
+  await f.send({ type: "popup:save", tabId: TAB, captureId: await f.captureId() });
+  assert.deepEqual(written()[1]?.params, { origin: ORIGIN, username: "sam", password: "synthetic-pass", token: "once", new: true });
+});
+
+test("background: a capture replaced before the click is neither written, dismissed nor silenced", async () => {
+  for (const answer of [{ type: "popup:save", choiceId: "a" }, { type: "popup:save" }, { type: "popup:dismiss" }, { type: "popup:never" }]) {
+    const { f, written } = offering();
+    await f.send(CAPTURE, CONTENT);
+    const drawn = await f.captureId();
+    await f.send(CAPTURE, CONTENT);
+    const held = await f.captureId();
+    assert.notEqual(held, drawn);
+    for (const captureId of [drawn, undefined]) {
+      assert.deepEqual(await f.send({ ...answer, tabId: TAB, captureId }), { ok: false, code: "offer_replaced" }, JSON.stringify(answer));
+    }
+    assert.equal(written().length, 0);
+    assert.equal(await f.captureId(), held);
+    assert.deepEqual(await f.send({ ...answer, tabId: TAB, captureId: held }), { ok: true, result: {} });
+  }
+});
+
+test("background: a refusal the person can retry keeps the capture, another drops it", async () => {
+  for (const code of ["not_offered", "conflict", "offer_replaced", "timeout", "host_unavailable", "engine_unavailable"]) {
+    const { f } = offering("update", [code]);
+    await f.send(CAPTURE, CONTENT);
+    const captureId = await f.captureId();
+    assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, captureId }), { ok: false, code });
+    assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, captureId }), { ok: true, result: {} }, code);
+  }
+  const { f } = offering("update", ["locked"]);
+  await f.send(CAPTURE, CONTENT);
+  const captureId = await f.captureId();
+  await f.send({ type: "popup:save", tabId: TAB, captureId });
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, captureId }), { ok: false, code: "nothing_to_save" });
+});
+
+test("background: a sign-in the person did not touch the page for leaves the unanswered one", async () => {
+  const { f } = offering();
+  const untouched = { ...CAPTURE, activated: false };
+  // With nothing held it is offered like any other.
+  await f.send(untouched, CONTENT);
+  const first = await f.captureId();
+  assert.notEqual(first, undefined);
+  await f.send(untouched, CONTENT);
+  assert.equal(await f.captureId(), first);
+  await f.send(CAPTURE, CONTENT);
+  assert.notEqual(await f.captureId(), first);
 });
 
 test("background: on a page that asks only for a one-time code, the fill writes the code into that field", async () => {

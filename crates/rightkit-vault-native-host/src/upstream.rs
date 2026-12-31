@@ -69,6 +69,10 @@ pub enum UpstreamError {
     Unpaired,
     /// A fill without a fresh click of its own.
     NoGesture,
+    /// The login was not among those offered for this sign-in, or the offer is over. Nothing was written.
+    NotOffered,
+    /// The login changed after it was offered. Nothing was written.
+    Conflict,
     /// An agent is at work, so the browser gets nothing.
     AgentActive,
     /// The engine says the request is not valid.
@@ -150,31 +154,41 @@ pub struct BrokerUpstream {
     client: Mutex<Option<Client>>,
 }
 
-fn classify(error: &ServiceError) -> UpstreamError {
-    match error.code.as_str() {
-        ERROR_FORBIDDEN | ERROR_NOT_ALLOWED | ERROR_UNAUTHENTICATED | ERROR_RATE_LIMITED => {
-            UpstreamError::Refused
+impl UpstreamError {
+    /// What the browser may be told about the engine's refusal `code`. Every code without a name of its own here is
+    /// `Internal`: nothing else of the engine reaches a browser.
+    pub fn of(code: &str) -> UpstreamError {
+        match code {
+            ERROR_FORBIDDEN | ERROR_NOT_ALLOWED | ERROR_UNAUTHENTICATED | ERROR_RATE_LIMITED => {
+                UpstreamError::Refused
+            }
+            "locked" => UpstreamError::Locked,
+            "no_vault" => UpstreamError::NoVault,
+            ERROR_UNAVAILABLE
+            | ERROR_TIMEOUT
+            | ERROR_CONNECTION_CLOSED
+            | ERROR_HOST_HANDOFF
+            | ERROR_SUITE_UNRESOLVED => UpstreamError::Unavailable,
+            ERROR_HOST_IDENTITY => UpstreamError::Identity,
+            "invalid" => UpstreamError::Invalid,
+            "unpaired" => UpstreamError::Unpaired,
+            "no_gesture" => UpstreamError::NoGesture,
+            "not_offered" => UpstreamError::NotOffered,
+            "conflict" => UpstreamError::Conflict,
+            "agent_active" => UpstreamError::AgentActive,
+            "bad_signature" | "replayed" => UpstreamError::Refused,
+            "no_match" | "unknown" => UpstreamError::NoMatch,
+            "no_secret" => UpstreamError::NoSecret,
+            "approval_pending" => UpstreamError::ApprovalPending,
+            "denied" => UpstreamError::Denied,
+            "origin_refused" | "busy" => UpstreamError::Refused,
+            _ => UpstreamError::Internal,
         }
-        "locked" => UpstreamError::Locked,
-        "no_vault" => UpstreamError::NoVault,
-        ERROR_UNAVAILABLE
-        | ERROR_TIMEOUT
-        | ERROR_CONNECTION_CLOSED
-        | ERROR_HOST_HANDOFF
-        | ERROR_SUITE_UNRESOLVED => UpstreamError::Unavailable,
-        ERROR_HOST_IDENTITY => UpstreamError::Identity,
-        "invalid" => UpstreamError::Invalid,
-        "unpaired" => UpstreamError::Unpaired,
-        "no_gesture" => UpstreamError::NoGesture,
-        "agent_active" => UpstreamError::AgentActive,
-        "bad_signature" | "replayed" => UpstreamError::Refused,
-        "no_match" | "unknown" => UpstreamError::NoMatch,
-        "no_secret" => UpstreamError::NoSecret,
-        "approval_pending" => UpstreamError::ApprovalPending,
-        "denied" => UpstreamError::Denied,
-        "origin_refused" | "busy" => UpstreamError::Refused,
-        _ => UpstreamError::Internal,
     }
+}
+
+fn classify(error: &ServiceError) -> UpstreamError {
+    UpstreamError::of(error.code.as_str())
 }
 
 impl BrokerUpstream {

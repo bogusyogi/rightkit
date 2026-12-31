@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::offers::{Asker, Offers};
 use crate::popup::{self, PopupVault, POPUP_ORIGIN};
 use crate::window::WindowModule;
 use crate::{invalid, lock, now_secs, refuse, Slot};
@@ -150,6 +151,8 @@ pub struct BrowserPairing {
     state: Mutex<State>,
     vault: Slot,
     popup: OnceLock<PopupVault>,
+    /// The logins offered to each browser for a captured sign-in.
+    offers: Mutex<Offers>,
 }
 
 fn text<'a>(params: &'a Value, name: &str) -> JobResult<&'a str> {
@@ -192,6 +195,7 @@ impl BrowserPairing {
             state: Mutex::new(State::default()),
             vault: Slot::default(),
             popup: OnceLock::new(),
+            offers: Mutex::default(),
         })
     }
 
@@ -330,7 +334,11 @@ impl BrowserPairing {
                 // The window and the pop-up both show the code, so the person can tell two browsers apart.
                 let code = code_of(key);
                 let result = handle.as_extension(key, &host, &code, session, || {
-                    popup.run(&handle, call, &body.params)
+                    let asker = Asker {
+                        key,
+                        offers: &self.offers,
+                    };
+                    popup.run(&handle, call, &body.params, &asker)
                 })?;
                 Ok(json!({ "result": result }))
             }
@@ -409,6 +417,7 @@ impl BrowserPairing {
         paired.retain(|p| p.key != key);
         self.keep(&paired)?;
         state.tokens.retain(|t| t.key != key);
+        lock(&self.offers).drop_key(key);
         if let Ok(handle) = self.vault.get() {
             handle.end_browser(key);
         }
@@ -445,6 +454,7 @@ impl WindowModule for BrowserPairing {
 
     fn on_lock(&self) {
         lock(&self.state).tokens.clear();
+        lock(&self.offers).clear();
         if let Some(popup) = self.popup.get() {
             if let Some(queue) = &popup.fill_queue {
                 queue.clear();

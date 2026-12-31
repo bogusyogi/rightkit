@@ -389,6 +389,8 @@ export function startPageAgent(options: PageAgentOptions): void {
           viewport: viewport(),
           fields: inputs.map((el) => fieldReport(el, "submitted")),
           values,
+          // Whether the person had just clicked or typed on the page. A browser that cannot tell counts as yes.
+          activated: globalThis.navigator?.userActivation?.isActive ?? true,
         })
         .catch(() => {});
     },
