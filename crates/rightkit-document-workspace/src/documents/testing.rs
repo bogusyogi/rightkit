@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use super::*;
 
 /// A backend that classifies by extension only; reads and writes are not exercised.
