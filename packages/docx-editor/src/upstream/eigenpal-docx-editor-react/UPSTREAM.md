@@ -26,6 +26,7 @@ Files here differ from the published release and are kept in upstream formatting
 | Enter in Paste Special pastes the clipboard as it was loaded | `components/dialogs/PasteSpecialDialog.tsx` |
 | A field in a popup inside the editor keeps its focus and its keys | `components/DocxEditor/PagedEditor.tsx` |
 | A loaded file replaces the open one even when both carry the same dates and title | `components/DocxEditor/loadedDocuments.ts`, `components/DocxEditor/HiddenProseMirror.tsx`, `hooks/useDocumentLoader.ts` |
+| A comment is put on the words it was started on, whatever was typed meanwhile | `components/DocxEditor/pendingComment.ts`, `components/DocxEditor.tsx` |
 
 `compiled/styles.css` is the adapter's stylesheet as built upstream from `styles/editor.css` with
 Tailwind. This package does not rebuild it, so a new utility class added to these sources needs a

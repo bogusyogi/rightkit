@@ -14,6 +14,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { Document, Theme, Style } from '@eigenpal/docx-editor-core/types/document';
 
 import { type FormattingAction, type SelectionFormatting } from './Toolbar';
+import { endPendingComment } from './DocxEditor/pendingComment';
 import { DocumentStep } from './DocxEditor/documentStep';
 import { COMMITS_EDIT } from './DocxEditor/HiddenProseMirror';
 import type { NewLists } from './DocxEditor/newLists';
@@ -1271,14 +1272,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
       const comment = createComment(addText, author);
       const view = pagedEditorRef.current?.getView();
       if (view && commentSelectionRange) {
-        const { from, to } = commentSelectionRange;
-        const pendingMark = view.state.schema.marks.comment.create({
-          commentId: PENDING_COMMENT_ID,
-        });
-        const realMark = view.state.schema.marks.comment.create({
-          commentId: comment.id,
-        });
-        const tr = view.state.tr.removeMark(from, to, pendingMark).addMark(from, to, realMark);
+        const tr = endPendingComment(view.state, PENDING_COMMENT_ID, comment.id);
         view.dispatch(tr);
       }
       setComments((prev) => [...prev, comment]);
@@ -1290,11 +1284,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     onCancelAddComment: () => {
       const view = pagedEditorRef.current?.getView();
       if (view && commentSelectionRange) {
-        const { from, to } = commentSelectionRange;
-        const pendingMark = view.state.schema.marks.comment.create({
-          commentId: PENDING_COMMENT_ID,
-        });
-        view.dispatch(view.state.tr.removeMark(from, to, pendingMark));
+        view.dispatch(endPendingComment(view.state, PENDING_COMMENT_ID));
       }
       setIsAddingComment(false);
       setCommentSelectionRange(null);
