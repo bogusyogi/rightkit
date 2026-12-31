@@ -52,3 +52,32 @@ fn a_conflict_names_what_differs_and_gives_no_secret_value() -> Result<()> {
     assert!(matches!(here.compare_heads(&item), Err(Error::Locked)));
     Ok(())
 }
+
+#[test]
+fn a_secret_kept_among_plain_fields_and_a_trashed_version_are_told() -> Result<()> {
+    let mut here = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+    let collection = here.collections()?.remove(0).id;
+    let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
+    there.unlock("correct horse")?;
+    let misplaced = |id: Option<String>, value: &str| {
+        let mut draft = login(&collection, "Shared", "made-up-one");
+        draft.id = id;
+        draft.secrets.clear();
+        draft.fields = BTreeMap::from([("password".to_string(), value.to_string())]);
+        draft
+    };
+    let item = here.save(misplaced(None, "made-up-one"), 1)?.id;
+    let shared = here.primary_revision(&item)?;
+    there.import_revision(&here.export_revision(&item, &shared)?, 2)?;
+    here.save(misplaced(Some(item.clone()), "made-up-two"), 3)?;
+    there.trash(&item, 4)?;
+    let head = there.primary_revision(&item)?;
+    here.import_revision(&there.export_revision(&item, &head)?, 5)?;
+    let fields = here.compare_heads(&item)?;
+    let named = |name: &str| fields.iter().find(|f| f.name == name);
+    let password = named("password").expect("password");
+    assert!(password.secret && password.changed && password.values.is_none());
+    assert!(named("trashed").expect("trashed").changed);
+    assert!(!format!("{fields:?}").contains("made-up"));
+    Ok(())
+}

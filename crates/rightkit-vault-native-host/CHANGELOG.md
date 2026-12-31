@@ -2,7 +2,7 @@
 
 ## 0.4.1
 
-- `status` answers `device_unlock_ready` where the app says whether its device unlock is set up and can be used.
+- `status` answers `device_unlock_ready` where the app says whether its device unlock is set up.
 
 ## 0.4.0
 

@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 
 use super::{heads_of, Body, Vault};
 use crate::error::Result;
+use crate::template::template_of;
+use crate::{hotp, totp};
 
 /// Where a compared field sits: a part of the item itself, or one of its named fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -37,9 +39,23 @@ fn differs<T: PartialEq>(mut each: impl Iterator<Item = T>) -> bool {
     }
 }
 
+/// Whether `name` is a secret of this content, by where it is kept or by what its record type or owner says it is.
+fn is_secret(body: &Body, name: &str) -> bool {
+    body.secrets.contains_key(name)
+        || [hotp::SEED_FIELD, totp::SEED_FIELD, totp::FALLBACK_SEED_FIELD].contains(&name)
+        || template_of(body.kind, &body.meta)
+            .is_some_and(|t| t.fields.iter().any(|f| f.secret && f.name == name))
+        || body
+            .meta
+            .sections
+            .iter()
+            .flat_map(|section| &section.fields)
+            .any(|custom| custom.sensitive && custom.value_key() == name)
+}
+
 impl Vault {
-    /// Every field of the heads of item `id`, and whether they disagree on it. A field that any head keeps as a secret
-    /// is a secret here.
+    /// Every field of the heads of item `id`, and whether they disagree on it. A field that is a secret
+    /// in any head is a secret here.
     pub fn compare_heads(&self, id: &str) -> Result<Vec<FieldComparison>> {
         self.keys()?;
         let item = self.stored(id)?;
@@ -77,6 +93,7 @@ impl Vault {
             part("tags", &|b| json!(b.meta.tags)),
             part("folder", &|b| json!(b.meta.folder)),
             part("sections", &|b| json!(b.meta.sections)),
+            part("trashed", &|b| json!(b.trashed_at.is_some())),
         ];
         // What a newer version wrote: its meaning is not known here, so no value is shown.
         if live().any(|b| !b.extra.is_empty() || !b.meta.other.is_empty()) {
@@ -92,7 +109,7 @@ impl Vault {
             .flat_map(|b| b.fields.keys().chain(b.secrets.keys()))
             .collect();
         for name in names {
-            out.push(if live().any(|b| b.secrets.contains_key(name)) {
+            out.push(if live().any(|b| is_secret(b, name)) {
                 FieldComparison {
                     name: name.clone(),
                     place: FieldPlace::Field,
