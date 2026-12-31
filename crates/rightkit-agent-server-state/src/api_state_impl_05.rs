@@ -106,7 +106,7 @@ impl DaemonState {
     /// Submit trusted text and report whether it was actually queued to a live
     /// engine. Transcript-only acceptance remains observable to ordinary API
     /// callers, while scheduler provenance can distinguish it from execution.
-    pub(crate) async fn submit_text_with_trust_delivery(
+    pub async fn submit_text_with_trust_delivery(
         &self,
         id: &str,
         text: &str,
@@ -193,7 +193,7 @@ impl DaemonState {
                     message,
                     phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
                 });
-            crate::api_sessions::messages::publish_turn_finished(
+            crate::signals::publish_turn_finished(
                 &live.conduit,
                 id,
                 &format!("no-provider-{seq}"),
@@ -309,7 +309,7 @@ impl DaemonState {
                     message,
                     phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
                 });
-            crate::api_sessions::messages::publish_turn_finished(
+            crate::signals::publish_turn_finished(
                 &live.conduit,
                 id,
                 &format!("no-provider-{seq}"),
@@ -367,7 +367,7 @@ impl DaemonState {
     /// [`Self::resume_session`] with the `trustWorkspace` grant of a request from a trusted
     /// source. Only for a stored chat that is not live and whose folder is `workspace_root`: the
     /// grant is for that folder and, like every such grant, is never written down.
-    pub(crate) async fn resume_session_trusted(&self, id: &str, workspace_root: &str) -> bool {
+    pub async fn resume_session_trusted(&self, id: &str, workspace_root: &str) -> bool {
         let Some(storage) = self.storage.clone() else {
             return false;
         };
@@ -1016,7 +1016,7 @@ fn load_resume_point(
     if !rightkit_agent_engine_storage::harness_options::bounded_resume() {
         return None;
     }
-    let format = crate::rehydrate::resume_state_format(env!("CARGO_PKG_VERSION"));
+    let format = crate::rehydrate::resume_state_format(rightkit_agent_server_host::SERVER_VERSION);
     let found = match pool {
         Some(pool) => pool.resume_checkpoint(session_id, &format, workspace_root),
         None => storage
@@ -1062,7 +1062,7 @@ fn store_resume_point(
     let checkpoint = rightkit_agent_engine_storage::ResumeCheckpoint {
         session_id: session_id.to_string(),
         through_seq,
-        format: crate::rehydrate::resume_state_format(env!("CARGO_PKG_VERSION")),
+        format: crate::rehydrate::resume_state_format(rightkit_agent_server_host::SERVER_VERSION),
         workspace_root,
         state_json,
     };
@@ -1076,7 +1076,7 @@ fn store_resume_point(
 /// stored since the last one, when there are enough of them. It reads the log like a resume does, so
 /// its cost is the tail, and it stops at the last turn end where every call had its result: a call
 /// whose outcome is open keeps the checkpoint behind it. Blocking; returns the seq it stored, if any.
-pub(crate) fn advance_resume_checkpoint(
+pub fn advance_resume_checkpoint(
     storage: &SharedStorage,
     session_id: &str,
 ) -> Result<Option<i64>, String> {
@@ -1199,7 +1199,7 @@ pub(super) fn for_each_stored_event_page(
 /// kept as an interrupted reply now, whatever settled facts the interrupt itself wrote after it. The
 /// next start would have found those facts and dropped the text. Call it only when the turn has ended
 /// and the event persister has caught up, so no other writer holds the next seq.
-pub(crate) fn append_partial_reply_at_shutdown(
+pub fn append_partial_reply_at_shutdown(
     store: &mut rightkit_agent_engine_storage::Storage,
     session_id: &str,
 ) -> Result<usize, String> {

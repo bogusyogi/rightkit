@@ -1,12 +1,7 @@
 use super::*;
 pub(crate) use rightkit_agent_server_live::live_session::{session_state_note, session_state_text};
 pub(crate) use rightkit_agent_server_session::reminders::*;
-
-pub(crate) fn instinct_guidance_block(state: &DaemonState) -> Option<String> {
-    let rules = state.active_instinct_rules();
-    let rule_refs = rules.iter().map(String::as_str).collect::<Vec<_>>();
-    instinct_block_from_rules(&rule_refs)
-}
+pub(crate) use rightkit_agent_server_state::api::instinct_guidance_block;
 
 // ── Slash commands ────────────────────────────────────────────────────────────
 

@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (381)
+## Rust crates (382)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -74,6 +74,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-run` | crates.io | 0.1.0 | none recorded | never published | agent-server-run | Headless run arguments, permission receipts, streaming input and output, schemas and exit codes |
 | `rightkit-agent-server-services` | crates.io | 0.1.0 | none recorded | never published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
 | `rightkit-agent-server-session` | crates.io | 0.1.0 | none recorded | never published | agent-server-session | Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands |
+| `rightkit-agent-server-state` | crates.io | 0.1.0 | none recorded | never published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
 | `rightkit-agent-server-stores` | crates.io | 0.1.0 | none recorded | never published | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
 | `rightkit-agent-server-supervision` | crates.io | 0.1.0 | none recorded | never published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
 | `rightkit-agent-server-tools` | crates.io | 0.1.0 | none recorded | never published | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |

@@ -1878,22 +1878,22 @@ mod run_tree_budget_tests {
 
 /// What precedes the JSON outcome a sub-agent's output ends with (`status`, `costUsd`,
 /// `touchedFiles`, ...), for the parent to read. It is not part of the agent's own answer.
-pub(crate) const SUBAGENT_RESULT_TRAILER: &str = "\n\n[sub-agent result] ";
+pub const SUBAGENT_RESULT_TRAILER: &str = "\n\n[sub-agent result] ";
 
 /// A sub-agent's answer without the trailing `[sub-agent result]` outcome.
 #[cfg(feature = "benchmarks")]
-pub(crate) fn without_subagent_result_trailer(output: &str) -> &str {
+pub fn without_subagent_result_trailer(output: &str) -> &str {
     output
         .rfind(SUBAGENT_RESULT_TRAILER)
         .map_or(output, |at| &output[..at])
 }
 
-pub(crate) fn subagent_result_trailer(outcome: serde_json::Value) -> String {
+pub fn subagent_result_trailer(outcome: serde_json::Value) -> String {
     format!("{SUBAGENT_RESULT_TRAILER}{outcome}")
 }
 
 /// Tells the parent that a sub-agent got no worktree of its own although others were running.
-pub(crate) fn shared_workspace_note(reason: &str) -> String {
+pub fn shared_workspace_note(reason: &str) -> String {
     format!("This sub-agent worked in the parent's workspace while another one was running, so both may have changed the same files. It got no worktree of its own: {reason}")
 }
 
@@ -1914,7 +1914,7 @@ pub(super) async fn default_worktree_refusal(parent_workspace: &str) -> Option<S
 /// Makes the worktree of a sub-agent that may write and whose caller asked for none, when others are
 /// running (its slot is already admitted, so `in_flight` counts it). `Err` is why it shares the
 /// workspace all the same: the default must not fail a child nobody asked to isolate.
-pub(crate) async fn default_subagent_worktree(
+pub async fn default_subagent_worktree(
     parent_workspace: &str,
     role: &str,
     sub_id: &str,
@@ -1936,7 +1936,7 @@ pub(crate) async fn default_subagent_worktree(
 
 /// Why a child that started alone in the parent's workspace shared it all the same: the parent
 /// started more children while it ran (`then` and `now` count them), and they get no worktree here.
-pub(crate) async fn shared_with_a_later_child(
+pub async fn shared_with_a_later_child(
     parent_workspace: &str,
     then: u32,
     now: u32,

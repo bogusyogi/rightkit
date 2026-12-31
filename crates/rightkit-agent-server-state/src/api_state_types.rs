@@ -44,7 +44,7 @@ impl rightkit_agent_coding_tools::UserQuestioner for DaemonQuestioner {
             );
             let (tx, rx) = tokio::sync::oneshot::channel::<serde_json::Value>();
             lock_recover(&store, "session.pending_questions").insert(qid.clone(), tx);
-            crate::api_sessions::approvals::note_pending_question(&session_id, &qid, &parsed);
+            crate::signals::note_pending_question(&session_id, &qid, &parsed);
 
             let seq = conduit.next_seq();
             conduit.publish(ProtocolEvent::UserQuestionAsked {
@@ -60,7 +60,7 @@ impl rightkit_agent_coding_tools::UserQuestioner for DaemonQuestioner {
             // worker forever. The keyed answer route remains the sole way to
             // resolve a question before this deadline.
             let waited = tokio::time::timeout(std::time::Duration::from_secs(30 * 60), rx).await;
-            crate::api_sessions::approvals::forget_pending_question(&session_id, &qid);
+            crate::signals::forget_pending_question(&session_id, &qid);
             let answer = match waited {
                 Ok(result) => result.map_err(|_| "question was cancelled".to_string())?,
                 Err(_) => {
@@ -111,14 +111,14 @@ pub struct DaemonState {
     pub mcp_pool: Arc<rightkit_mcp::agent_mcp::McpTransportPool>,
     /// Vendor reasoning-process supervisor. Execution authority remains in
     /// the live session gateway; this owns only process lifecycle and wire I/O.
-    pub(crate) driver_host: crate::driver_host_runtime::DriverHostRuntime,
+    pub driver_host: crate::driver_host_runtime::DriverHostRuntime,
     /// Live adapter/transport registry. This is retained alongside the executor
     /// so discovery, login status, attestation, & runtime dispatch consult one
     /// source of truth rather than a copied provider list.
     pub cli_registry: Arc<rightkit_agents::driver_host::cli_runtime::CliAdapterRegistry>,
     /// Shared generic-inference admission gate. Vendor CLI transports remain
     /// outside this gate until post-parity cleanup; Direct/Omni callers use it.
-    pub(crate) inference_scheduler: crate::inference_runtime::InferenceScheduler,
+    pub inference_scheduler: crate::inference_runtime::InferenceScheduler,
     /// Authenticated-CLI child agent executor. PR 5: when a
     /// `SubagentSpawner::spawn` call arrives with
     /// `SubagentSpawnOptions::runtime = Some(AuthenticatedCli { ... })`,
@@ -127,15 +127,15 @@ pub struct DaemonState {
     /// tests that do not wire the bridge.
     pub cli_executor:
         Option<Arc<rightkit_agents::driver_host::cli_runtime::AuthenticatedCliExecutor>>,
-    pub(crate) cli_bridge: Option<Arc<crate::driver_host_runtime::DaemonCliDriverBridge>>,
-    pub(crate) qualification_bindings: Arc<std::sync::RwLock<HashSet<String>>>,
+    pub cli_bridge: Option<Arc<crate::driver_host_runtime::DaemonCliDriverBridge>>,
+    pub qualification_bindings: Arc<std::sync::RwLock<HashSet<String>>>,
     /// Binding-scoped plaintext launch material. Secrets live only in memory;
     /// storage retains lease hashes and non-secret binding metadata.
-    pub(crate) cli_launch_contexts: Option<Arc<crate::api::api_state::StoredCliLaunchContexts>>,
+    pub cli_launch_contexts: Option<Arc<crate::api::api_state::StoredCliLaunchContexts>>,
     /// Serializes binding + lease + process authority transitions. This closes
     /// start/open/resume races where a losing request could invalidate a live
     /// process instance or rotate its lease underneath it.
-    pub(crate) driver_authority_lock: Arc<tokio::sync::Mutex<()>>,
+    pub driver_authority_lock: Arc<tokio::sync::Mutex<()>>,
     /// Snapshot of the provider ids the `CliAdapterRegistry` knows
     /// about. Re-read on every spawn so adapters registered after the
     /// daemon came up (hot reload, PR 3 attestation updates) take

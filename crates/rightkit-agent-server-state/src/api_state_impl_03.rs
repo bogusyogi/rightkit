@@ -1,7 +1,7 @@
 use super::*;
 
 impl DaemonState {
-    pub(crate) fn create_recipe_session_with_toolset_policy(
+    pub fn create_recipe_session_with_toolset_policy(
         &self,
         id: &str,
         workspace_root: &str,
@@ -100,7 +100,7 @@ impl DaemonState {
         }
     }
 
-    pub(crate) fn create_session_with_options(
+    pub fn create_session_with_options(
         &self,
         id: &str,
         role: Option<&str>,

@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use rightkit_agent_server_state::api::load_workspace_config_with_env;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,12 +97,4 @@ pub struct AwaySummaryQuery {
 
 fn default_title() -> String {
     "New session".into()
-}
-
-pub(crate) fn load_workspace_config_with_env(
-    workspace: &FsPath,
-) -> rightkit_agent_config::HostConfig {
-    // One loader for both paths (issue 445 review): the granted path differs only in the
-    // grant bit, so the two cannot drift.
-    crate::daemon_state::load_workspace_config_granted(workspace, false)
 }

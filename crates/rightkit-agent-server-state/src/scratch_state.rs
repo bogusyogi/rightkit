@@ -3,7 +3,7 @@
 
 use crate::api::DaemonState;
 
-pub(crate) fn use_scratch_state() {
+pub fn use_scratch_state() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let parent =
@@ -20,7 +20,12 @@ pub(crate) fn use_scratch_state() {
     });
 }
 
-pub(crate) fn scratch_daemon() -> DaemonState {
+pub fn scratch_daemon() -> DaemonState {
     use_scratch_state();
     DaemonState::new("test-token")
+}
+
+pub fn install_profile() {
+    use rightkit_agent_coding_tools::process_resource_authority as authority;
+    let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
 }

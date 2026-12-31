@@ -564,6 +564,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-state",
+      "capability": "agent-server-state",
+      "summary": "Concrete agent daemon state, session lifecycle, routing and orchestration.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns the concrete daemon and its coordinated session transitions. HTTP handlers and executable composition remain in the server. The bundled role packs move with their router."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-stores",
       "capability": "agent-server-stores",
       "summary": "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs.",

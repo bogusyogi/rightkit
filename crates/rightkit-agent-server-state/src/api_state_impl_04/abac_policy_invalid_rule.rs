@@ -130,134 +130,11 @@ pub(in super::super) fn isolation_refused(
     ))
 }
 
-#[cfg(test)]
-mod isolation_refusal_tests {
-    use super::*;
-
-    fn git(folder: &std::path::Path, args: &[&str]) {
-        let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        let done = rightkit_child_process::command_std("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", nowhere)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .current_dir(folder)
-            .status()
-            .expect("git runs");
-        assert!(done.success(), "git {args:?}");
-    }
-
-    fn bypass_session(state: &DaemonState, id: &str, workspace: &str) -> Arc<LiveSession> {
-        use rightkit_agent_coding_tools::process_resource_authority as authority;
-        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
-        state.create_session_with_options(
-            id,
-            None,
-            workspace,
-            id,
-            None,
-            SessionRuntimeOptions {
-                permission_mode: Some(rightkit_agent_policy::PermissionMode::Bypass),
-                ..SessionRuntimeOptions::default()
-            },
-        )
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_repository_git_can_make_no_worktree_of_is_refused_not_run_in_place() {
-        let state = crate::scratch_state::scratch_daemon();
-        let folder = tempfile::tempdir().expect("folder");
-        let repo = folder.path().join("repo");
-        std::fs::create_dir(&repo).expect("repo");
-        // Its data lies elsewhere, so the sandboxed `git worktree add` is refused.
-        let data = folder.path().join("data");
-        let separate = format!("--separate-git-dir={}", data.display());
-        git(&repo, &["init", "--quiet", &separate]);
-        git(
-            &repo,
-            &["commit", "--quiet", "--allow-empty", "-m", "first"],
-        );
-        let workspace = repo.to_string_lossy().into_owned();
-        let live = bypass_session(&state, "refused-isolation", &workspace);
-        assert!(live.msg_tx.is_none());
-        assert_ne!(live.workspace_root, workspace);
-        assert!(live.no_engine_reply().starts_with("Session refused"));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_folder_that_can_have_no_worktree_runs_in_place() {
-        let state = crate::scratch_state::scratch_daemon();
-        let plain = tempfile::tempdir().expect("plain folder");
-        let unborn = tempfile::tempdir().expect("repository without a commit");
-        git(unborn.path(), &["init", "--quiet"]);
-        for (id, folder) in [("in-place-plain", &plain), ("in-place-unborn", &unborn)] {
-            let workspace = folder.path().to_string_lossy().into_owned();
-            let live = bypass_session(&state, id, &workspace);
-            assert_eq!(live.workspace_root, workspace, "{id}");
-            assert!(live.isolation_refusal.is_none(), "{id}");
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_running_session_switches_to_bypass_only_where_it_could_have_started_in_it() {
-        use rightkit_agent_coding_tools::process_resource_authority as authority;
-        use rightkit_agent_policy::PermissionMode;
-        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
-        let state = crate::scratch_state::scratch_daemon();
-        let plain = tempfile::tempdir().expect("plain folder");
-        let repo = tempfile::tempdir().expect("repository");
-        git(repo.path(), &["init", "--quiet"]);
-        git(
-            repo.path(),
-            &["commit", "--quiet", "--allow-empty", "-m", "first"],
-        );
-        let trusted = |folder: &tempfile::TempDir| {
-            let workspace = folder.path().to_string_lossy().into_owned();
-            let record = crate::api_stores::WorkspaceTrustRecord {
-                trust: "trusted".to_string(),
-                // The other in-memory records are dropped at the next read of the trust file.
-                approved_by: Some("--trust-workspace".to_string()),
-                updated_at: rightkit_agent_engine_protocol::now_iso(),
-            };
-            let key = crate::api::workspace_trust_key(&workspace);
-            crate::api::lock_recover(&state.workspace_trust_store, "state.workspace_trust_store")
-                .projects
-                .insert(key, record);
-            workspace
-        };
-        let (plain, repo) = (trusted(&plain), trusted(&repo));
-        let switch = |live: &Arc<LiveSession>| {
-            crate::api_permissions::apply_live_permission_mode(
-                &state,
-                live,
-                PermissionMode::Bypass,
-                false,
-            )
-        };
-
-        let in_folder = state.create_session("switch-in-repo", None, &repo, "in repo", None);
-        let refusal = switch(&in_folder).expect_err("it works in the folder itself");
-        assert!(refusal.contains("worktree of its own"), "{refusal}");
-        let tx = in_folder.permission_mode_tx.as_ref().expect("mode channel");
-        assert_ne!(*tx.borrow(), PermissionMode::Bypass);
-
-        let in_plain = state.create_session("switch-plain", None, &plain, "plain", None);
-        assert_eq!(switch(&in_plain), Ok(()));
-
-        let isolated = bypass_session(&state, "switch-isolated", &repo);
-        assert_ne!(isolated.workspace_root, repo);
-        let tx = isolated.permission_mode_tx.as_ref().expect("mode channel");
-        tx.send_replace(PermissionMode::Ask);
-        assert_eq!(switch(&isolated), Ok(()));
-        assert_eq!(*tx.borrow(), PermissionMode::Bypass);
-    }
-}
-
 /// Serialises the check-then-insert window of session creation (CR3).
 pub(in super::super) static SESSION_CREATE_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Run `act` while no session can be constructed, so what it finds not live stays so until it is done.
-pub(crate) fn while_no_session_is_created<T>(act: impl FnOnce() -> T) -> T {
+pub fn while_no_session_is_created<T>(act: impl FnOnce() -> T) -> T {
     let _paused = SESSION_CREATE_GATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -495,7 +372,10 @@ pub(in super::super) fn own_tool_limit(
     else {
         return ceiling;
     };
-    match crate::api_toolsets::resolve_toolset_profile_with_config(own, workspace_config) {
+    match rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(
+        own,
+        workspace_config,
+    ) {
         Ok(profile) => {
             crate::api_toolsets::apply_toolset_profile(Some(&profile), ceiling.0, ceiling.1)
         }
@@ -600,7 +480,7 @@ pub(in super::super) fn leads_elsewhere(base: &std::path::Path, below: &std::pat
 impl DaemonState {
     /// Why `mode` may not be applied to `live`: it calls for the session's own worktree, and a link
     /// on the way there stops that being made.
-    pub(crate) fn linked_isolation_refusal(
+    pub fn linked_isolation_refusal(
         &self,
         live: &LiveSession,
         mode: rightkit_agent_policy::PermissionMode,
@@ -627,7 +507,7 @@ pub(in super::super) fn is_unlinked_stored_root(
 ) -> bool {
     // A caller may have spelled the root from the canonical form of `top`.
     let real_top = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
-    let plain_top = crate::api_permissions::strip_verbatim_prefix(&real_top.to_string_lossy());
+    let plain_top = crate::api_stores::strip_verbatim_prefix(&real_top.to_string_lossy());
     let linked_below_top = root
         .strip_prefix(top)
         .or_else(|_| root.strip_prefix(&real_top))
@@ -675,7 +555,7 @@ pub(in super::super) fn absolute_stored_root(
 
 /// The folder a fork of the sub-session `child` starts in, or `None` when a resume of `child` would
 /// refuse its stored one.
-pub(crate) fn inherited_child_root(
+pub fn inherited_child_root(
     child: &rightkit_agent_engine_storage::SessionRow,
     rows: &[rightkit_agent_engine_storage::SessionRow],
 ) -> Option<String> {

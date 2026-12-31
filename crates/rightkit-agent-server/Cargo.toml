@@ -29,11 +29,12 @@ state-store-env = ["rightkit-agent-server-stores/state-store-env"]
 # get an A2A adapter.
 workflow-a2a-env = ["rightkit-agent-server-workflow/workflow-a2a-env"]
 # The evaluation harness (benchmark, compare, terminal-bench, executed and corpus bake-offs, soak).
-benchmarks = ["rightkit-agent-server-launch/benchmarks"]
+benchmarks = ["rightkit-agent-server-launch/benchmarks", "rightkit-agent-server-state/benchmarks"]
 qualification = ["rightkit-agent-engine-core/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
 [dependencies]
+rightkit-agent-server-state = { version = "0.1.0", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
@@ -51,7 +52,7 @@ rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-serve
 rightkit-agent-server-context = { version = "0.1.0", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-cli = { version = "0.1.0", path = "../rightkit-agent-server-cli" }
-rightkit-agent-server-host = { version = "0.7.3", path = "../rightkit-agent-server-host" }
+rightkit-agent-server-host = { version = "=0.7.3", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.2", path = "../rightkit-agent-server-contract" }
 rightkit-agent-server-tui = { version = "0.1.0", path = "../rightkit-agent-server-tui" }
 rightkit-doctor = { version = "0.2.0", path = "../rightkit-doctor" }
@@ -129,6 +130,7 @@ tempfile = { version = "3" }
 base64 = { version = "0.23" }
 
 [dev-dependencies]
+rightkit-agent-server-state = { version = "0.1.0", path = "../rightkit-agent-server-state", features = ["test-support"] }
 # A paused clock for the waits that end after minutes.
 tokio = { workspace = true, features = ["test-util"] }
 

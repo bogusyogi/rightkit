@@ -3,7 +3,7 @@
 //! Decomposed out of `api_drivers.rs` (ra-016): this module owns profile
 //! defaults, auth-mode parsing, native route resolution,
 //! attestation matching, and profile persistence. It has no route handlers
-//! of its own — `api_drivers.rs` re-exports everything here (`pub(crate) use
+//! of its own — `api_drivers.rs` re-exports everything here (`pub use
 //! cli_profiles::*;`) and keeps calling these functions unqualified from its
 //! HTTP handlers exactly as before the split, so the facade's public routes,
 //! wire formats, and authorization boundaries are unchanged.
@@ -17,7 +17,7 @@ use crate::api::{now_iso, DaemonState};
 
 use super::{capability_schema, DRIVER_BLOCKED_TOOLS, SPECIAL_TOOLS};
 
-pub(crate) fn default_cli_profile(
+pub fn default_cli_profile(
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
 ) -> rightkit_agents::driver_host::cli_runtime::CliAccountProfile {
     let managed_home =
@@ -37,7 +37,7 @@ pub(crate) fn default_cli_profile(
     }
 }
 
-pub(crate) fn cli_auth_mode(value: &str) -> rightkit_agents::driver_host::cli_runtime::CliAuthMode {
+pub fn cli_auth_mode(value: &str) -> rightkit_agents::driver_host::cli_runtime::CliAuthMode {
     match value {
         "native_cli_account" => {
             rightkit_agents::driver_host::cli_runtime::CliAuthMode::NativeCliAccount
@@ -50,13 +50,13 @@ pub(crate) fn cli_auth_mode(value: &str) -> rightkit_agents::driver_host::cli_ru
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ResolvedCliLaunchRoute {
+pub struct ResolvedCliLaunchRoute {
     pub launch_profile: rightkit_agents::driver_host::cli_runtime::CliAccountProfile,
     pub effective_profile_hash: String,
     pub model_id: Option<String>,
 }
 #[derive(Debug)]
-pub(crate) enum CliLaunchRouteError {
+pub enum CliLaunchRouteError {
     InvalidRouteMode,
     NativeLoginRequired,
     AttestationMissing,
@@ -64,18 +64,18 @@ pub(crate) enum CliLaunchRouteError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CliRouteMode {
+pub enum CliRouteMode {
     Native,
 }
 
-pub(crate) fn parse_cli_route_mode(value: &str) -> Result<CliRouteMode, CliLaunchRouteError> {
+pub fn parse_cli_route_mode(value: &str) -> Result<CliRouteMode, CliLaunchRouteError> {
     match value {
         "" | "native" => Ok(CliRouteMode::Native),
         _ => Err(CliLaunchRouteError::InvalidRouteMode),
     }
 }
 
-pub(crate) fn missing_default_profile_is_allowed(
+pub fn missing_default_profile_is_allowed(
     mode: CliRouteMode,
     provider_id: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     profile_id: &str,
@@ -88,7 +88,7 @@ pub(crate) fn missing_default_profile_is_allowed(
         && rightkit_agents::driver_host::host_options::built_in_provider_offered("codex")
 }
 
-pub(crate) fn missing_default_profile_is_allowed_current(
+pub fn missing_default_profile_is_allowed_current(
     provider_id: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     profile_id: &str,
 ) -> Result<bool, CliLaunchRouteError> {
@@ -102,7 +102,7 @@ pub(crate) fn missing_default_profile_is_allowed_current(
     ))
 }
 
-pub(crate) fn binding_route_tuple_matches(
+pub fn binding_route_tuple_matches(
     binding: &rightkit_agent_engine_storage::DriverBindingRow,
     resolved: &ResolvedCliLaunchRoute,
 ) -> bool {
@@ -121,12 +121,12 @@ impl CliLaunchRouteError {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ResolvedCliAttestation {
+pub struct ResolvedCliAttestation {
     pub row: rightkit_agent_engine_storage::CliHarnessAttestationRow,
     pub inputs: rightkit_agents::driver_host::cli_runtime::AttestationInputs,
 }
 
-pub(crate) async fn matching_route_attestation(
+pub async fn matching_route_attestation(
     state: &DaemonState,
     provider: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     discovery: &rightkit_agents::driver_host::cli_runtime::CliDiscovery,
@@ -164,7 +164,7 @@ impl std::fmt::Display for CliLaunchRouteError {
     }
 }
 
-pub(crate) async fn resolve_cli_launch_route(
+pub async fn resolve_cli_launch_route(
     _state: &DaemonState,
     _provider_id: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     profile: rightkit_agents::driver_host::cli_runtime::CliAccountProfile,
@@ -187,7 +187,7 @@ pub(crate) async fn resolve_cli_launch_route(
     })
 }
 
-pub(crate) fn current_launch_attestation_inputs(
+pub fn current_launch_attestation_inputs(
     provider_id: &rightkit_agents::driver_host::cli_runtime::CliProviderId,
     row: &rightkit_agent_engine_storage::CliHarnessAttestationRow,
     discovery: &rightkit_agents::driver_host::cli_runtime::CliDiscovery,
@@ -221,7 +221,7 @@ pub(crate) fn current_launch_attestation_inputs(
     )
 }
 
-pub(crate) fn gateway_tool_schema_hash() -> Result<String, serde_json::Error> {
+pub fn gateway_tool_schema_hash() -> Result<String, serde_json::Error> {
     let mut registry = ToolRegistry::build_default();
     crate::host_options::apply_tool_registry_controls(&mut registry);
     let mut names = registry
@@ -241,7 +241,7 @@ pub(crate) fn gateway_tool_schema_hash() -> Result<String, serde_json::Error> {
         .map(|bytes| rightkit_fs::digest::sha256_bytes(AsRef::<[u8]>::as_ref(&bytes)))
 }
 
-pub(crate) async fn persisted_cli_profile(
+pub async fn persisted_cli_profile(
     state: &DaemonState,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
 ) -> Result<rightkit_agents::driver_host::cli_runtime::CliAccountProfile, StatusCode> {
@@ -300,7 +300,7 @@ fn claims_claude_account(
 ///
 /// The profile id and the stored fingerprint are left alone: the harness check is about the
 /// program, the policy and the tool channel, which are the same for every account.
-pub(crate) fn apply_claude_account(
+pub fn apply_claude_account(
     profile: &mut rightkit_agents::driver_host::cli_runtime::CliAccountProfile,
     session: Option<(&str, &str)>,
 ) {
@@ -347,7 +347,7 @@ pub(crate) fn apply_claude_account(
 }
 
 /// The Claude profile for one chat: `persisted_cli_profile` with the chat's own account applied.
-pub(crate) async fn cli_profile_for_session(
+pub async fn cli_profile_for_session(
     state: &DaemonState,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
     session_id: &str,
@@ -362,7 +362,7 @@ pub(crate) async fn cli_profile_for_session(
 }
 
 /// `cli_profile_for_session`, refused with 409 when the chat's account holds no sign-in.
-pub(crate) async fn launchable_cli_profile_for_session(
+pub async fn launchable_cli_profile_for_session(
     state: &DaemonState,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
     session_id: &str,
@@ -375,7 +375,7 @@ pub(crate) async fn launchable_cli_profile_for_session(
     Ok(profile)
 }
 
-pub(crate) async fn launchable_cli_profile(
+pub async fn launchable_cli_profile(
     state: &DaemonState,
     provider_id: rightkit_agents::driver_host::cli_runtime::CliProviderId,
 ) -> Result<rightkit_agents::driver_host::cli_runtime::CliAccountProfile, StatusCode> {
@@ -389,7 +389,7 @@ pub(crate) async fn launchable_cli_profile(
     Ok(profile)
 }
 
-pub(crate) async fn persist_cli_profile(
+pub async fn persist_cli_profile(
     state: &DaemonState,
     profile: &rightkit_agents::driver_host::cli_runtime::CliAccountProfile,
 ) -> Result<(), StatusCode> {

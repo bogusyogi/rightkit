@@ -45,12 +45,12 @@ pub(crate) fn configured_provider_api_key_without_fallback(
 /// It resolves paths through live sessions when present, then uses persisted
 /// parent/status columns as restart-safe authority; it owns no second registry.
 #[derive(Clone)]
-pub(crate) struct DaemonSubagentSupervisor {
+pub struct DaemonSubagentSupervisor {
     pub(super) state: DaemonState,
 }
 
 impl DaemonSubagentSupervisor {
-    pub(crate) fn new(state: DaemonState) -> Self {
+    pub fn new(state: DaemonState) -> Self {
         Self { state }
     }
 
@@ -321,12 +321,12 @@ impl Default for TelegramRemoteStatus {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct SubagentFork {
-    pub(crate) sub_session_id: String,
-    pub(crate) parent_session_id: String,
-    pub(crate) role: String,
+pub struct SubagentFork {
+    pub sub_session_id: String,
+    pub parent_session_id: String,
+    pub role: String,
     pub(super) task: String,
-    pub(crate) workspace_root: String,
+    pub workspace_root: String,
     pub(super) execution_backend: Option<String>,
     pub(super) execution_workspace_id: Option<String>,
     pub(super) execution_workspace_path: Option<PathBuf>,
@@ -597,7 +597,7 @@ pub(crate) fn fork_seed_events(
 /// native model keeps legacy provider derivation (model slug -> provider);
 /// an explicit provider/model pair remains paired and wins over inheritance.
 /// The result is carried on the child runtime options only, never persisted.
-pub(crate) fn native_spawn_route(
+pub fn native_spawn_route(
     options: &rightkit_agent_coding_tools::SubagentSpawnOptions,
 ) -> Option<(String, String)> {
     let runtime = options.runtime.as_ref()?;
@@ -618,15 +618,15 @@ pub(crate) fn native_spawn_route(
 
 /// The identity a sub-agent fork is created with: its session id, its parent's, its role, its
 /// task and the workspace root it works in.
-pub(crate) struct SubagentIdentity {
-    pub(crate) sub_session_id: String,
-    pub(crate) parent_session_id: String,
-    pub(crate) role: String,
-    pub(crate) task: String,
-    pub(crate) workspace_root: String,
+pub struct SubagentIdentity {
+    pub sub_session_id: String,
+    pub parent_session_id: String,
+    pub role: String,
+    pub task: String,
+    pub workspace_root: String,
 }
 
-pub(crate) fn build_subagent_fork(
+pub fn build_subagent_fork(
     identity: SubagentIdentity,
     parent_session: Option<&Arc<LiveSession>>,
     options: &rightkit_agent_coding_tools::SubagentSpawnOptions,
@@ -937,34 +937,34 @@ pub(super) fn effective_child_disallowed_tools(
 
 /// Which sub-agent a runtime span is about: the parent and child sessions, the role and task,
 /// and the workspace the span is recorded against.
-pub(crate) struct SubagentSpanSubject<'a> {
-    pub(crate) parent_session_id: &'a str,
-    pub(crate) sub_session_id: &'a str,
-    pub(crate) role: &'a str,
-    pub(crate) task: &'a str,
-    pub(crate) workspace: &'a str,
+pub struct SubagentSpanSubject<'a> {
+    pub parent_session_id: &'a str,
+    pub sub_session_id: &'a str,
+    pub role: &'a str,
+    pub task: &'a str,
+    pub workspace: &'a str,
 }
 
 /// How the sub-agent executes: the backend, workspace id and network profile it inherited, and
 /// the MCP channel it reports on.
-pub(crate) struct SubagentSpanExecution<'a> {
-    pub(crate) execution_backend: Option<&'a str>,
-    pub(crate) execution_workspace_id: Option<&'a str>,
-    pub(crate) execution_network_profile: Option<&'a str>,
-    pub(crate) mcp_channel: Option<&'a str>,
+pub struct SubagentSpanExecution<'a> {
+    pub execution_backend: Option<&'a str>,
+    pub execution_workspace_id: Option<&'a str>,
+    pub execution_network_profile: Option<&'a str>,
+    pub mcp_channel: Option<&'a str>,
 }
 
 /// One runtime span: the middleware phase and status it records, the span it nests under, the
 /// message shown with it, and the extra attributes merged into it.
-pub(crate) struct SubagentSpan<'a> {
-    pub(crate) phase: MiddlewarePhase,
-    pub(crate) status: &'a str,
+pub struct SubagentSpan<'a> {
+    pub phase: MiddlewarePhase,
+    pub status: &'a str,
     pub(crate) parent_span_id: Option<&'a str>,
-    pub(crate) message: Option<&'a str>,
-    pub(crate) extra: serde_json::Value,
+    pub message: Option<&'a str>,
+    pub extra: serde_json::Value,
 }
 
-pub(crate) fn record_subagent_runtime_span(
+pub fn record_subagent_runtime_span(
     state: &DaemonState,
     subject: SubagentSpanSubject<'_>,
     execution: SubagentSpanExecution<'_>,
@@ -1061,7 +1061,7 @@ pub(super) fn api_middleware_phase_key(phase: MiddlewarePhase) -> &'static str {
 /// other has only half written ("failed to read .git/worktrees/<name>/commondir").
 pub(super) static WORKTREE_ADD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(crate) async fn prepare_subagent_workspace(
+pub async fn prepare_subagent_workspace(
     parent_workspace: &str,
     role: &str,
     sub_id: &str,
@@ -1071,7 +1071,7 @@ pub(crate) async fn prepare_subagent_workspace(
         return Ok((parent_workspace.to_string(), None));
     };
     // Git on Windows makes no worktree at a `\\?\` path.
-    let plain_parent = crate::api_permissions::strip_verbatim_prefix(parent_workspace);
+    let plain_parent = crate::api_stores::strip_verbatim_prefix(parent_workspace);
     let parent_workspace = plain_parent.as_str();
     let path = worktree
         .path

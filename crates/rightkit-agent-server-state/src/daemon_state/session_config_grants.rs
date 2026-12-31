@@ -10,7 +10,7 @@ pub(super) static SESSION_CONFIG_GRANTS: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Default::default);
 
 /// Record (or clear) the config-layer grant of `session_id`.
-pub(crate) fn set_session_config_grant(session_id: &str, granted: bool) {
+pub fn set_session_config_grant(session_id: &str, granted: bool) {
     let mut grants = SESSION_CONFIG_GRANTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -22,7 +22,7 @@ pub(crate) fn set_session_config_grant(session_id: &str, granted: bool) {
 }
 
 /// Whether `session_id` carries the config-layer grant (read by sub-agent spawn).
-pub(crate) fn session_config_granted(session_id: &str) -> bool {
+pub fn session_config_granted(session_id: &str) -> bool {
     SESSION_CONFIG_GRANTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -34,7 +34,7 @@ pub(crate) fn session_config_granted(session_id: &str) -> bool {
 /// filesystem root nor the home directory, so one request cannot trust every project under it.
 /// Both spellings are compared as `workspace_trust_key` normalises them (the key every trust
 /// reader uses), the raw root and its canonical form.
-pub(crate) fn trust_grant_allowed(workspace_root: &str) -> bool {
+pub fn trust_grant_allowed(workspace_root: &str) -> bool {
     let binding = crate::project_binding::ProjectBinding::bind(workspace_root);
     if !matches!(
         binding.evaluate(workspace_root),
@@ -68,7 +68,7 @@ pub(crate) fn trust_grant_allowed(workspace_root: &str) -> bool {
 
 /// `load_workspace_config_with_env` for a session that may carry the config-layer grant: the
 /// workspace layer loads whole when `granted`, otherwise exactly as the ungranted loader does.
-pub(crate) fn load_workspace_config_granted(
+pub fn load_workspace_config_granted(
     workspace: &std::path::Path,
     granted: bool,
 ) -> rightkit_agent_config::HostConfig {
@@ -155,7 +155,7 @@ pub(crate) fn storage_run_budget_persist(
 
 impl<P: HoldsRunBudget> SubagentBudgetSlot<P> {
     /// Wrap a slot that `try_admit` just returned `Admit` for.
-    pub(crate) fn admitted(owner: std::sync::Arc<P>) -> Self {
+    pub fn admitted(owner: std::sync::Arc<P>) -> Self {
         Self {
             owner,
             state: BudgetSlotState::Admitted,
@@ -171,13 +171,13 @@ impl<P: HoldsRunBudget> SubagentBudgetSlot<P> {
     }
 
     /// The caller released the slot itself (under the ledger lock).
-    pub(crate) fn disarm(&mut self) {
+    pub fn disarm(&mut self) {
         self.state = BudgetSlotState::Released;
     }
 
     /// The child session now exists; from here a drop releases its slot
     /// exactly once and interrupts it.
-    pub(crate) fn registered(
+    pub fn registered(
         &mut self,
         child_id: &str,
         interrupt: Option<tokio::sync::watch::Sender<bool>>,
@@ -193,7 +193,7 @@ impl<P: HoldsRunBudget> SubagentBudgetSlot<P> {
 
     /// Normal completion: release the slot (cumulative holds) without
     /// interrupting the child, which has already settled.
-    pub(crate) async fn complete(&mut self) {
+    pub async fn complete(&mut self) {
         // Take the state only once the lock is held, so a drop while waiting
         // for the lock still releases through `Drop`.
         let owner = self.owner.clone();
@@ -888,7 +888,10 @@ pub(super) fn subagent_may_write(
             .unwrap_or(toolset)
     });
     for name in [configured, from_pack].into_iter().flatten() {
-        if let Ok(profile) = crate::api_toolsets::resolve_toolset_profile_with_config(&name, config)
+        if let Ok(profile) =
+            rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(
+                &name, config,
+            )
         {
             if profile.read_only {
                 return false;
@@ -1169,7 +1172,7 @@ pub(super) fn native_spawn_task_spec(
 impl DaemonState {
     /// Root-controller handoffs fence new daemon intake until ownership has
     /// moved to a destination runtime.
-    pub(crate) fn handoff_intake_is_fenced(&self, session_id: &str) -> bool {
+    pub fn handoff_intake_is_fenced(&self, session_id: &str) -> bool {
         let _controller = &self.handoff_controller;
         rightkit_agent_coding_tools::handoff::HandoffController::is_in_flight(session_id)
     }
@@ -1218,7 +1221,7 @@ impl rightkit_agent_coding_tools::SubagentSpawner for DaemonState {
             .agents
             .get(role)
             .and_then(|agent| {
-                crate::api_toolsets::resolve_toolset_profile_with_config(
+                rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(
                     agent.toolset.trim(),
                     &config,
                 )

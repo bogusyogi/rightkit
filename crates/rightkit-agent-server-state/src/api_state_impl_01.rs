@@ -188,7 +188,7 @@ impl DaemonState {
         }
     }
 
-    pub(crate) fn dispatch_classifier(&self) -> Option<Arc<dyn DispatchClassifier>> {
+    pub fn dispatch_classifier(&self) -> Option<Arc<dyn DispatchClassifier>> {
         let cfg = self.engine_cfg.clone()?;
         // The dynamic client takes the checked path every turn uses (egress pin, native sign-in,
         // the Messages protocol on `api.anthropic.com`).
@@ -201,7 +201,7 @@ impl DaemonState {
         Some(Arc::new(LlmDispatchClassifier { llm }))
     }
 
-    pub(crate) fn active_instinct_rules(&self) -> Vec<String> {
+    pub fn active_instinct_rules(&self) -> Vec<String> {
         lock_recover(&self.instincts, "instincts")
             .active()
             .iter()
@@ -306,7 +306,7 @@ impl DaemonState {
         );
         let store = lock_recover(&self.permission_rule_store, "permission_rule_store").clone();
         // Matched by normalised workspace key (trailing separators, case, links), not raw text.
-        let project_rules = crate::api_permissions::project_rules_for(&store, workspace_root);
+        let project_rules = crate::api_skills::project_rules_for(&store, workspace_root);
         for (source, persisted) in [
             (rightkit_agent_policy::RuleSource::User, &store.user),
             (rightkit_agent_policy::RuleSource::Project, &project_rules),
@@ -349,7 +349,7 @@ impl DaemonState {
         }
     }
 
-    pub(crate) fn workspace_trust_for(
+    pub fn workspace_trust_for(
         &self,
         workspace_root: &str,
     ) -> rightkit_agent_policy::WorkspaceTrust {
@@ -362,7 +362,7 @@ impl DaemonState {
     /// and a revoke write it while this process runs. The held copy becomes what the file says, so
     /// a record that is gone, or a file that cannot be read, grants nothing. A `--trust-workspace`
     /// grant is in memory only and stays over the file's record.
-    pub(crate) fn workspace_trust_record(
+    pub fn workspace_trust_record(
         &self,
         workspace_root: &str,
     ) -> Option<crate::api_stores::WorkspaceTrustRecord> {
@@ -395,14 +395,14 @@ pub(super) struct ScopedCliLaunchContext {
 }
 
 impl StoredCliLaunchContexts {
-    pub(crate) fn new(storage: crate::api::SharedStorage) -> Self {
+    pub fn new(storage: crate::api::SharedStorage) -> Self {
         Self {
             storage,
             contexts: std::sync::RwLock::new(HashMap::new()),
         }
     }
 
-    pub(crate) fn insert(
+    pub fn insert(
         &self,
         binding_id: String,
         session_id: String,
@@ -428,7 +428,7 @@ impl StoredCliLaunchContexts {
         Ok(())
     }
 
-    pub(crate) fn remove(&self, binding_id: &str) {
+    pub fn remove(&self, binding_id: &str) {
         if let Ok(mut contexts) = self.contexts.write() {
             contexts.remove(binding_id);
         }

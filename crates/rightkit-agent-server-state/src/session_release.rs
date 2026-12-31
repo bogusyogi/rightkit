@@ -46,7 +46,7 @@ fn release_unless_live(state: &DaemonState, session_id: &str) -> bool {
             .release_session(session_id);
         crate::api::forget_session_context(session_id);
         crate::api::forget_told_session_state(session_id);
-        crate::api_sessions::approvals::forget_session_questions(session_id);
+        crate::signals::forget_session_questions(session_id);
         rightkit_agent_server_live::steering::retire_delivered_steering_queue(session_id);
         crate::approval_binding::forget_session(session_id);
         crate::completion_tests::forget_session(session_id);
@@ -70,7 +70,7 @@ fn release_unless_live(state: &DaemonState, session_id: &str) -> bool {
 /// Why `session` may not be put to sleep now, or `None` when nothing needs it. Called with the live
 /// map locked, so the count of its holders cannot grow meanwhile: whoever works with a session (a
 /// request, an event stream, a workflow step, a vendor driver) holds it.
-pub(crate) fn in_use(session: &Arc<LiveSession>) -> Option<&'static str> {
+pub fn in_use(session: &Arc<LiveSession>) -> Option<&'static str> {
     use rightkit_agent_coding_tools::background_shell::BgStatus;
     let id = session.id.as_str();
     if session.live_turn_handle.is_active()
@@ -169,7 +169,7 @@ fn mode_of(session: &LiveSession) -> PermissionMode {
 /// When each session was last seen in use, in milliseconds since the epoch. A session's update time
 /// is that of its last message, so without this a long turn's session would count as idle since the
 /// turn began.
-pub(crate) fn last_in_use() -> MutexGuard<'static, HashMap<String, u128>> {
+pub fn last_in_use() -> MutexGuard<'static, HashMap<String, u128>> {
     static LAST: OnceLock<Mutex<HashMap<String, u128>>> = OnceLock::new();
     LAST.get_or_init(Default::default)
         .lock()
@@ -177,7 +177,7 @@ pub(crate) fn last_in_use() -> MutexGuard<'static, HashMap<String, u128>> {
 }
 
 /// [`in_use`], remembered: the time counts as activity.
-pub(crate) fn in_use_now(session: &Arc<LiveSession>) -> bool {
+pub fn in_use_now(session: &Arc<LiveSession>) -> bool {
     let Some(reason) = in_use(session) else {
         return false;
     };
@@ -186,7 +186,7 @@ pub(crate) fn in_use_now(session: &Arc<LiveSession>) -> bool {
     true
 }
 
-pub(crate) fn last_in_use_ms(session_id: &str) -> Option<u128> {
+pub fn last_in_use_ms(session_id: &str) -> Option<u128> {
     last_in_use().get(session_id).copied()
 }
 
@@ -217,7 +217,7 @@ fn session_grants(rules: &RuleStore) -> RuleStore {
 }
 
 /// Take the whole tree out of the live map, or none of it when any of its sessions is in use.
-pub(crate) fn put_to_sleep(state: &DaemonState, ids: &[String]) -> Result<(), String> {
+pub fn put_to_sleep(state: &DaemonState, ids: &[String]) -> Result<(), String> {
     let asleep: Vec<Arc<LiveSession>> = {
         let mut sessions = lock_recover(&state.sessions, "sessions");
         for id in ids {
@@ -279,7 +279,7 @@ pub(crate) fn restore_grants(session: &LiveSession) {
 }
 
 /// The session was killed, archived or deleted: it never wakes with what it had.
-pub(crate) fn forget_slept(session_id: &str) {
+pub fn forget_slept(session_id: &str) {
     slept().remove(session_id);
 }
 
@@ -317,7 +317,7 @@ fn return_free_pages_after_enough_releases() {
 /// blocks in use however much of them is free: 40 sessions that edited a file showed 291 MB, 168 MB
 /// once trimmed. Looks at the process's size every two seconds and trims after it grew by 32 MB.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-pub(crate) fn return_free_pages_as_memory_grows() {
+pub fn return_free_pages_as_memory_grows() {
     const GROWTH: u64 = 32 * 1024 * 1024;
     tokio::spawn(async {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -336,7 +336,7 @@ pub(crate) fn return_free_pages_as_memory_grows() {
 }
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-pub(crate) fn return_free_pages_as_memory_grows() {}
+pub fn return_free_pages_as_memory_grows() {}
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn resident_bytes() -> Option<u64> {
@@ -352,7 +352,7 @@ fn resident_bytes() -> Option<u64> {
 /// alone: a limit of two made 16 tasks at once a quarter slower. Call before the worker threads
 /// start. A variable the person set for glibc is left in charge.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-pub(crate) fn bound_allocator(one_task: bool) {
+pub fn bound_allocator(one_task: bool) {
     const LARGE_BLOCK: libc::c_int = 128 * 1024;
     let mut settings = vec![
         (
@@ -379,7 +379,7 @@ pub(crate) fn bound_allocator(one_task: bool) {
 
 /// Other allocators have no such settings.
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-pub(crate) fn bound_allocator(_one_task: bool) {}
+pub fn bound_allocator(_one_task: bool) {}
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn return_free_pages() -> bool {

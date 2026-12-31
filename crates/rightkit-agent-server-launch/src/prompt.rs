@@ -1,4 +1,4 @@
-use rightkit_agent_engine_api_integrations::plugin_manifest::plugin_manifests_with_roots;
+use rightkit_agent_engine_api_integrations::discovery::plugin_manifests_with_roots;
 use std::path::Path as FsPath;
 
 pub fn plugin_prompt_context(plugin_dir: &FsPath, role: Option<&str>) -> Option<String> {

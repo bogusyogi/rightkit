@@ -62,7 +62,7 @@ impl HostIdentity {
             github_client_id: None,
             homepage: None,
             harness_radar: None,
-            version: env!("CARGO_PKG_VERSION"),
+            version: crate::SERVER_VERSION,
             app,
         }
     }

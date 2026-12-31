@@ -420,7 +420,7 @@ impl DaemonState {
     /// first, and an unresolvable or outside root fails closed to `Untrusted`. The nearest
     /// recorded ancestor decides (tools rule 60). Session create and rule 62's Bypass refusal
     /// share this one answer.
-    pub(crate) fn session_workspace_trust(
+    pub fn session_workspace_trust(
         &self,
         workspace_root: &str,
     ) -> rightkit_agent_policy::WorkspaceTrust {

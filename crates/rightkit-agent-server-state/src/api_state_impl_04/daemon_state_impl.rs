@@ -300,7 +300,7 @@ impl DaemonState {
                 // An isolated workspace must contain the repository: an empty
                 // directory would hide every project file from a bypass-mode
                 // agent. Materialize a real detached git worktree at HEAD.
-                let target = crate::api_permissions::strip_verbatim_prefix(&candidate.to_string_lossy());
+                let target = crate::api_stores::strip_verbatim_prefix(&candidate.to_string_lossy());
                 let added = crate::git_workspace::write(
                     std::path::Path::new(base),
                     &["worktree", "add", "--detach", "--force", target.as_str(), "HEAD"],
@@ -568,8 +568,8 @@ impl DaemonState {
         let user_surfaces_enabled = session_user_surfaces_enabled(&options);
         if user_surfaces_enabled {
         let mut rules = lock_recover(&permission_rules, "session.permission_rules");
-        let delegated = crate::api_sessions::delegation::is_delegated(id)
-            || parent_session_id.is_some_and(crate::api_sessions::delegation::is_delegated);
+        let delegated = crate::signals::is_delegated(id)
+            || parent_session_id.is_some_and(crate::signals::is_delegated);
         self.seed_persistent_permission_rules(&mut rules, workspace_root, !delegated);
         }
         let hook_bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
@@ -754,7 +754,7 @@ impl DaemonState {
             );
             session_registry
         });
-        let (rewind_tx, mut rewind_rx) = tokio::sync::mpsc::channel::<crate::api_sessions::rewind::RewindRequest>(4);
+        let (rewind_tx, mut rewind_rx) = tokio::sync::mpsc::channel::<crate::rewind::RewindRequest>(4);
         let (compact_tx, mut compact_rx) = tokio::sync::mpsc::channel::<rightkit_agent_engine_core::CompactionCommandV1>(4);
         let compaction_wake_notify = Arc::new(tokio::sync::Notify::new());
         let compaction_revision_notifier: Arc<dyn Fn() + Send + Sync> = {
@@ -1456,7 +1456,7 @@ impl DaemonState {
         use rightkit_agent_policy::PermissionMode;
         let environment_snapshot = environment_snapshot;
         let mut environment_runtime =
-            crate::api::api_session_context::SessionEnvironmentContextRuntime::default();
+            crate::api::SessionEnvironmentContextRuntime::default();
         let mut environment_boundary_revision = 0_u64;
         let mut environment_boundary_overlay: String;
         if !zero_context {

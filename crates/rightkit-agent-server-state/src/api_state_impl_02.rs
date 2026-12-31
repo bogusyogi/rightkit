@@ -193,7 +193,7 @@ impl DaemonState {
     }
 
     /// Inject the already-selected sticky backend used by production startup.
-    pub(crate) fn with_memory_backend(
+    pub fn with_memory_backend(
         mut self,
         backend: Arc<dyn rightkit_memory_client::backend::MemoryBackend>,
     ) -> Self {
@@ -202,7 +202,7 @@ impl DaemonState {
     }
 
     /// Attach the Pulse Membrane CLI backend selected at startup.
-    pub(crate) fn with_membrane(
+    pub fn with_membrane(
         mut self,
         backend: Arc<dyn rightkit_memory_client::membrane::MembraneBackend + Send + Sync>,
     ) -> Self {
@@ -210,13 +210,13 @@ impl DaemonState {
         self
     }
 
-    pub(crate) fn with_context_degraded(mut self, reason: impl Into<String>) -> Self {
+    pub fn with_context_degraded(mut self, reason: impl Into<String>) -> Self {
         self.context_degraded = Some(reason.into());
         self
     }
 
     /// Why context is off (Membrane unavailable), when turns run degraded.
-    pub(crate) fn context_degraded_reason(&self) -> Option<&str> {
+    pub fn context_degraded_reason(&self) -> Option<&str> {
         self.context_degraded.as_deref()
     }
 
