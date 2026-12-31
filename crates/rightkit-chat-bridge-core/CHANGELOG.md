@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+- Fixed (bogusyogi/prana#906): an idle desktop chat whose `crossSessionInbound` setting holds or refuses is no longer listed as woken by a message.
+- Fixed (bogusyogi/prana#861): a message parked for a Codex chat whose rollout cannot be read waited without end; once it has waited as long as a hook run counts, `chat_state_of` reads the chat as idle. A chat known to be busy is not steered. This state read removes no park record.
+- `queue_parked_line` answers `not_started` when Codex did not start.
+- The bridge names itself 0.3.15.
+
 ## 0.1.2
 
 - The bridge names itself 0.3.14.

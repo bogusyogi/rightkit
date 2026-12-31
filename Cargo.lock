@@ -13573,7 +13573,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.14"
+version = "0.3.15"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -13594,7 +13594,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-adapters"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-ai-accounts",
  "rightkit-app-host",
@@ -13620,7 +13620,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",

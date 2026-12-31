@@ -802,7 +802,14 @@ pub fn chat_state_of(thread: &str, read_rollout: bool) -> ChatState {
     } else {
         (RunState::Unknown, None)
     };
-    chat_state(run, run_at, codex_hook::hook_activity(thread))
+    let state = chat_state(run, run_at, codex_hook::hook_activity(thread));
+    if read_rollout
+        && matches!(state, ChatState::Quiet | ChatState::Unknown)
+        && codex_hook::has_parked(thread, HOOK_ACTIVE_WITHIN)
+    {
+        return ChatState::Idle;
+    }
+    state
 }
 
 pub fn now_secs() -> u64 {

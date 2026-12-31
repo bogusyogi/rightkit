@@ -43,6 +43,23 @@ fn expected_hold(
     }
 }
 
+pub fn sender_reach(session: &LocalSession, sender_mode: Option<&str>) -> Option<String> {
+    if session.kind != "claude" || hook_route_wanted(session) {
+        return None;
+    }
+    let setting = super::super::claude_inbound::of_session(session);
+    let Some(mode) = sender_mode else {
+        return (setting != Inbound::Accept).then(|| {
+            "wait:the sender's permission mode is not known and this chat's crossSessionInbound setting is not accept; the message waits in its chat inbox".to_string()
+        });
+    };
+    if session.messaging_socket.is_none() && session.raw["desktopIdle"].as_bool() != Some(true) {
+        return None;
+    }
+    expected_hold(setting, mode, codex_hook::claude_mode(&session.id))
+        .map(|(refused, why)| format!("{}:{why}", if refused { "none" } else { "hold" }))
+}
+
 pub fn deliver_via_inner(
     session: &LocalSession,
     env: &Envelope,
