@@ -576,11 +576,14 @@ pub fn mute_tooltips() {
     }
 }
 
-/// How many tooltips of this process are on the screen. `soon` first makes AppKit show the next one after a tenth of a second.
+/// How many tooltips of this process are on the screen. `soon` first makes AppKit show the next one after a tenth of a
+/// second, and also while the app is not the active one.
 #[cfg(feature = "live-window-test")]
 pub fn tooltips_shown<R: Runtime>(win: &Page<R>, soon: bool) -> Result<usize, String> {
-    on_view(win, move |_| unsafe {
+    on_view(win, move |view| unsafe {
         if soon {
+            let window = msg!(Id; view, "window");
+            msg!((); window, "setAllowsToolTipsWhenApplicationIsInactive:", bool = true);
             let manager = msg!(Id; class("NSToolTipManager"), "sharedToolTipManager");
             msg!((); manager, "setInitialToolTipDelay:", f64 = 0.1);
         }
