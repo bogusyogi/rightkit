@@ -3,10 +3,12 @@
 
 use std::ffi::c_char;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_vault_provider::{ops, phone, signals, Failure};
 use rightkit_vault_sync::wire::base64_decode;
+use rightkit_vault_sync::HttpSyncServer;
 use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -126,6 +128,59 @@ struct Sync {
     enc_seed_b64: String,
     #[serde(default)]
     recovery: Option<phone::Recovery>,
+    /// The AutoFill extension runs this pass, not the app.
+    #[serde(default)]
+    autofill: bool,
+}
+
+/// A server that has signed in and holds the answers of `rkvp_phone_prepare`. It keeps the device's keys, so it lives
+/// only until the pass it was made for, or this long.
+struct Prepared {
+    origin: String,
+    account: String,
+    seeds: Zeroizing<[u8; 64]>,
+    server: HttpSyncServer,
+    until: Instant,
+}
+
+const PREPARED_FOR: Duration = Duration::from_secs(30);
+static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
+
+fn prepared() -> std::sync::MutexGuard<'static, Option<Prepared>> {
+    PREPARED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Signs in at the sync server and downloads what is new, while the person is still being verified. Needs no root key and
+/// changes nothing on the device: the next `rkvp_phone_sync` of the same account uses it. Blocks like that call. A
+/// failure costs nothing but the time it would have saved.
+///
+/// # Safety
+///
+/// `request_json` is a NUL-terminated UTF-8 string: the request of `rkvp_phone_sync`.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 {
+    run(|| {
+        // SAFETY: the caller promises a NUL-terminated string valid for the call.
+        let raw = unsafe { text(request_json) }?;
+        let input: Sync =
+            serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
+        let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
+        let server = phone::server_for(&input.origin, &input.account, &device_seeds)?;
+        phone::read_ahead(
+            Path::new(&input.state_path),
+            &input.account,
+            &device_seeds,
+            &server,
+        )?;
+        *prepared() = Some(Prepared {
+            origin: input.origin,
+            account: input.account,
+            seeds: device_seeds,
+            server,
+            until: Instant::now() + PREPARED_FOR,
+        });
+        Ok(())
+    })
 }
 
 /// One sync pass of the phone's vault over HTTPS. Blocks for the length of the requests: call it off the main thread,
@@ -152,10 +207,25 @@ pub unsafe extern "C" fn rkvp_phone_sync(
         let input: Sync =
             serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
         let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
-        let server = phone::server_for(&input.origin, &input.account, &device_seeds)?;
+        let ready = prepared().take().filter(|p| {
+            Instant::now() < p.until
+                && p.origin == input.origin
+                && p.account == input.account
+                && *p.seeds == *device_seeds
+        });
+        let server = match ready {
+            Some(ready) => ready.server,
+            None => phone::server_for(&input.origin, &input.account, &device_seeds)?,
+        };
         let now_ms = u64::try_from(now()?.as_millis())
             .map_err(|_| Failure::internal("the clock is out of range"))?;
-        let mut status = phone::sync(
+        let runner = if input.autofill {
+            phone::Runner::AutoFill
+        } else {
+            phone::Runner::App
+        };
+        let mut status = phone::sync_by(
+            runner,
             Path::new(&input.vault_path),
             Path::new(&input.state_path),
             &phone::Pass {

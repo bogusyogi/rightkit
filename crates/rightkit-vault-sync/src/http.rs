@@ -346,8 +346,8 @@ struct Ahead {
     refused: bool,
 }
 
-/// Longer than a pass on a slow line, and too short for an answer to be taken for a later question.
-const AHEAD_LIFE: Duration = Duration::from_secs(5);
+/// Long enough for a person to be verified meanwhile, and too short for an answer to be taken for a later question.
+const AHEAD_LIFE: Duration = Duration::from_secs(15);
 
 #[derive(serde::Deserialize)]
 struct BatchAnswers {
@@ -495,6 +495,15 @@ impl HttpCarrier {
         self.ahead.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Asked for ahead of this pass, and still fresh.
+    fn has_all(&self, reads: &[String]) -> bool {
+        let ahead = self.ahead();
+        ahead.until.is_some_and(|until| Instant::now() < until)
+            && reads
+                .iter()
+                .all(|path| ahead.answers.iter().any(|(held, _)| held == path))
+    }
+
     /// What a batch brought for this question. A write makes what was read before it old, a checkpoint's excepted.
     fn brought(&self, post: bool, path: &str) -> Option<Answer> {
         let mut ahead = self.ahead();
@@ -522,7 +531,7 @@ impl HttpCarrier {
                 .map(|(path, json)| self.send(true, path, Some(json)))
                 .transpose()
         };
-        if self.ahead().refused {
+        if self.ahead().refused || (write.is_none() && self.has_all(reads)) {
             return alone(write);
         }
         let mut calls = Vec::with_capacity(reads.len() + 1);

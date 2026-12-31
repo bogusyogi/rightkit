@@ -15,6 +15,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use rightkit_password_vault::{Vault, AGENT_COLLECTION};
 use rightkit_vault_sync::driver::unsent_in;
@@ -32,13 +33,14 @@ use zeroize::Zeroizing;
 
 use crate::error::Failure;
 use crate::filelock;
+use crate::phone_turn::{InTurn, Turn};
 use crate::session::{claim_process, root_key_from, CLAIM_WAIT};
 
 pub(crate) const STATE_FORMAT: &str = "rightkit-phone-sync/1";
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_STATE_BYTES: u64 = 256 * 1024 * 1024;
 
-/// One pass at a time: two would each save a state that forgets the other.
+/// One pass at a time in this process; [`Turn`] is the same across processes.
 static PASS: Mutex<()> = Mutex::new(());
 
 /// The vault file with the header a bundle carries and no collections or items, by the format owner's own reading of
@@ -208,7 +210,11 @@ fn remove_files(vault_path: &Path, state_path: &Path) -> Result<(), Failure> {
         Err(_) => Err(failed()),
     };
     remove(vault_path.to_path_buf())?;
-    let rest = [state_path.to_path_buf(), beside(".signals")];
+    let rest = [
+        state_path.to_path_buf(),
+        beside(".signals"),
+        beside(".syncing"),
+    ];
     let left = rest.map(remove).into_iter().filter(Result::is_err).count();
     if left > 0 {
         return Err(failed());
@@ -275,11 +281,83 @@ pub fn blocked_by(code: &str, trouble: Option<ServerTrouble>) -> Option<&'static
     }
 }
 
+/// Which part of the app runs a pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runner {
+    App,
+    /// It keeps no root key, so it leaves a changed vault header to the app: a rotation it applied would leave the app
+    /// with a key that no longer opens the vault. It does not wait for the app's pass, which brings the same.
+    AutoFill,
+}
+
+impl Runner {
+    fn patience(self) -> Duration {
+        match self {
+            // Past the end of a turn that a suspended process holds.
+            Runner::App => Duration::from_secs(35),
+            Runner::AutoFill => Duration::ZERO,
+        }
+    }
+}
+
+/// The saved sync state. It holds no key, so it is read before the person is verified.
+fn load_state(state_path: &Path, account: &str, seeds: &[u8; 64]) -> Result<Mirror, Failure> {
+    let unreadable = || Failure::new("vault_format", "the sync state is not readable");
+    let small = std::fs::metadata(state_path).is_ok_and(|m| m.len() <= MAX_STATE_BYTES);
+    if !small {
+        return Err(unreadable());
+    }
+    let bytes = std::fs::read(state_path).map_err(|_| unreadable())?;
+    Mirror::load(
+        &bytes,
+        STATE_FORMAT,
+        account,
+        device_keys(seeds)?,
+        Some(AGENT_COLLECTION),
+    )
+    .map_err(|_| unreadable())
+}
+
+/// Signs in and asks for what the next pass reads, while the person is still being verified. `server` keeps the answers
+/// for the pass that follows on it; they are ciphertext, and that pass checks them.
+pub fn read_ahead(
+    state_path: &Path,
+    account: &str,
+    seeds: &[u8; 64],
+    server: &dyn SyncServer,
+) -> Result<(), Failure> {
+    load_state(state_path, account, seeds)?
+        .client()
+        .read_ahead(server)
+        .map_err(|_| Failure::new("offline", "the server did not answer"))
+}
+
+/// [`sync_by`] for the app.
+pub fn sync(
+    vault_path: &Path,
+    state_path: &Path,
+    pass: &Pass<'_>,
+    root_key: &[u8],
+    seeds: &[u8; 64],
+    server: &dyn SyncServer,
+) -> Result<Value, Failure> {
+    sync_by(
+        Runner::App,
+        vault_path,
+        state_path,
+        pass,
+        root_key,
+        seeds,
+        server,
+    )
+}
+
 /// One pass of this device's vault against `server`. The answer is the mirror's status plus `revoked`, true only when
 /// the signed device list proves this device was removed, `recovered`, true when a recovery's keys moved over, and
 /// `waiting_to_upload`, the changes of this device that the server does not have, as far as the pass saw (null once sync halted).
 /// A failed request is reported in the status, not as an error.
-pub fn sync(
+pub fn sync_by(
+    runner: Runner,
     vault_path: &Path,
     state_path: &Path,
     pass: &Pass<'_>,
@@ -290,19 +368,15 @@ pub fn sync(
     let _checked = root_key_from(root_key)?;
     let _one = PASS.lock().unwrap_or_else(PoisonError::into_inner);
     let unreadable = || Failure::new("vault_format", "the sync state is not readable");
-    let small = std::fs::metadata(state_path).is_ok_and(|m| m.len() <= MAX_STATE_BYTES);
-    if !small {
-        return Err(unreadable());
+    if !vault_path.exists() {
+        return Err(Failure::new("no_vault", "there is no vault to sync"));
     }
-    let bytes = std::fs::read(state_path).map_err(|_| unreadable())?;
-    let mut mirror = Mirror::load(
-        &bytes,
-        STATE_FORMAT,
-        pass.account,
-        device_keys(seeds)?,
-        Some(AGENT_COLLECTION),
-    )
-    .map_err(|_| unreadable())?;
+    let turn = Turn::take(vault_path, runner.patience())?;
+    let server = &InTurn {
+        server,
+        turn: &turn,
+    };
+    let mut mirror = load_state(state_path, pass.account, seeds)?;
     let mut door = FileDoor {
         path: vault_path,
         root_key,
@@ -339,7 +413,7 @@ pub fn sync(
     // The vault header: take a password or root key another device changed, or publish this device's own change.
     // A rotation replaces the root key, and the host must keep the new one.
     let mut new_root = None;
-    if status.get("code").and_then(Value::as_str) == Some("ok") {
+    if runner == Runner::App && status.get("code").and_then(Value::as_str) == Some("ok") {
         let mut client = SyncClient::restore(
             pass.account,
             device_keys(seeds)?,
@@ -356,6 +430,13 @@ pub fn sync(
     let state = mirror
         .save(STATE_FORMAT)
         .map_err(|_| Failure::internal("sync state"))?;
+    // Another process that took the turn meanwhile has saved a state of its own, and its next pass brings this one's work.
+    if !turn.mine() {
+        return Err(Failure::new(
+            "busy",
+            "the sync took too long and lost its turn",
+        ));
+    }
     keep_state(vault_path, state_path, &state)?;
     let mut status = mirror.status();
     if let (Some(map), Some(why)) = (status.as_object_mut(), header_problem) {

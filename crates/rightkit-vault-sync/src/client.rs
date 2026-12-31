@@ -1117,13 +1117,19 @@ impl SyncClient {
         self.st.not_before_ms = now_ms.saturating_add(delay).saturating_add(jitter);
     }
 
-    fn run(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<()> {
-        server.read_ahead(
+    /// Asks for what the next pass reads. A pass does it itself; a host that has to wait for the person first can do it
+    /// meanwhile, on the server the pass then uses.
+    pub fn read_ahead(&self, server: &dyn SyncServer) -> Result<()> {
+        Ok(server.read_ahead(
             self.st.confirmed.head_seq(),
             self.applied_seq(),
             self.cfg.page_size,
             self.keys.id(),
-        )?;
+        )?)
+    }
+
+    fn run(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<()> {
+        self.read_ahead(server)?;
         self.pull_roster(server, report)?;
         if self.st.self_revoked {
             return Err(Error::SelfRevoked);

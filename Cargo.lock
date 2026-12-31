@@ -17740,6 +17740,7 @@ dependencies = [
  "psl",
  "rightkit-account-client",
  "rightkit-cloudflare-setup",
+ "rightkit-fs",
  "rightkit-http",
  "rightkit-passkeys",
  "rightkit-password-vault",
