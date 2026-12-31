@@ -144,6 +144,68 @@ pub enum AdmittedRoute {
         scope: Scope,
         device: Option<DeviceId>,
     },
+    Batch {
+        caller: BatchCaller,
+    },
+    /// `GET /v2/sync/live?mark=`: the host answers it (`LiveLine`), since holding a request open is the host's.
+    Live {
+        scope: Scope,
+    },
+}
+
+/// Who sent a batch, admitted once for all of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchCaller {
+    pub(super) scope: Scope,
+    pub(super) erase_cutoff_ms: i64,
+    pub(super) device: Option<DeviceId>,
+    pub(super) proof: bool,
+}
+
+/// How long a host keeps a live request open when nothing changes. Proxies between a client and a Worker end a silent
+/// request later than this.
+pub const LIVE_WAIT_MS: u64 = 25_000;
+
+/// The answer of `/v2/sync/live`. A client asks again with the mark it was given, and one that differs from it means that
+/// something changed: nothing is missed between two requests, or when the host started again. It says nothing of what
+/// changed.
+pub fn live_answer(mark: &str) -> HttpResponse {
+    HttpResponse::json(200, &serde_json::json!({ "mark": mark }), &[])
+}
+
+/// The one name a host keeps an account's live line under.
+pub fn live_name(scope: &Scope) -> String {
+    format!("{}|{}", scope.app(), scope.account())
+}
+
+impl AdmittedRoute {
+    /// The account whose other devices should look, when this route was answered with success. Checkpoints are left out:
+    /// every device writes one after it has read what changed.
+    pub fn changes(&self, body: &[u8]) -> Option<String> {
+        let scope = match self {
+            Self::PushLog { scope, .. }
+            | Self::AppendRoster { scope, .. }
+            | Self::PutAuthHeader { scope }
+            | Self::ZoneSave { scope, .. } => scope,
+            Self::AuthEnroll { scope, .. } => scope,
+            Self::Batch { caller } if holds(body, b"/v2/sync/log/push") => &caller.scope,
+            _ => return None,
+        };
+        Some(live_name(scope))
+    }
+}
+
+/// Whether this answer to such a route changed something: a push or a zone save of which nothing was taken did not, and telling its sender
+/// would only have it try again.
+pub fn worth_telling(answer: &HttpResponse) -> bool {
+    answer.status < 300
+        && (!holds(&answer.body, b"\"outcomes\"")
+            || holds(&answer.body, b"\"status\":\"accepted\"")
+            || holds(&answer.body, b"\"status\":\"ok\""))
+}
+
+fn holds(body: &[u8], text: &[u8]) -> bool {
+    body.windows(text.len()).any(|part| part == text)
 }
 
 /// Request headers inspected during admission before reading the request body.
@@ -213,6 +275,7 @@ impl AdmittedRoute {
             | Self::ZoneChanges { .. }
             | Self::ZoneGetRecord { .. }
             | Self::PullLog { .. }
+            | Self::Live { .. }
             | Self::AuthChallenge { .. }
             | Self::AuthHeader { .. } => 0,
             Self::PutAuthHeader { .. } => VAULT_HEADER_MAX_BYTES + 64,
@@ -234,7 +297,7 @@ impl AdmittedRoute {
             Self::RecoveryEnroll { .. } => RECOVERY_ENROLL_BYTES,
             Self::DeleteFiles { .. } => FILES_DELETE_MAX_BODY_BYTES,
             Self::PutFile { .. } => MAX_FILE_BYTES,
-            Self::ZoneSave { .. } | Self::PushLog { .. } => MAX_BODY_BYTES,
+            Self::ZoneSave { .. } | Self::PushLog { .. } | Self::Batch { .. } => MAX_BODY_BYTES,
         }
     }
 }
@@ -627,5 +690,43 @@ impl HttpResponse {
         } else {
             Self::json(status, &payload, &[])
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_wakes_the_other_devices_only_when_something_was_taken() {
+        let zone = |outcome| {
+            HttpResponse::json(
+                200,
+                &serde_json::json!({ "outcomes": [outcome] }),
+                &[] as &[(&str, &str)],
+            )
+        };
+        let refused = LogOutcome::Rejected {
+            permanent: false,
+            code: "quota_exceeded",
+            message: "full",
+        };
+        let taken = LogOutcome::Accepted {
+            server_seq: 1,
+            link: [0; 32],
+        };
+        assert!(!worth_telling(&zone(serde_json::json!(refused))));
+        assert!(worth_telling(&zone(serde_json::json!(taken))));
+        let saved = ZoneSaveOutcome::Ok {
+            name: "made-up".to_owned(),
+            change_tag: "1".to_owned(),
+            seq: 1,
+        };
+        let conflict = ZoneSaveOutcome::Conflict {
+            name: "made-up".to_owned(),
+            server_record: None,
+        };
+        assert!(worth_telling(&zone(serde_json::json!(saved))));
+        assert!(!worth_telling(&zone(serde_json::json!(conflict))));
     }
 }

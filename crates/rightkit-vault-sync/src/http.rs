@@ -17,12 +17,14 @@ use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request, Response, RetryPolicy};
+use rightkit_http::{
+    CancelToken, Client, ClientConfig, ErrorClass, HttpError, Request, Response, RetryPolicy,
+};
 use zeroize::Zeroizing;
 
-use crate::identity::DeviceKeys;
+use crate::identity::DeviceSigner;
 use crate::session::sign_in;
-use crate::transport::{FileStore, RefusalCode, Route, StoredFile, TransportError};
+use crate::transport::{FileStore, Live, LiveWait, RefusalCode, Route, StoredFile, TransportError};
 use crate::wire::{millis, Answer, Carrier, WireServer, MAX_ANSWER_BYTES};
 
 pub use crate::wire::{base64_decode, base64_encode, error_for_status, push_chunks};
@@ -33,6 +35,9 @@ pub type TokenSource = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// After a refused sign-in the stored token is used for this long before the next try.
 const SESSION_RETRY: Duration = Duration::from_secs(60);
+
+/// Longer than a server holds a live request open.
+const LIVE_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// One attachment, 50 MiB at most, on a slow line.
 const FILE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -61,7 +66,7 @@ pub(crate) struct DeviceSession {
     base: String,
     audience: String,
     account: String,
-    keys: DeviceKeys,
+    keys: DeviceSigner,
     stored: TokenSource,
     // The token, or `None` after a refusal, and when to ask again.
     kept: Mutex<Option<(Option<Zeroizing<String>>, Instant)>>,
@@ -73,7 +78,7 @@ impl DeviceSession {
     pub(crate) fn first_party(
         host: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<Self, TransportError> {
         let host = checked_host(host)?;
@@ -86,7 +91,7 @@ impl DeviceSession {
             base: base.clone(),
             audience: base,
             account: account.to_string(),
-            keys,
+            keys: keys.into(),
             stored,
             kept: Mutex::new(None),
             trouble: Mutex::new(None),
@@ -98,7 +103,7 @@ impl DeviceSession {
         base_url: &str,
         audience: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<Self, TransportError> {
         let base = checked_base_url(base_url)?;
@@ -113,7 +118,7 @@ impl DeviceSession {
             base,
             audience: aud,
             account: account.to_string(),
-            keys,
+            keys: keys.into(),
             stored,
             kept: Mutex::new(None),
             trouble: Mutex::new(None),
@@ -334,6 +339,30 @@ fn is_device_token_needed(body: &[u8]) -> bool {
 /// fallback account token receives `401 device_token_needed`.
 pub struct HttpCarrier {
     session: DeviceSession,
+    ahead: Mutex<Ahead>,
+}
+
+/// Answers a batch brought before they were asked for. Each is given once, and only while the pass it came for runs.
+#[derive(Default)]
+struct Ahead {
+    /// Each with the end of its own life: one that comes later does not lengthen the others'.
+    answers: Vec<(String, Answer, Instant)>,
+    /// The server has no batches.
+    refused: bool,
+}
+
+/// Long enough for a person to be verified meanwhile, and too short for an answer to be taken for a later question.
+const AHEAD_LIFE: Duration = Duration::from_secs(15);
+
+#[derive(serde::Deserialize)]
+struct BatchAnswers {
+    answers: Vec<Option<BatchAnswer>>,
+}
+
+#[derive(serde::Deserialize)]
+struct BatchAnswer {
+    status: u16,
+    body: serde_json::Value,
 }
 
 pub type HttpSyncServer = WireServer<HttpCarrier>;
@@ -356,11 +385,11 @@ impl HttpSyncServer {
     pub fn first_party_device(
         host: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<HttpSyncServer, TransportError> {
         let session = DeviceSession::first_party(host, account, keys, stored)?;
-        Ok(WireServer::new(HttpCarrier { session }))
+        Ok(WireServer::new(HttpCarrier::new(session)))
     }
 
     /// Same as [`HttpSyncServer::first_party_device`], with a caller-configured client, base URL
@@ -371,12 +400,12 @@ impl HttpSyncServer {
         base_url: &str,
         audience: &str,
         account: &str,
-        keys: DeviceKeys,
+        keys: impl Into<DeviceSigner>,
         stored: TokenSource,
     ) -> Result<HttpSyncServer, TransportError> {
         let session =
             DeviceSession::with_client(client, base_url, audience, account, keys, stored)?;
-        Ok(WireServer::new(HttpCarrier { session }))
+        Ok(WireServer::new(HttpCarrier::new(session)))
     }
 }
 
@@ -415,10 +444,21 @@ impl Carrier for HttpCarrier {
         path: &str,
         json: Option<Vec<u8>>,
     ) -> Result<Answer, TransportError> {
+        if let Some(answer) = self.brought(post, path) {
+            return Ok(answer);
+        }
         self.exchange(
             || request(self.session.base(), post, path, json.clone()),
             MAX_ANSWER_BYTES,
         )
+    }
+
+    fn send_ahead(
+        &self,
+        write: Option<(&str, Vec<u8>)>,
+        reads: &[String],
+    ) -> Result<Option<Answer>, TransportError> {
+        self.batch(write, reads)
     }
 
     fn send_with_bearer(
@@ -443,12 +483,165 @@ impl Carrier for HttpCarrier {
         }))
     }
 
+    fn forget_ahead(&self) {
+        self.ahead().answers.clear();
+    }
+
+    fn live_wait(&self, mark: Option<&str>) -> Option<LiveWait> {
+        let (token, _) = self.session.current().filter(|(t, _)| !t.is_empty())?;
+        let token = Zeroizing::new(token);
+        let client = self.session.client.clone();
+        let query = mark
+            .filter(|m| m.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+            .map_or(String::new(), |m| format!("?mark={m}"));
+        let url = format!("{}/v2/sync/live{query}", self.session.base());
+        Some(Box::new(move |stop| {
+            let once = RetryPolicy {
+                max_attempts: 1,
+                ..RetryPolicy::default()
+            };
+            let req = Request::get(url)
+                .retry(once)
+                .timeout(LIVE_TIMEOUT)
+                .cancel(CancelToken::from_flag(stop))
+                .bearer(&token)
+                .max_response_bytes(1024);
+            live_of(client.send_any(&req))
+        }))
+    }
+
     fn files(&self) -> Option<&dyn FileStore> {
         Some(self)
     }
 }
 
 impl HttpCarrier {
+    fn new(session: DeviceSession) -> HttpCarrier {
+        HttpCarrier {
+            session,
+            ahead: Mutex::default(),
+        }
+    }
+
+    fn ahead(&self) -> std::sync::MutexGuard<'_, Ahead> {
+        self.ahead.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asked for ahead of this pass, and still fresh.
+    fn has_all(&self, reads: &[String]) -> bool {
+        let now = Instant::now();
+        let ahead = self.ahead();
+        reads.iter().all(|path| {
+            ahead
+                .answers
+                .iter()
+                .any(|(held, _, until)| held == path && now < *until)
+        })
+    }
+
+    /// What a batch brought for this question. A write makes what was read before it old, a checkpoint's excepted.
+    fn brought(&self, post: bool, path: &str) -> Option<Answer> {
+        let now = Instant::now();
+        let mut ahead = self.ahead();
+        if post && path != "/v2/sync/checkpoints" {
+            ahead.answers.clear();
+        }
+        ahead.answers.retain(|(_, _, until)| now < *until);
+        if post {
+            return None;
+        }
+        let at = ahead.answers.iter().position(|(held, _, _)| held == path)?;
+        Some(ahead.answers.swap_remove(at).1)
+    }
+
+    /// `write`, then `reads`, in one request. The answer to `write` comes back and the others are kept for `send`. A
+    /// server without batches gets `write` alone, and each read when it is asked for.
+    fn batch(
+        &self,
+        write: Option<(&str, Vec<u8>)>,
+        reads: &[String],
+    ) -> Result<Option<Answer>, TransportError> {
+        let alone = |write: Option<(&str, Vec<u8>)>| {
+            write
+                .map(|(path, json)| self.send(true, path, Some(json)))
+                .transpose()
+        };
+        if self.ahead().refused || (write.is_none() && self.has_all(reads)) {
+            return alone(write);
+        }
+        let mut calls = Vec::with_capacity(reads.len() + 1);
+        if let Some((path, json)) = &write {
+            let Ok(json) = serde_json::from_slice::<serde_json::Value>(json) else {
+                return alone(write);
+            };
+            calls.push(serde_json::json!({ "path": path, "post": json }));
+        }
+        calls.extend(reads.iter().map(|path| serde_json::json!({ "path": path })));
+        let body = serde_json::json!({ "calls": calls })
+            .to_string()
+            .into_bytes();
+        let answer = self.exchange(
+            || {
+                request(
+                    self.session.base(),
+                    true,
+                    "/v2/sync/batch",
+                    Some(body.clone()),
+                )
+            },
+            MAX_ANSWER_BYTES,
+        )?;
+        if matches!(answer.status, 400 | 404 | 405) {
+            self.ahead().refused = true;
+            return alone(write);
+        }
+        if !(200..300).contains(&answer.status) {
+            return match write {
+                Some(_) => Ok(Some(answer)),
+                None => Err(error_for_status(
+                    Route::Roster,
+                    answer.status,
+                    &answer.body,
+                    answer.retry_after,
+                )),
+            };
+        }
+        let unread = || TransportError::Rejected("the batch answer is not readable".to_string());
+        let answers: BatchAnswers = serde_json::from_slice(&answer.body).map_err(|_| unread())?;
+        if answers.answers.len() != calls.len() {
+            return Err(unread());
+        }
+        let mut answers = answers.answers.into_iter().map(|answer| {
+            answer.and_then(|answer| {
+                Some(Answer {
+                    status: answer.status,
+                    body: serde_json::to_vec(&answer.body).ok()?,
+                    retry_after: None,
+                })
+            })
+        });
+        // A 401 may only mean that this device must sign in first, which the call alone does.
+        let first = match &write {
+            Some(_) => match answers.next().flatten().ok_or_else(unread)? {
+                refused if refused.status == 401 => return alone(write),
+                answer => Some(answer),
+            },
+            None => None,
+        };
+        let mut ahead = self.ahead();
+        if first.is_none() {
+            ahead.answers.clear();
+        }
+        let until = Instant::now() + AHEAD_LIFE;
+        for (path, answer) in reads.iter().zip(answers) {
+            ahead.answers.retain(|(held, _, _)| held != path);
+            if let Some(answer) = answer.filter(|a| a.status != 401) {
+                ahead.answers.push((path.clone(), answer, until));
+            }
+        }
+        Ok(first)
+    }
+
     fn no_token() -> TransportError {
         TransportError::Refused {
             code: RefusalCode::Auth(401),
@@ -487,6 +680,19 @@ impl HttpCarrier {
         cap: usize,
     ) -> Result<Vec<u8>, TransportError> {
         Self::file_answer(self.exchange(build, cap)?)
+    }
+}
+
+fn live_of(answer: Result<Response, HttpError>) -> Live {
+    #[derive(serde::Deserialize)]
+    struct Marked {
+        mark: String,
+    }
+    match answer {
+        Ok(answer) if answer.status == 404 => Live::Unserved,
+        Ok(answer) if answer.status == 200 => serde_json::from_slice::<Marked>(&answer.body)
+            .map_or(Live::Failed, |answer| Live::Mark(answer.mark)),
+        _ => Live::Failed,
     }
 }
 
@@ -643,157 +849,5 @@ fn transport_error(error: HttpError) -> TransportError {
 }
 
 #[cfg(test)]
-mod retry_tests {
-    use super::*;
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-    use std::thread;
-
-    fn spawn_sequence_server(
-        statuses: Vec<u16>,
-    ) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-        let addr = listener.local_addr().expect("local addr");
-        let count = Arc::new(AtomicUsize::new(0));
-        let count_bg = Arc::clone(&count);
-        let handle = thread::spawn(move || {
-            for status in statuses {
-                let Ok((stream, _)) = listener.accept() else {
-                    break;
-                };
-                count_bg.fetch_add(1, Ordering::SeqCst);
-                let mut reader = BufReader::new(stream);
-                let mut content_len = 0usize;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some(rest) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        content_len = rest.trim().parse::<usize>().unwrap_or(0);
-                    }
-                }
-                if content_len > 0 {
-                    let mut sink = vec![0u8; content_len];
-                    let _ = reader.read_exact(&mut sink);
-                }
-                let body = if status == 200 {
-                    r#"{"ok":true}"#
-                } else {
-                    r#"{"error":"refused"}"#
-                };
-                let raw = format!(
-                    "HTTP/1.1 {status} TEST\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let mut stream = reader.into_inner();
-                let _ = stream.write_all(raw.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        (format!("http://127.0.0.1:{}", addr.port()), count, handle)
-    }
-
-    fn loopback_client() -> Client {
-        let mut config = ClientConfig::default()
-            .https_only(false)
-            .address_policy(rightkit_http::AddressPolicy::default().allow_loopback());
-        config.retry = sync_retry_policy();
-        Client::new(config)
-    }
-
-    #[test]
-    fn get_503_twice_sends_exactly_two_requests() {
-        let (base, count, handle) = spawn_sequence_server(vec![503, 503]);
-        let client = loopback_client();
-        let req = request(&base, false, "/v2/sync/log", None);
-        let resp = client.send_any(&req).expect("response");
-        assert_eq!(resp.status, 503);
-        let _ = handle.join();
-        assert_eq!(count.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn post_503_then_200_sends_two_requests_and_succeeds() {
-        let (base, count, handle) = spawn_sequence_server(vec![503, 200]);
-        let client = loopback_client();
-        let req = request(&base, true, "/v2/sync/log/push", Some(b"{}".to_vec()));
-        let resp = client.send_any(&req).expect("response");
-        assert_eq!(resp.status, 200);
-        let _ = handle.join();
-        assert_eq!(count.load(Ordering::SeqCst), 2);
-    }
-
-    /// Applied, then 503: a repeat would spend nothing and be refused, so there is none.
-    #[test]
-    fn a_one_use_proof_post_is_not_repeated_after_503() {
-        for path in [
-            "/v2/auth/rotate",
-            "/v2/auth/recover",
-            "/v2/auth/prove",
-            "/v2/auth/enroll",
-            "/v2/auth/challenge",
-        ] {
-            let (base, count, handle) = spawn_sequence_server(vec![503]);
-            let client = loopback_client();
-            let req = request(&base, true, path, Some(b"{}".to_vec()));
-            let resp = client.send_any(&req).expect("response");
-            assert_eq!(resp.status, 503);
-            let _ = handle.join();
-            assert_eq!(count.load(Ordering::SeqCst), 1, "{path}");
-        }
-    }
-
-    /// With no token the call reads as refused; `trouble` still says the server was the reason.
-    #[test]
-    fn a_sign_in_the_server_could_not_take_is_told_apart_from_no_answer() {
-        use crate::transport::SyncServer;
-        let ask = |base: &str| {
-            let keys = DeviceKeys::from_seeds(&[1; 32], &[2; 32]).expect("keys");
-            let server = HttpSyncServer::with_device_session(
-                loopback_client(),
-                base,
-                "https://sync.example.com",
-                "acct_1",
-                keys,
-                Box::new(|| None),
-            )
-            .expect("server");
-            assert!(server.checkpoints().is_err());
-            server.trouble()
-        };
-        let (base, _, handle) = spawn_sequence_server(vec![503, 503]);
-        assert_eq!(ask(&base), Some(ServerTrouble::Unavailable));
-        let _ = handle.join();
-        // An answer that is no challenge, and a plain refusal of this device.
-        for (status, trouble) in [
-            (200, Some(ServerTrouble::Unavailable)),
-            (401, None),
-            (403, None),
-        ] {
-            let (base, _, handle) = spawn_sequence_server(vec![status]);
-            assert_eq!(ask(&base), trouble, "{status}");
-            let _ = handle.join();
-        }
-        let gone = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-        let port = gone.local_addr().expect("local addr").port();
-        drop(gone);
-        assert_eq!(
-            ask(&format!("http://127.0.0.1:{port}")),
-            Some(ServerTrouble::Unanswered)
-        );
-    }
-
-    #[test]
-    fn post_409_sends_only_one_request() {
-        let (base, count, handle) = spawn_sequence_server(vec![409]);
-        let client = loopback_client();
-        let req = request(&base, true, "/v2/owner/claim", Some(b"{}".to_vec()));
-        let resp = client.send_any(&req).expect("response");
-        assert_eq!(resp.status, 409);
-        let _ = handle.join();
-        assert_eq!(count.load(Ordering::SeqCst), 1);
-    }
-}
+#[path = "../tests/private/http.rs"]
+mod retry_tests;

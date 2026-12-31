@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.3
+
+- `rkvp_phone_prepare` signs in and downloads for the next `rkvp_phone_sync`. Both take `autofill: true` from the AutoFill extension. ABI 10 is unchanged.
+- `rkvp_phone_prepare(NULL)` drops what it holds. `rkvp_phone_live_begin` and `rkvp_phone_live_wait` wait until another device changes something.
+- `rkvp_phone_prepare` and `rkvp_phone_live_begin` take `{state_path, account, origin, sign_seed_b64}` and refuse the device's other seed.
+
 ## 0.6.2
 
 - `rkvp_phone_account` takes `op: "check_recovery_code"` and `op: "strength"`. `recover` refuses a code of the wrong form before it spends the Cloudflare proof.

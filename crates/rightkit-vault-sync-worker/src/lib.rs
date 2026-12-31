@@ -26,6 +26,8 @@ mod d1_store;
 #[cfg(target_arch = "wasm32")]
 mod entry;
 #[cfg(target_arch = "wasm32")]
+mod live;
+#[cfg(target_arch = "wasm32")]
 mod r2_store;
 #[cfg(target_arch = "wasm32")]
 mod webcrypto;

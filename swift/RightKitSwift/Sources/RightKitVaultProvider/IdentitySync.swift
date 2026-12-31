@@ -213,12 +213,24 @@ public actor IdentitySyncCoordinator {
 
     /// Adds the identities of an item the extension has just saved, so AutoFill offers it before the app next runs.
     public func remember(_ records: [IdentityRecord]) async {
-        guard await store.isEnabled() else { return }
-        do {
-            try await store.save(records)
-            lastApplied = nil
-        } catch {
-            lastApplied = nil
+        await remember(records, since: generation.current) { true }
+    }
+
+    /// For records read while `ticket` was current. `signedIn` tells whether their account is still on this device: the
+    /// app signs out in another process, whose clear this one does not see. It is asked before the write and after it, so
+    /// a clear that came first is not undone, and one that came between has nothing put back behind it.
+    func remember(_ records: [IdentityRecord], since ticket: UInt64,
+                  while signedIn: @escaping @Sendable () -> Bool) async {
+        guard await store.isEnabled(), generation.current == ticket, signedIn() else { return }
+        let store = self.store
+        lastApplied = nil
+        try? await write {
+            guard signedIn() else { return }
+            do { try await store.save(records) } catch {
+                if !signedIn() { try await store.remove(records) }
+                throw error
+            }
+            if !signedIn() { try await store.remove(records) }
         }
     }
 

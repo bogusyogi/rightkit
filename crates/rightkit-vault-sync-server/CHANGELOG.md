@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Serves `POST /v2/sync/batch` (`rightkit-vault-sync-server-core` 0.2.2).
+- The self-hosted server has the live line.
+
 ## 0.3.1
 
 - Re-exports `AppProfile`, `PRANA`, `WARD` and the `_in` transcripts.

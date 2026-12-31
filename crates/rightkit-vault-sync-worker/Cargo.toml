@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-sync-worker"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
@@ -26,6 +26,7 @@ rightkit-vault-sync-server = { version = "0.3.0", path = "../rightkit-vault-sync
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
 worker = { version = "0.10.0", features = ["d1"] }
+futures-channel = "0.3"
 getrandom = { version = "0.4", features = ["wasm_js"] }
 async-trait = "0.1"
 futures-util = "0.3"

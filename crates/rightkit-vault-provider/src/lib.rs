@@ -41,6 +41,8 @@ pub mod ops;
 pub mod pairing;
 #[cfg(feature = "sync")]
 pub mod phone;
+#[cfg(feature = "sync")]
+mod phone_turn;
 mod reply;
 pub mod session;
 pub mod signals;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.10
+
+- A pass asks for all it reads in one request (`SyncServer::read_ahead`), and a push brings back the log after it. A server without `POST /v2/sync/batch` is asked call by call as before.
+- A change is sent 50 ms after it is made; it waited up to 5 seconds.
+- The live line (`SyncServer::live_wait`, `GET /v2/sync/live`): a device that is open is told at once when another one changed something, and runs a pass.
+- `SyncServer::forget_ahead`: a host whose saved state changed drops what was read ahead for the earlier one. A write drops it too.
+- A device takes up the counter of its own checkpoint when the server has one that it could not save.
+- `DeviceSigner`: what a device signs with, without the seed that opens wraps. A connection holds this and no longer `DeviceKeys`. `mirror::ReadFrom` tells from the saved state, with the signing seed alone, what to read ahead.
+
 ## 0.3.9
 
 - `HttpSyncServer::trouble` says whether the latest request got no answer (`ServerTrouble::Unanswered`) or a server that could not serve it (`ServerTrouble::Unavailable`).

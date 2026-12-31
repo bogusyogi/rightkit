@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- A vault's Worker is set up with the live line (`LIVE`), so that its devices hear of each other's changes at once.
+
 ## 0.9.0
 - `/cf/cleanup` tries again to revoke a Cloudflare permission that could not be revoked. It is kept in memory for up to 15 minutes (`HeldPermissions`; the native server only). A `revoke_failed` answer says so with `cleanup_expires_at`, and after `/cf/provision` also says what became of the set-up.
 - `/cf/provision` answers `cloudflare_account_name` when Cloudflare gave one.

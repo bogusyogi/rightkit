@@ -187,7 +187,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         Ok(answer)
     }
 
-    async fn header_state(&self, scope: &Scope) -> Result<Value> {
+    pub(super) async fn header_state(&self, scope: &Scope) -> Result<Value> {
         let Some(stored) = self.store.load_vault_header(scope).await? else {
             return Err(ServerError::refused(
                 404,

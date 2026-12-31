@@ -339,6 +339,25 @@ extension VaultCopyFFI: PhoneVaultLibrary {
         guard code == 0 else { throw ProviderError.failed("the vault was not installed (\(code))") }
     }
 
+    public func preparePhoneSync(requestJSON: Data) throws {
+        try checkABI()
+        let code = Self.withText(requestJSON) { rkvp_phone_prepare($0) }
+        guard code == 0 else { throw ProviderError.failed("the sync was not prepared (\(code))") }
+    }
+
+    public func dropPreparedPhoneSync() { _ = rkvp_phone_prepare(nil) }
+
+    public func phoneChange(requestJSON: Data, mark: String?) throws -> () throws -> Data {
+        try checkABI()
+        var live: OpaquePointer?
+        let code = Self.withText(requestJSON) { request in
+            guard let mark else { return rkvp_phone_live_begin(request, nil, &live) }
+            return mark.withCString { rkvp_phone_live_begin(request, $0, &live) }
+        }
+        guard code == 0, let live else { throw ProviderError.failed("the wait did not start (\(code))") }
+        return { try self.answer { out in rkvp_phone_live_wait(live, &out) } }
+    }
+
     public func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
         try checkABI()
         return try answer { out in

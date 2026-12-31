@@ -83,7 +83,7 @@ pub use error::{Error, Result};
 #[cfg(feature = "http")]
 pub use http::{HttpSyncServer, ServerTrouble, TokenSource};
 pub use hybrid::{KemKey, SUITE_HYBRID};
-pub use identity::{DeviceId, DeviceKeys};
+pub use identity::{DeviceId, DeviceKeys, DeviceSigner};
 pub use keydist::{
     key_id, open_collection_name, seal_collection_name, CollectionMetaEnvelope, KeyBook,
     KeyBookMeta, KeyWrap, RotationDemand,
@@ -106,6 +106,6 @@ pub use state::{ItemView, Refusal, Revision};
 #[cfg(feature = "sync-store")]
 pub use sync_store::DeviceTokens;
 pub use transport::{
-    refusal_from_worker, AppendOutcome, FileStore, OpPage, PushItem, PushOutcome, RefusalCode,
-    Route, ServerOp, StoredFile, SyncServer, TransportError,
+    refusal_from_worker, AppendOutcome, FileStore, Live, LiveWait, OpPage, PushItem, PushOutcome,
+    RefusalCode, Route, ServerOp, StoredFile, SyncServer, TransportError,
 };

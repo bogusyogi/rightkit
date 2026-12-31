@@ -10988,7 +10988,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-service"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -17737,7 +17737,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -17745,6 +17745,7 @@ dependencies = [
  "psl",
  "rightkit-account-client",
  "rightkit-cloudflare-setup",
+ "rightkit-fs",
  "rightkit-http",
  "rightkit-passkeys",
  "rightkit-password-vault",
@@ -17760,7 +17761,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-android",
@@ -17790,7 +17791,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -17817,7 +17818,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "argon2",
  "async-trait",
@@ -17842,11 +17843,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "data-encoding",
  "ed25519-dalek",
+ "futures-util",
  "hmac",
  "p256",
  "rightkit-account-client",
@@ -17860,9 +17862,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-worker"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
+ "futures-channel",
  "futures-util",
  "getrandom 0.4.3",
  "js-sys",

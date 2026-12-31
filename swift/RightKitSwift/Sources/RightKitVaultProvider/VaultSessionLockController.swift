@@ -96,6 +96,8 @@ public final class VaultSessionLockController {
     @ObservationIgnored private var turnedOff = false
     /// How often a write was reported, for tests.
     @ObservationIgnored private(set) var vaultMutations = 0
+    /// Told of every write of this app, for the sync that sends it.
+    @ObservationIgnored var onVaultWritten: (@MainActor () -> Void)?
 
     /// Sign-outs that have not yet removed the vault copy and its key.
     @ObservationIgnored private var signOutsPending = 0
@@ -602,8 +604,10 @@ public final class VaultSessionLockController {
 
     /// Notifies `ProviderSyncHost` after a host-app write (new login or passkey) so `ASCredentialIdentityStore`
     /// atomically reflects the latest vault copy, serialized with lock and sign-out operations.
-    public func notifyVaultMutated() async {
+    /// `written: false` is a change that came with a sync, which has nothing to send.
+    public func notifyVaultMutated(written: Bool = true) async {
         vaultMutations += 1
+        if written { onVaultWritten?() }
         // A vault being installed refreshes the identities itself, with the new key.
         guard !isAdopting, let syncHost, let syncKey = WipedKey(activeRootKey) else { return }
         let generation = lockGeneration
