@@ -195,6 +195,9 @@ jobs:
           # gate build's preflight runs the repository's node checks, which parse TOML with the root package's smol-toml.
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
+          # A Rust shard runs no npm package: the shared install is enough, without lifecycle scripts.
+          install-filter: ${{ matrix.kind == 'rust' && '--filter rightkit-shared' || '' }}
+          ignore-install-scripts: ${{ matrix.kind == 'rust' && 'true' || 'false' }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
@@ -392,6 +395,9 @@ jobs:
           # gate build's preflight runs the repository's node checks, which parse TOML with the root package's smol-toml.
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
+          # A Rust shard runs no npm package: the shared install is enough, without lifecycle scripts.
+          install-filter: ${{ matrix.kind == 'rust' && '--filter rightkit-shared' || '' }}
+          ignore-install-scripts: ${{ matrix.kind == 'rust' && 'true' || 'false' }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}

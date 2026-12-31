@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_CRATES, crateList, differingFeatures, fitSize, gateFeatures, measureCrate, measureTogether, parseFeatureTree, parseTimeReport, profilesOf,
-  redOnlyTogether, sizesOf, summaryTable, togetherSummary, waitingShare, widthOf,
+  exitCodeOf, redOnlyTogether, sizesOf, summaryTable, togetherSummary, waitingShare, widthOf,
 } from "./measure-build.mjs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 test("the default crates are the twenty of plan part 3, each rightkit-<name>", () => {
   assert.equal(DEFAULT_CRATES.length, 20);
@@ -221,3 +223,39 @@ test("a crate is built with the features .gate.toml names for it, and only those
   assert.equal(gateFeatures(toml, "rightkit-c"), "three");
   assert.equal(gateFeatures(toml, "rightkit-d"), "");
 });
+test("a result is green only when no row failed: a failed phase, lint, test or program ends with a failure code", () => {
+  assert.equal(exitCodeOf({ rows: [{ status: "pass" }, { status: "derived" }] }), 0);
+  assert.equal(exitCodeOf({ rows: [{ status: "pass" }, { status: "fail" }] }), 1);
+});
+// The command line itself, with a stand-in build tool first on PATH (POSIX only): a red build exits non-zero, a green one with 0.
+if (process.platform !== "win32") {
+  for (const [verdict, code] of [["fail", 1], ["pass", 0]]) {
+    test(`the measure command exits ${code} when the stand-in build tool's builds ${verdict}`, () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "measure-cli-"));
+      const crateDir = path.join(dir, "crate");
+      fs.mkdirSync(path.join(crateDir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(crateDir, "Cargo.toml"), "[package]\nname = \"rightkit-demo\"\n");
+      fs.writeFileSync(path.join(crateDir, "src", "lib.rs"), "\n");
+      const bin = path.join(dir, "bin");
+      fs.mkdirSync(bin);
+      const manifest = path.join(crateDir, "Cargo.toml");
+      const tool = path.join(bin, "cargo");
+      fs.writeFileSync(tool, [
+        "#!/bin/sh",
+        'case "$1" in',
+        `  metadata) printf '%s' '{"packages":[{"name":"rightkit-demo","manifest_path":"${manifest}"}]}' ;;`,
+        `  *) exit ${verdict === "fail" ? 1 : 0} ;;`,
+        "esac",
+        "",
+      ].join("\n"));
+      fs.chmodSync(tool, 0o755);
+      const script = fileURLToPath(new URL("./measure-build.mjs", import.meta.url));
+      const out = path.join(dir, "out");
+      const run = spawnSync(process.execPath, [script, "run", "--crate", "rightkit-demo", "--profile", "dev", "--system", "linux", "--commit", "a".repeat(40), "--out", out, "--root", dir], {
+        cwd: dir, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GITHUB_STEP_SUMMARY: "" }, encoding: "utf8",
+      });
+      assert.equal(run.status, code, run.stderr);
+      assert.ok(fs.existsSync(path.join(out, "measure-build.json")), "the JSON is written either way");
+    });
+  }
+}
