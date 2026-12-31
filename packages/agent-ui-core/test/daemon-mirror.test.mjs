@@ -9,6 +9,7 @@ import { OPERATION_SCHEMAS } from "../scripts/daemon-contract/helper-routes.tabl
 const from = (file) => fileURLToPath(new URL(`../${file}`, import.meta.url));
 const read = (file) => fs.readFileSync(from(file), "utf8").replace(/\r\n/g, "\n");
 const server = "../../crates/rightkit-agent-server";
+const sessionRoutes = "../../crates/rightkit-agent-server-session-routes";
 const colon = (value) => value.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, ":$1");
 const sorted = (values) => [...values].sort();
 const duplicates = (values) => values.filter((value, index) => values.indexOf(value) !== index);
@@ -176,8 +177,8 @@ const mirrorsSessionRows = (handler, daemonRow, types) => {
 };
 
 test("SessionRow mirrors the rows the daemon session list sends", () => {
-  const handler = read(`${server}/src/api_sessions/lifecycle/fork_session_request.rs`);
-  const daemonRow = read(`${server}/src/api_session_config_messages_title.rs`);
+  const handler = read(`${sessionRoutes}/src/api_sessions/lifecycle/fork_session_request.rs`);
+  const daemonRow = read(`${sessionRoutes}/src/api_session_config_messages_title.rs`);
   const types = read("src/lib/types/sessions-tools.ts");
   mirrorsSessionRows(handler, daemonRow, types);
   const extra = types.replace("export interface SessionRow {", "export interface SessionRow {\n  invented?: string;");

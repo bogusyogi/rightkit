@@ -518,6 +518,9 @@ features = "embed"
 [workspace.rightkit-agent-server]
 features = "benchmarks"
 
+[workspace.rightkit-agent-server-runtime]
+features = "benchmarks"
+
 [workspace.rightkit-agent-task-contract]
 features = "cli"
 
@@ -890,10 +893,18 @@ extra_reads = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "crates/rightkit-agent-server/data/option-gated-routes.json",
-  "crates/rightkit-agent-server/src/api_contract.rs",
-  "crates/rightkit-agent-server/src/api_contract",
-  "crates/rightkit-agent-server/src/api_session_config_messages_title.rs",
-  "crates/rightkit-agent-server/src/api_sessions/lifecycle/fork_session_request.rs",
+  # The daemon mirror enumerates every mounted router and checks their locked versions.
+  "Cargo.lock",
+  "crates/rightkit-agent-engine-attention/src",
+  "crates/rightkit-agent-server/src",
+  "crates/rightkit-agent-server-access/src",
+  "crates/rightkit-agent-server-automation/src",
+  "crates/rightkit-agent-server-collaboration/src",
+  "crates/rightkit-agent-server-commands/src",
+  "crates/rightkit-agent-server-extensions/src",
+  "crates/rightkit-agent-server-projects/src",
+  "crates/rightkit-agent-server-runtime/src",
+  "crates/rightkit-agent-server-session-routes/src",
   "crates/rightkit-agent-engine-protocol/src/event/protocol_event.rs",
   "crates/rightkit-agent-tools-fs-exec/src/background_shell.rs",
   "crates/rightkit-agent-tools-fs-exec/src/background_shell",

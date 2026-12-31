@@ -25,19 +25,19 @@ pub fn build_router(state: DaemonState) -> Router {
     // Same-origin requests from the embedded web UI carry no Origin header.
 
     let mut management_routes = Router::new()
-        .merge(health_routes())
-        .merge(crate::api_accounts::account_routes())
-        .merge(crate::api_adapt::adapt_routes())
+        .merge(rightkit_agent_server_runtime::api_health::health_routes())
+        .merge(rightkit_agent_server_extensions::api_accounts::account_routes())
+        .merge(rightkit_agent_server_collaboration::api_adapt::adapt_routes())
         .merge(api_contract_routes())
         .merge(crate::api_run_changes::run_changes_routes())
-        .merge(crate::api_workspace::workspace_routes())
+        .merge(rightkit_agent_server_projects::api_workspace::workspace_routes())
         .merge(crate::api_delivery::delivery_routes())
         .merge(crate::api_worktree_pool::worktree_pool_routes())
         .merge(crate::api_drivers::driver_routes())
         .merge(crate::api_environments::environments_routes())
         .merge(rightkit_agent_engine_attention::attention_routes())
         .merge(browser_workspace_routes)
-        .merge(sessions_routes())
+        .merge(rightkit_agent_server_session_routes::api_sessions::sessions_routes())
         .merge(compaction_archive_routes())
         .merge(context_fold_routes())
         .merge(side_question_routes())
@@ -54,16 +54,13 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::hooks::hook_routes())
         .route("/internal/takeover", post(takeover_handler))
         .route("/instructions", get(get_instructions_handler))
-        .route(
-            "/context/discovery",
-            get(super::api_session_context::get_capability_discovery_handler),
-        )
+        .route("/context/discovery", get(get_capability_discovery_handler))
         .merge(memory_routes())
         .merge(notification_routes())
         .merge(remote_routes())
         .merge(settings_routes())
         .merge(crate::api_provider_auth::provider_auth_routes())
-        .merge(command_routes())
+        .merge(rightkit_agent_server_commands::api_commands::command_routes())
         .merge(mcp_routes())
         .merge(lsp_routes())
         .merge(plugin_routes())
@@ -72,11 +69,11 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::api_fs_watch::router())
         .merge(crate::api_external_observations::routes())
         .merge(crate::api_task_list::task_list_routes())
-        .merge(schedule_routes())
+        .merge(rightkit_agent_server_automation::api_schedules::schedule_routes())
         .merge(runtime_routes())
         .merge(benchmark_routes())
         .merge(crate::api_benchmarks::soak_routes::soak_routes())
-        .merge(client_routes());
+        .merge(rightkit_agent_server_access::api_clients::client_routes());
     if let Some(routes) = workflow_routes {
         management_routes = management_routes.merge(routes);
     }

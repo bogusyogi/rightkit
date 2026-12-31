@@ -434,6 +434,26 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-access",
+      "capability": "agent-server-access",
+      "summary": "Agent server authentication, permission checks and client leases.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Manages owner and guest credentials, workspace trust, client leases and idle eviction. The HTTP host controls which routes it mounts."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-automation",
+      "capability": "agent-server-automation",
+      "summary": "Workflow scheduling, triggers, recipes, toolsets and notifications.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns scheduled and triggered work. The HTTP host composes its routes and starts the background schedulers."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-cli",
       "capability": "agent-server-cli",
       "summary": "Agent CLI declarations, input options, command metadata and dry-run contract.",
@@ -454,6 +474,26 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-collaboration",
+      "capability": "agent-server-collaboration",
+      "summary": "Session handoff, teams, peer coordination and workspace collaboration routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns session collaboration, contextual hooks and remote coordination. Session and driver lifecycles remain with the host and its session services."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-commands",
+      "capability": "agent-server-commands",
+      "summary": "Command execution, slash command rendering and instruction discovery.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Provides the shared daemon and interactive command catalog, command dispatch, formatting and capability discovery. The host composes the HTTP routes and supplies active sessions."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-config",
       "capability": "agent-server-config",
       "summary": "Agent server model selection, provider authentication and governed process launch.",
@@ -461,6 +501,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-console",
+      "capability": "agent-server-console",
+      "summary": "Interactive and headless agent sessions, execution hosts and inline MCP.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns interactive and one-shot agent execution. Both modes use the same session and cancellation lifecycle. The inline MCP bridge shares that execution host. The parent server selects the command, starts the daemon and composes the HTTP services."
       ]
     },
     {
@@ -481,6 +531,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "One owner tracks active process generations, event taps, recovery epochs and pending control requests. HTTP authority and daemon composition stay above it."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-extensions",
+      "capability": "agent-server-extensions",
+      "summary": "Agent settings, providers, plugins, model and execution routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Provides the daemon configuration and extension endpoints. Runtime state and process ownership stay with the underlying services."
       ]
     },
     {
@@ -524,6 +584,26 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-preferences",
+      "capability": "agent-server-preferences",
+      "summary": "Local CLI settings, persistent model selection and provider setup.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns CLI configuration, local database paths, model visibility, provider setup and onboarding. Settings are shared by interactive sessions and command-line entry points."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-projects",
+      "capability": "agent-server-projects",
+      "summary": "Workspace files, specifications, worktrees, environments and delivery routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Serves project data and coordinates delivery through the shared workspace services. The daemon host owns the route gates."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-provider",
       "capability": "agent-server-provider",
       "summary": "Provider requests, inference routing, credential broker and background completions.",
@@ -541,6 +621,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-runtime",
+      "capability": "agent-server-runtime",
+      "summary": "Daemon health, diagnostics, skills and optional evaluation routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns runtime status and diagnostics, including the opt-in evaluation harness. The default build excludes benchmark routes and uses the same disabled responses as the host."
       ]
     },
     {
@@ -564,6 +654,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-session-routes",
+      "capability": "agent-server-session-routes",
+      "summary": "Session lifecycle, messages, approvals and driver routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns the HTTP session lifecycle and its driver controls, including cloud workspace admission. Live execution and recovery stay in their existing lower-level crates."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-state",
       "capability": "agent-server-state",
       "summary": "Concrete agent daemon state, session lifecycle, routing and orchestration.",
@@ -571,6 +671,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Owns the concrete daemon and its coordinated session transitions. HTTP handlers and executable composition remain in the server. The bundled role packs move with their router."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-stdio",
+      "capability": "agent-server-stdio",
+      "summary": "Agent Client Protocol and headless JSON-RPC over standard input and output.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns the ACP and RPC transports and their request and event framing. The host selects the adapter and supplies connection options. The inline MCP server remains with the console because it shares a live execution host."
       ]
     },
     {

@@ -83,56 +83,38 @@
 //! mounted to the HTTP server at startup in `main.rs`.
 
 use axum::{
-    extract::{Query, State},
+    extract::State,
     http::StatusCode,
     middleware,
-    response::Json,
     routing::{get, post},
     Router,
 };
-use rightkit_agent_engine_protocol::{
-    ContentTrust, ProtocolEvent, TranscriptMessage, TrustEnvelope,
+use rightkit_agent_server_commands::api::{
+    get_capability_discovery_handler, get_instructions_handler,
 };
-use rightkit_agent_orchestration::coding::{
-    DispatchClassifier, DispatchDecision, DispatchRouter, ExecutionStrategy, JudgeSource,
-};
+#[cfg(test)]
+pub(crate) use rightkit_agent_server_launch::session_config::workspace_trust_key;
+pub(crate) use rightkit_agent_server_live::events::now_iso;
 pub(crate) use rightkit_agent_server_live::events::SHUTDOWN_SETTLING;
-use rightkit_agent_skills::{CommandAction, CommandResult, SlashCommand};
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
-use std::path::{Path as FsPath, PathBuf};
 
 use crate::api_benchmarks::benchmark_routes;
-use crate::api_clients::client_routes;
-use crate::api_command_mcp::command_mcp;
-use crate::api_command_renderers::{
-    command_benchmarks, command_caps, command_context, command_diff, command_doctor,
-    command_instructions, command_plugins, command_schedules, command_skills, command_spec,
-    command_status, command_tasks, command_terminal_bench,
-};
-use crate::api_commands::command_routes;
 use crate::api_compaction_archives::compaction_archive_routes;
 use crate::api_context_folds::context_fold_routes;
 use crate::api_contract::api_contract_routes;
-use crate::api_coordination::{coordination_routes, render_messages_command, render_teams_command};
+use crate::api_coordination::coordination_routes;
 use crate::api_execution::execution_routes;
-use crate::api_health::health_routes;
 use crate::api_local_models::local_model_routes;
 use crate::api_lsp::lsp_routes;
 use crate::api_mcp::mcp_routes;
-use crate::api_memory::{memory_routes, render_memory_command};
+use crate::api_memory::memory_routes;
 use crate::api_notifications::notification_routes;
-use crate::api_permissions::{permission_routes, render_permissions_command};
-use crate::api_plugins::{plugin_manifests_with_roots, plugin_routes};
+use crate::api_permissions::permission_routes;
+use crate::api_plugins::plugin_routes;
 use crate::api_recipes::recipe_routes;
 use crate::api_remote::remote_routes;
 use crate::api_runtime::runtime_routes;
-use crate::api_schedules::schedule_routes;
-use crate::api_session_handoff::{
-    command_export, command_handoff, command_summary, session_handoff_routes,
-};
-use crate::api_sessions::sessions_routes;
+use crate::api_session_handoff::session_handoff_routes;
 use crate::api_settings::settings_routes;
 use crate::api_side_question::side_question_routes;
 use crate::api_skills::skills_routes;
@@ -144,20 +126,8 @@ use crate::api_triggers::trigger_routes;
 
 #[path = "api_router.rs"]
 mod api_router;
-#[path = "api_session_bindings.rs"]
-mod api_session_bindings;
-#[path = "api_session_config.rs"]
-mod api_session_config;
-#[path = "api_session_context.rs"]
-mod api_session_context;
 #[path = "api_session_contract.rs"]
 mod api_session_contract;
-#[path = "api_session_utils.rs"]
-mod api_session_utils;
-#[path = "api_slash_local_commands.rs"]
-mod api_slash_local_commands;
-#[path = "api_slash_session_commands.rs"]
-mod api_slash_session_commands;
 use rightkit_agent_server_state::api::api_state;
 
 #[cfg(test)]
@@ -165,34 +135,9 @@ use rightkit_agent_server_state::api::api_state;
 mod state_integration;
 
 pub use api_router::build_router;
-pub(crate) use rightkit_agent_server_log::now_millis;
 // The loopback host applies the CORS policy before this router, so the origin list has to leave
 // this private module for the host config to read it.
 pub(crate) use api_router::allowed_origins;
-pub(crate) use api_session_bindings::{
-    ensure_bound_spec_can_complete, session_binding_row, session_spec_completion_summary,
-    session_workspace_root, update_session_spec_binding, SessionSearchQuery,
-};
-pub(crate) use api_session_config::{
-    api_workspace_root, load_workspace_config_with_env, normalize_driver_kind, normalize_effort,
-    normalize_mcp_channel, normalize_thinking_budget, parse_workspace_trust_label,
-    require_license_feature, run_dispatched_session_entry, session_row,
-    stored_session_permission_mode, touch_session, workspace_trust_key, workspace_trust_label,
-    AfterQuery, AnswerQuestion, Attachment, AwaySummaryQuery, BindSessionSpecRequest,
-    CreateSession, OrchestrateBody, PatchSession, PostMessage, ResolveApproval, ResolvePlan,
-    SessionQuery, SetGoal, WorkspaceQuery,
-};
-#[cfg(feature = "benchmarks")]
-pub(crate) use api_session_context::shipping_prompt_digest;
-pub(crate) use api_session_context::{
-    build_session_environment_snapshot, compose_session_system_prompt,
-    direct_message_engine_payload, discover_instruction_files, execute_daemon_command,
-    get_instructions_handler, goal_state_from_row, instinct_rules_within_cap,
-    load_stored_artifacts, now_iso, persist_artifacts_snapshot, plugin_prompt_context,
-    push_session_artifact, round_limit, session_context_block, session_posture_block,
-    session_state_note, trust_envelope, user_turn_reminder_with_state_at, SessionPromptParts,
-    MAX_INSTINCT_BYTES,
-};
 pub(crate) use api_session_contract::{
     answer_question_request_schema, answer_question_response_schema, clear_goal_response_schema,
     edit_goal_request_schema, edit_goal_response_schema, get_goal_response_schema,
@@ -202,27 +147,8 @@ pub(crate) use api_session_contract::{
     resume_goal_response_schema, resume_session_response_schema, rewind_session_response_schema,
     session_openapi_components, session_openapi_request_schema, session_openapi_response_schema,
     set_goal_request_schema, set_goal_response_schema, steer_session_request_schema,
-    steer_session_response_schema, untrusted_content_item,
+    steer_session_response_schema,
 };
-pub(crate) use api_session_utils::{
-    agent_roster_view, await_event_persistence, away_summary_line, kind_matches,
-    live_shell_statuses_for_workspace, load_workspace_task_records, model_switch_cache_warning,
-    normalize_session_status, same_path, set_goal_status_field, summarize_text, task_node_json,
-    task_record_json, transcript_created_at, transcript_for_session, untrusted_policy_action,
-    update_session_effort, update_session_model, update_session_route, workspace_tasks_path,
-    EditGoal,
-};
-pub(crate) use api_slash_local_commands::{
-    command_agents, command_clone, command_daemon, command_debug_config, command_experimental,
-    command_feedback, command_ps, command_pwd, command_recap, command_reload, command_rename,
-    command_rollout, command_skill_doctor, command_statusline, command_warnings, STATUSLINE_ITEMS,
-};
-pub(crate) use api_slash_session_commands::{command_effort, command_model, command_usage};
-pub(crate) use api_state::{
-    append_partial_reply_at_shutdown, governed_workspace_worktree_pool, open_subagent_worktree_pool,
-};
-pub(crate) use api_state::{
-    inherited_child_root, lock_recover, record_engine_unavailable_reason, DriverToolRequest,
-    SessionRuntimeOptions,
-};
-pub use api_state::{DaemonSettingsStore, DaemonState, LiveSession, SharedStorage};
+pub(crate) use api_state::append_partial_reply_at_shutdown;
+pub(crate) use api_state::{lock_recover, record_engine_unavailable_reason, SessionRuntimeOptions};
+pub use api_state::{DaemonState, LiveSession, SharedStorage};

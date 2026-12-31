@@ -88,3 +88,7 @@ mod served_routes_check;
 #[cfg(test)]
 #[path = "api_contract/schema_checks.rs"]
 pub(crate) mod schema_checks;
+
+#[cfg(test)]
+#[path = "api_contract/execution_reply.rs"]
+mod execution_reply;

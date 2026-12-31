@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-server-access",
+  "capabilities": [
+    {
+      "capability": "agent-server-access",
+      "summary": "Agent server authentication, permission checks and client leases.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Manages owner and guest credentials, workspace trust, client leases and idle eviction. The HTTP host controls which routes it mounts."
+      ]
+    }
+  ]
+}
