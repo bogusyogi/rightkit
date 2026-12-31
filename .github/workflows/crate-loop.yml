@@ -56,7 +56,8 @@ jobs:
       - name: Refuse a commit the repository does not have
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --silent || { echo "::error::commit $COMMIT is not in $GITHUB_REPOSITORY: push it first, and check the SHA"; exit 1; }
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --silent || { echo "::error::commit $COMMIT is not in $GITHUB_REPOSITORY, push it first and check the SHA"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
