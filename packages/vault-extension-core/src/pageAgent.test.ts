@@ -139,7 +139,7 @@ test("page agent: the description names the forms that hold a text area or a lis
   const p = page();
   const scope = globalThis as unknown as { document: { forms: FakeForm[]; querySelectorAll: (selector: string) => unknown[] }; location: object };
   const control = (form: FakeForm | null) => ({ form, tabIndex: -1, getAttribute: () => "true", getBoundingClientRect: () => ({ width: 0, height: 0 }) });
-  scope.document.querySelectorAll = (selector) => (selector === "input" ? p.form.inputs : [control(scope.document.forms[0] ?? null), control(null)]);
+  scope.document.querySelectorAll = (selector) => (selector === "input" ? p.form.inputs : selector === "textarea, select" ? [control(scope.document.forms[0] ?? null), control(null)] : []);
   Object.assign(scope.location, { href: "https://site.example/login" });
   const result = p.send({ type: PAGE_MESSAGES.describe })?.result as unknown as { otherControls: Array<{ formId: string; tabIndex: number; box: object; facts: object }>; address: string };
   assert.deepEqual(result.otherControls.map((entry) => entry.formId), ["form0", "document"]);
