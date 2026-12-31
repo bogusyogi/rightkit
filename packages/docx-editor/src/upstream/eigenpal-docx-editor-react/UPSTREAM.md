@@ -25,6 +25,7 @@ Files here differ from the published release and are kept in upstream formatting
 | Read mode refuses the ref methods that change the document; the context menu's comment is for body text only | `components/DocxEditor/hooks/useDocxEditorRefApi.ts`, `hooks/useContextMenus.ts` |
 | Enter in Paste Special pastes the clipboard as it was loaded | `components/dialogs/PasteSpecialDialog.tsx` |
 | A field in a popup inside the editor keeps its focus and its keys | `components/DocxEditor/PagedEditor.tsx` |
+| A document that finishes loading does not take the focus from a text field outside the editor | `components/DocxEditor/isTypingOutside.ts`, `components/DocxEditor/PagedEditor.tsx` |
 | A loaded file replaces the open one even when both carry the same dates and title | `components/DocxEditor/loadedDocuments.ts`, `components/DocxEditor/HiddenProseMirror.tsx`, `hooks/useDocumentLoader.ts` |
 | A comment is put on the words it was started on, whatever was typed meanwhile | `components/DocxEditor/pendingComment.ts`, `components/DocxEditor.tsx` |
 

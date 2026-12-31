@@ -18,6 +18,16 @@
 :root[data-theme="dark"], [data-theme="dark"] { --rk-chrome: #0f0f10; --rk-plane: #17171a; --rk-elevated: #1f1f23; --rk-panel: #1f1f23; --rk-sunk: #1c1c1f; --rk-fill: rgba(242,240,236,.055); --rk-fill-2: rgba(242,240,236,.09); --rk-fill-3: rgba(242,240,236,.14); --rk-line: rgba(242,240,236,.09); --rk-line-strong: rgba(242,240,236,.16); --rk-hairline: rgba(242,240,236,.09); --rk-ink: #f2f0ec; --rk-ink-2: #969390; --rk-ink-3: #6e6b68; --rk-accent: var(--rk-brand-dark); --rk-accent-soft: color-mix(in srgb, var(--rk-accent) 18%, transparent); --rk-focus: color-mix(in srgb, var(--rk-accent) 50%, transparent); --rk-ok: #4cd07d; --rk-ok-dot: #4cd07d; --rk-ok-soft: rgba(76,208,125,.16); --rk-warn: #ffb340; --rk-warn-dot: #ffb340; --rk-warn-soft: rgba(255,179,64,.16); --rk-bad: #ff6961; --rk-bad-soft: rgba(255,105,97,.12); --rk-card: 0 0 0 .5px rgba(242,240,236,.08); --rk-knob: 0 1px 2px rgba(0,0,0,.4); --rk-sel: rgba(242,240,236,.1); --rk-seg-on: #3a3a42; --rk-ghost: #2a2a30; --rk-pop: 0 0 0 .5px var(--rk-line-strong), 0 18px 44px rgba(0,0,0,.55); --rk-scrim: rgba(0,0,0,.55); --rk-success: #4cd07d; --rk-success-soft: rgba(76,208,125,.16); --rk-success-border: rgba(76,208,125,.4); --rk-warning: #ffb340; --rk-warning-bg: rgba(255,179,64,.16); --rk-star: #ffc94d; color-scheme: dark; }
 [data-theme="light"] { --rk-wash-hover: var(--rk-fill); --rk-wash-press: var(--rk-fill-2); --rk-line-2: color-mix(in srgb, currentColor 8%, transparent); --rk-caption-close-bg: #c42b1c; --rk-caption-close-ink: #fff; --rk-chrome: #eee9df; --rk-plane: #fffcf5; --rk-elevated: #ffffff; --rk-win: var(--rk-plane); --rk-side: var(--rk-chrome); --rk-bg: var(--rk-plane); --rk-panel: #ffffff; --rk-sunk: #f6f1e8; --rk-fill: rgba(35,31,26,.05); --rk-fill-2: rgba(35,31,26,.085); --rk-fill-3: rgba(35,31,26,.13); --rk-line: rgba(35,31,26,.11); --rk-line-strong: rgba(35,31,26,.18); --rk-hairline: rgba(35,31,26,.11); --rk-ink: #231f1a; --rk-ink-2: #6b655c; --rk-ink-3: #8a8378; --rk-accent: var(--rk-brand); --rk-accent-soft: color-mix(in srgb, var(--rk-accent) 14%, transparent); --rk-accent-ink: #ffffff; --rk-focus: color-mix(in srgb, var(--rk-accent) 35%, transparent); --rk-ok: #1e7f3c; --rk-ok-dot: #2ba24a; --rk-ok-soft: rgba(43,162,74,.14); --rk-warn: #b25000; --rk-warn-dot: #e08a00; --rk-warn-soft: rgba(224,138,0,.14); --rk-bad: #c4001a; --rk-bad-soft: rgba(196,0,26,.1); --rk-card: 0 0 0 .5px rgba(35,31,26,.09), 0 1px 3px rgba(35,31,26,.06); --rk-knob: 0 1px 2px rgba(35,31,26,.14), 0 0 0 .5px rgba(35,31,26,.06); --rk-sel: rgba(35,31,26,.06); --rk-seg-on: #ffffff; --rk-ghost: #ffffff; --rk-pop: 0 0 0 .5px var(--rk-line-strong), 0 16px 40px rgba(20,16,10,.22); --rk-scrim: rgba(20,16,10,.38); --rk-danger: var(--rk-bad); --rk-stage: #0b0c0d; --rk-success: #1e7f3c; --rk-success-soft: rgba(43,162,74,.14); --rk-success-border: rgba(30,127,60,.35); --rk-warning: #b25000; --rk-warning-bg: rgba(224,138,0,.14); --rk-star: #e0a200; --rk-scrollbar-thumb: var(--rk-fill-3); --rk-scrollbar-thumb-hover: var(--rk-line-strong); color-scheme: light; }
 [data-theme] { --rk-wash-hover: var(--rk-fill); --rk-wash-press: var(--rk-fill-2); --rk-win: var(--rk-plane); --rk-side: var(--rk-chrome); --rk-bg: var(--rk-plane); --rk-danger: var(--rk-bad); --rk-scrollbar-thumb: var(--rk-fill-3); --rk-scrollbar-thumb-hover: var(--rk-line-strong); }
+/* The keyboard focus ring, one look for every app: a thin line in a light tint of the theme's accent (--rk-focus, from
+   --rk-accent). A control of the app's own takes class rk-focusable; --rk-focus-offset moves the line in or out of its
+   edge. High contrast keeps the wide line. */
+:root { --rk-focus-width: 1px; }
+.rk-focusable { outline: none; }
+.rk-focusable:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: var(--rk-focus-offset, 0px); }
+@media (forced-colors: active) {
+  :root { --rk-focus-width: 2px; }
+  .rk-focusable:focus-visible { outline-color: Highlight; }
+}
 .rk-shell { background: var(--rk-chrome); color: var(--rk-ink); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; letter-spacing: -.003em; user-select: none; -webkit-user-select: none; }
 :where(.rk-shell) button { font: inherit; color: inherit; cursor: default; }
 /* Ink set on the text elements themselves, not only on .rk-shell. WebKit (WKWebView) can leave an element that inherits `color` stale
@@ -40,12 +50,12 @@
 .rk-caption__btn { width: var(--rk-caption-width); border: 0; background: transparent; color: var(--rk-ink-2); }
 .rk-caption__btn:hover { background: var(--rk-caption-hover-bg, var(--rk-fill-2)); color: var(--rk-ink); }
 .rk-caption__btn { cursor: var(--rk-caption-cursor, default); }
-.rk-caption__btn:focus-visible { outline: var(--rk-caption-outline, 2px solid var(--rk-focus)); outline-offset: var(--rk-caption-outline-offset, -2px); }
+.rk-caption__btn:focus-visible { outline: var(--rk-caption-outline, var(--rk-focus-width, 1px) solid var(--rk-focus)); outline-offset: var(--rk-caption-outline-offset, -1px); }
 .rk-caption__close:hover { background: var(--rk-caption-close-bg); color: var(--rk-caption-close-ink); }
 .rk-side { background: var(--rk-chrome); }
 .rk-plane { background: var(--rk-plane); border-top-left-radius: var(--rk-plane-radius); }
 .rk-search { margin: 8px 10px 6px; gap: 6px; height: 28px; padding: 0 8px; border-radius: 7px; background: var(--rk-fill-2); color: var(--rk-ink-3); font-size: 13px; }
-.rk-search:focus-within { background: var(--rk-elevated); box-shadow: 0 0 0 2px var(--rk-focus); }
+.rk-search:focus-within { background: var(--rk-elevated); box-shadow: 0 0 0 var(--rk-focus-width, 1px) var(--rk-focus); }
 .rk-search svg { width: 14px; height: 14px; }
 .rk-search input { border: 0; outline: 0; background: none; color: var(--rk-ink); font: inherit; }
 .rk-search .rightkit-kbd-chord { gap: var(--rightkit-kbd-gap, 2px); margin-left: auto; }
@@ -61,7 +71,7 @@
    radial-mask corners — never a detached pill. */
 .rk-item { gap: 8px; width: calc(100% - 16px); height: 30px; margin: 0 8px; padding: 0 8px 0 calc(10px - var(--rk-nav-tuck, 0px)); border: 0; background: none; border-radius: 8px; color: var(--rk-ink); text-align: left; font-size: 13px; transition: var(--rk-item-transition, background-color .12s); }
 .rk-item:hover { background: var(--rk-fill); }
-.rk-item:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+.rk-item:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: -1px; }
 .rk-item > svg:not(.rk-fuse) { width: 16px; height: 16px; color: var(--rk-accent); }
 .rk-item__label { text-overflow: ellipsis; white-space: nowrap; }
 .rk-item__badge { margin-left: auto; font-size: 11px; color: var(--rk-ink-3); }
@@ -88,7 +98,7 @@
 .rk-shell.no-sidebar .rk-plane { border-top-left-radius: 0; }
 .rk-search--trigger { width: calc(100% - 20px); border: 0; text-align: left; cursor: default; }
 .rk-search--trigger:hover { background: var(--rk-fill-3); }
-.rk-search--trigger:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 0; }
+.rk-search--trigger:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 0; }
 .rk-item { cursor: default; }
 /* Narrow windows: the sidebar becomes an overlay instead of squeezing the plane. */
 @media (max-width: 719px) {
@@ -107,7 +117,7 @@
 .rk-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 12px; border: 0; border-radius: 8px; font-weight: 550; transition: background-color .12s, transform .1s; }
 .rk-btn--sm { min-height: 24px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
 .rk-btn:active { transform: scale(.97); }
-.rk-btn:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 1px; }
+.rk-btn:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 1px; }
 .rk-btn:disabled { opacity: .5; pointer-events: none; }
 .rk-btn--primary { background: var(--rk-accent); color: var(--rk-accent-ink); }
 .rk-btn--primary:hover { background: color-mix(in srgb, var(--rk-accent) 88%, black); }
@@ -121,7 +131,7 @@
 :root:not([data-rk-pointer="off"]) .rk-btn:not(.rk-btn--ghost):not(:disabled):hover { background-image: linear-gradient(var(--rk-wash-hover), var(--rk-wash-hover)); }
 .rk-btn:not(:disabled):active { background-image: linear-gradient(var(--rk-wash-press), var(--rk-wash-press)); }
 .rk-input { height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--rk-fill-2); color: var(--rk-ink); font: inherit; outline: none; }
-.rk-input:focus { background: var(--rk-elevated); box-shadow: 0 0 0 2px var(--rk-focus); }
+.rk-input:focus { background: var(--rk-elevated); box-shadow: 0 0 0 var(--rk-focus-width, 1px) var(--rk-focus); }
 .rk-input[aria-invalid="true"] { box-shadow: 0 0 0 2px var(--rk-bad-soft), inset 0 0 0 1px var(--rk-bad); }
 .rk-input::placeholder { color: var(--rk-ink-3); }
 .rk-textarea { height: auto; min-height: var(--rk-textarea-min-height, 64px); padding: 8px 10px; line-height: 1.5; resize: vertical; }
@@ -131,7 +141,7 @@
 .rk-toggle[aria-checked="true"] { background: var(--rk-accent); }
 .rk-toggle__knob { width: var(--rk-toggle-knob, 18px); height: var(--rk-toggle-knob, 18px); border-radius: 50%; background: #fff; box-shadow: var(--rk-knob); transition: transform .15s; }
 .rk-toggle[aria-checked="true"] .rk-toggle__knob { transform: translateX(var(--rk-toggle-travel, 14px)); }
-.rk-toggle:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-toggle:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-toggle:disabled { opacity: .5; }
 :root:not([data-rk-pointer="off"]) .rk-toggle[aria-checked="true"]:not(:disabled):hover { background-image: linear-gradient(var(--rk-wash-hover), var(--rk-wash-hover)); }
 .rk-toggle[aria-checked="true"]:not(:disabled):active { background-image: linear-gradient(var(--rk-wash-press), var(--rk-wash-press)); }
@@ -140,7 +150,7 @@
 .rk-seg__item.is-on { background: var(--rk-seg-on); color: var(--rk-ink); box-shadow: var(--rk-knob); }
 :root:not([data-rk-pointer="off"]) .rk-seg__item.is-on:hover { box-shadow: inset 0 0 0 999px var(--rk-wash-hover), var(--rk-knob); }
 .rk-seg__item.is-on:active { box-shadow: inset 0 0 0 999px var(--rk-wash-press), var(--rk-knob); }
-.rk-seg__item:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 0; }
+.rk-seg__item:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 0; }
 .rk-card { background: var(--rk-panel); border-radius: var(--rk-radius); box-shadow: var(--rk-card); padding: 16px; }
 .rk-badge { height: 20px; padding: 0 8px; border-radius: 99px; font-size: 11px; font-weight: 600; background: var(--rk-fill-2); color: var(--rk-ink-2); white-space: nowrap; }
 .rk-badge--accent { background: var(--rk-accent-soft); color: var(--rk-accent); }
@@ -154,7 +164,7 @@
 .rk-field { gap: 5px; }
 .rk-field label { font-size: 12.5px; font-weight: 600; }
 .rk-field small { color: var(--rk-ink-3); font-size: 12px; }
-.rk-icon-btn:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 0; }
+.rk-icon-btn:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 0; }
 .rk-shell kbd, .rightkit-kbd-key { font-family: inherit; }
 /* ---- Overlays: modal, palette, help ----------------------------------------------------- */
 .rk-overlay { padding: 16px; background: var(--rk-scrim); opacity: 1; transition: opacity .08s ease-out; color: var(--rk-ink); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -226,7 +236,7 @@
 .rk-toast__action:hover { background: var(--rk-accent-soft); }
 .rk-toast__x { width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--rk-ink-3); font-size: 11px; }
 .rk-toast__x:hover { background: var(--rk-fill-2); color: var(--rk-ink); }
-.rk-toast__x:focus-visible, .rk-toast__action:focus-visible { outline: 2px solid var(--rk-focus); }
+.rk-toast__x:focus-visible, .rk-toast__action:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); }
 @keyframes rk-toast-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes rk-toast-in-top { from { opacity: 0; transform: translateY(-8px); } }
 /* Honoured by default. A host that deliberately wants full motion sets data-rk-motion="full" on the root (or on any ancestor of the
@@ -255,14 +265,14 @@
 .rk-card--interactive { cursor: default; }
 .rk-card--interactive:hover { box-shadow: inset 0 0 0 999px var(--rk-wash-hover), var(--rk-card); }
 .rk-card--interactive:active { box-shadow: inset 0 0 0 999px var(--rk-wash-press), var(--rk-card); }
-.rk-card--interactive:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-card--interactive:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--rk-accent), var(--rk-card); }
 .rk-card.is-slotted { padding: 0; }
 .rk-card__header { display: block; width: 100%; margin: 0; padding: 10px 16px; border: 0; border-radius: var(--rk-radius) var(--rk-radius) 0 0; background: none; color: var(--rk-ink); font: inherit; font-size: 13px; font-weight: 600; text-align: start; }
 button.rk-card__header { cursor: default; }
 :root:not([data-rk-pointer="off"]) button.rk-card__header:hover { background: var(--rk-wash-hover); }
 button.rk-card__header:active { background: var(--rk-wash-press); }
-button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+button.rk-card__header:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: -1px; }
 .rk-card__media { display: block; width: 100%; overflow: hidden; border-radius: var(--rk-radius) var(--rk-radius) 0 0; }
 .rk-card__body { padding: 16px; }
 .rk-appearance__opt { gap: 8px; }
@@ -273,7 +283,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-check.is-disabled { opacity: .5; }
 .rk-check__box { width: 16px; height: 16px; border-radius: 5px; background: var(--rk-fill-2); box-shadow: inset 0 0 0 1px var(--rk-line-strong); color: var(--rk-accent-ink); font-size: 11px; font-weight: 700; }
 .rk-check__input:checked + .rk-check__box, .rk-check__input:indeterminate + .rk-check__box { background: var(--rk-accent); box-shadow: none; }
-.rk-check__input:focus-visible + .rk-check__box { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-check__input:focus-visible + .rk-check__box { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-radio-group { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .rk-radio-group__legend { padding: 0; margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--rk-ink); }
 .rk-radio { position: relative; display: flex; align-items: flex-start; gap: 8px; color: var(--rk-ink); font-size: 13px; cursor: default; }
@@ -281,16 +291,16 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-radio__input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; clip: rect(0 0 0 0); clip-path: inset(50%); }
 .rk-radio__box { width: 16px; height: 16px; flex: none; margin-top: 1px; border-radius: 50%; background: var(--rk-fill-2); box-shadow: inset 0 0 0 1px var(--rk-line-strong); }
 .rk-radio__input:checked + .rk-radio__box { background: var(--rk-accent); box-shadow: inset 0 0 0 4px var(--rk-panel); }
-.rk-radio__input:focus-visible + .rk-radio__box { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-radio__input:focus-visible + .rk-radio__box { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 :root:not([data-rk-pointer="off"]) .rk-radio:not(.is-disabled):hover .rk-radio__input:not(:checked) + .rk-radio__box { background: var(--rk-wash-hover); }
 .rk-radio:not(.is-disabled):active .rk-radio__input:not(:checked) + .rk-radio__box { background: var(--rk-wash-press); }
 .rk-radio__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .rk-radio__desc { font-size: 12px; color: var(--rk-ink-3); }
 .rk-select { height: 30px; padding: 0 28px 0 10px; border: 0; border-radius: 8px; background-color: var(--rk-fill-2); color: var(--rk-ink); font: inherit; outline: none; background-image: linear-gradient(45deg, transparent 50%, var(--rk-ink-2) 50%), linear-gradient(135deg, var(--rk-ink-2) 50%, transparent 50%); background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; }
-.rk-select:focus-visible { box-shadow: 0 0 0 2px var(--rk-focus); }
+.rk-select:focus-visible { box-shadow: 0 0 0 var(--rk-focus-width, 1px) var(--rk-focus); }
 .rk-select:disabled { opacity: .5; }
 .rk-slider { width: 100%; accent-color: var(--rk-accent); }
-.rk-slider:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-slider:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-slider:disabled { opacity: .5; }
 .rk-notice { gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--rk-fill); color: var(--rk-ink); font-size: 12.5px; line-height: 1.45; box-shadow: inset 0 0 0 1px var(--rk-line); }
 .rk-notice--ok { background: var(--rk-ok-soft); }
@@ -301,7 +311,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-notice--interactive { cursor: default; }
 :root:not([data-rk-pointer="off"]) .rk-notice--interactive:hover { box-shadow: inset 0 0 0 999px var(--rk-wash-hover), inset 0 0 0 1px var(--rk-line); }
 .rk-notice--interactive:active { box-shadow: inset 0 0 0 999px var(--rk-wash-press), inset 0 0 0 1px var(--rk-line); }
-.rk-notice--interactive:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-notice--interactive:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-progress { height: 6px; border-radius: 99px; background: var(--rk-fill-2); }
 .rk-progress__fill { border-radius: inherit; background: var(--rk-accent); transition: width .2s ease; }
 .rk-progress--ok .rk-progress__fill { background: var(--rk-ok-dot); }
@@ -310,7 +320,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-progress--indeterminate .rk-progress__fill { width: 36%; animation: rk-progress-indet 1.4s ease-in-out infinite; }
 @keyframes rk-progress-indet { from { transform: translateX(-100%); } to { transform: translateX(280%); } }
 .rk-recorder { gap: 6px; min-width: 120px; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--rk-fill-2); color: var(--rk-ink); font: inherit; font-size: 12.5px; }
-.rk-recorder:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-recorder:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-recorder.is-recording { background: var(--rk-accent-soft); box-shadow: 0 0 0 2px var(--rk-accent); }
 .rk-recorder__empty, .rk-recorder__hint { color: var(--rk-ink-3); }
 .rk-recorder:disabled { opacity: .5; }
@@ -321,7 +331,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-group__toggle { gap: 4px; border: 0; background: none; padding: 0; font: inherit; color: var(--rk-ink-3); font-size: 11px; font-weight: 600; cursor: default; }
 .rk-item__check { flex: none; margin: 0 0 0 14px; accent-color: var(--rk-accent); }
 .rk-side-resizer { cursor: col-resize; }
-.rk-side-resizer:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+.rk-side-resizer:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: -1px; }
 .rk-popover:focus { outline: none; }
 .rk-card.is-flush { padding: 0; }
 .rk-check__input { margin: 0; }
@@ -337,11 +347,11 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-table__cell--end { text-align: end; }
 .rk-table__cell--numeric { font-variant-numeric: tabular-nums; }
 .rk-table__sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: default; }
-.rk-table__sort:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-table__sort:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-table__sort-mark { min-width: 1ch; }
 .rk-table__row.is-selected { background: var(--rk-sel); }
 :root:not([data-rk-pointer="off"]) .rk-table__row--interactive:not(.is-disabled):not(.is-selected):hover { background: var(--rk-wash-hover); }
-.rk-table__row--interactive:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+.rk-table__row--interactive:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: -1px; }
 .rk-table__row.is-disabled { opacity: .5; }
 .rk-table__row.is-error { background: var(--rk-bad-soft); }
 .rk-table__row.is-error > :first-child { box-shadow: inset 2px 0 0 var(--rk-bad); }
@@ -351,7 +361,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-text--raw { padding: 8px 10px; border-radius: 8px; background: var(--rk-fill); font-family: var(--rk-font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rk-text--caption { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rk-text--digest { font-family: var(--rk-font-mono); font-size: 12px; color: var(--rk-ink-2); word-break: break-all; }
-.rk-text[role="region"]:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-text[role="region"]:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-dl { display: grid; gap: 10px; min-width: 0; margin: 0; }
 .rk-dl__row { display: grid; grid-template-columns: minmax(96px, 35%) minmax(0, 1fr); gap: 12px; align-items: baseline; }
 .rk-dl dt { font-size: 12.5px; font-weight: 550; color: var(--rk-ink-2); }
@@ -395,7 +405,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-media-tile__corner { position: absolute; top: 6px; inset-inline-start: 6px; z-index: 1; }
 .rk-media-tile__badge { position: absolute; bottom: 6px; inset-inline-end: 6px; z-index: 1; }
 .rk-listbox { outline: none; min-width: 0; }
-.rk-listbox:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; border-radius: 8px; }
+.rk-listbox:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: -1px; border-radius: 8px; }
 .rk-listbox__group + .rk-listbox__group { margin-top: 4px; }
 .rk-listbox__group-label { padding: 6px 8px 2px; color: var(--rk-ink-3); font-size: 11px; font-weight: 600; }
 .rk-listbox__option { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-radius: 8px; color: var(--rk-ink); cursor: default; }
@@ -447,13 +457,13 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-fused__tab.is-dragging { opacity: .55; }
 .rk-fused__tab.is-disabled { opacity: .5; }
 .rk-fused__tab-button { gap: 7px; padding: 0 4px 0 12px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: default; }
-.rk-fused__tab-button:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+.rk-fused__tab-button:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: -1px; }
 .rk-fused__dirty { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--rk-accent); }
 /* The close button shows on the selected and the hovered tab only, so names keep their width. */
 .rk-fused__close { width: 22px; height: 22px; margin-right: 6px; padding: 0; border: 0; border-radius: 99px; background: none; color: inherit; opacity: 0; cursor: default; transition: opacity .12s; }
 .rk-fused__tab.is-active .rk-fused__close, .rk-fused__tab:hover .rk-fused__close, .rk-fused__close:focus-visible { opacity: 1; }
 .rk-fused__close:hover { background: var(--rk-fill-3); }
-.rk-fused__close:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: -2px; }
+.rk-fused__close:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: -1px; }
 .rk-fused__arrow { width: 22px; height: 22px; align-self: center; border: 0; border-radius: 6px; background: none; color: var(--rk-ink-2); cursor: default; }
 .rk-fused__arrow:hover { background: var(--rk-fill-2); color: var(--rk-ink); }
 .rk-fused__scroller { --rk-fused-fade-start: #000; --rk-fused-fade-end: #000; -webkit-mask-image: linear-gradient(90deg, var(--rk-fused-fade-start) 0, #000 28px, #000 calc(100% - 28px), var(--rk-fused-fade-end) 100%); mask-image: linear-gradient(90deg, var(--rk-fused-fade-start) 0, #000 28px, #000 calc(100% - 28px), var(--rk-fused-fade-end) 100%); }
@@ -510,7 +520,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-worked__body { margin: 10px 0 4px 3px; padding: 2px 0 2px 14px; border-left: 2px solid var(--rk-line-strong); color: var(--rk-ink-2); font-size: 13px; }
 .rk-change-card { gap: 9px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--rk-line-strong); border-radius: 13px; background: var(--rk-panel); color: var(--rk-ink); font: inherit; font-size: 13px; cursor: pointer; transition: background-color .15s, box-shadow .15s; }
 .rk-change-card:hover { background: var(--rk-sunk); }
-.rk-change-card:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-change-card:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-change-card__icon { display: inline-flex; color: var(--rk-ink-2); }
 .rk-change-card__add { color: var(--rk-ok); font-weight: 550; }
 .rk-change-card__del { color: var(--rk-bad); font-weight: 550; }
@@ -525,7 +535,7 @@ button.rk-card__header:focus-visible { outline: 2px solid var(--rk-focus); outli
 .rk-composer__input textarea::placeholder { color: var(--rk-ink-3); }
 .rk-meta-chip { gap: 6px; padding: 4px 7px; border: 0; border-radius: 8px; background: none; color: var(--rk-ink-2); font: inherit; font-size: 12.5px; cursor: pointer; }
 .rk-meta-chip:hover { background: var(--rk-fill); color: var(--rk-ink); }
-.rk-meta-chip:focus-visible, .rk-send:focus-visible { outline: 2px solid var(--rk-focus); outline-offset: 2px; }
+.rk-meta-chip:focus-visible, .rk-send:focus-visible { outline: var(--rk-focus-width, 1px) solid var(--rk-focus); outline-offset: 2px; }
 .rk-send { width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--rk-ink); color: var(--rk-plane); cursor: pointer; transition: opacity .15s, transform .16s; }
 .rk-send:hover { opacity: .86; }
 .rk-send:active { transform: scale(.96); }

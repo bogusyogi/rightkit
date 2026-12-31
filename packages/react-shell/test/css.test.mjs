@@ -116,8 +116,8 @@ test("titlebar tokens fall back to the built-in values and are not frozen on :ro
     "| .rk-caption | margin-left: var(--rk-caption-margin-start, 6px)",
     "| .rk-caption__btn | cursor: var(--rk-caption-cursor, default)",
     "| .rk-caption__btn:hover | background: var(--rk-caption-hover-bg, var(--rk-fill-2))",
-    "| .rk-caption__btn:focus-visible | outline: var(--rk-caption-outline, 2px solid var(--rk-focus))",
-    "| .rk-caption__btn:focus-visible | outline-offset: var(--rk-caption-outline-offset, -2px)",
+    "| .rk-caption__btn:focus-visible | outline: var(--rk-caption-outline, var(--rk-focus-width, 1px) solid var(--rk-focus))",
+    "| .rk-caption__btn:focus-visible | outline-offset: var(--rk-caption-outline-offset, -1px)",
   ]) assert.ok(all.includes(rule), rule);
   const root = all.filter((d) => d.startsWith("| :root |"));
   for (const token of ["--rk-top-bg", "--rk-caption-hover-bg", "--rk-caption-margin-start", "--rk-caption-margin-end", "--rk-top-end-gap"]) {
@@ -130,4 +130,12 @@ test("overlays and menu scrims leave out the corner of the window buttons", () =
   assert.equal(rule.length, 1);
   assert.match(rule[0], /\.rk-overlay/);
   assert.match(rule[0], /\.rk-menu-scrim/);
+});
+
+// The ring had 27 widths of its own, all 2px; there is one lighter ring now.
+test("every focus ring takes the one shared width and the theme's colour", () => {
+  const rings = declarations(read("shell.css")).filter((d) => d.includes("var(--rk-focus)") && !d.includes("| --rk-focus:"));
+  assert.ok(rings.length > 25, `found ${rings.length} rings`);
+  for (const ring of rings) assert.match(ring, /var\(--rk-focus-width, 1px\)/, ring);
+  assert.ok(declarations(read("shell.css")).includes("| :root | --rk-focus-width: 1px"));
 });
