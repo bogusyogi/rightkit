@@ -38,6 +38,7 @@ const DIAGNOSTIC_EVENTS = [
   "window:resize-listener-failed",
   "react:boundary",
   "pane:active:paint",
+  "ui:blocked",
   "open:start",
   "open:unsupported",
   "open:read",
