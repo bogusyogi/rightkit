@@ -3,6 +3,7 @@
 pub mod archives;
 pub mod lessons;
 pub mod notifications;
+pub mod permission_rules;
 pub mod project;
 pub mod watch;
 

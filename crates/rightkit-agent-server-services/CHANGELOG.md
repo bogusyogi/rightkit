@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Add `permission_rules`: the stored-rule checks, the row a rule is shown as, and `add_persistent_permission_rule` (moved from `rightkit-agent-server-access`).
+
 ## 0.1.1
 
 - Requires `rightkit-mcp` 0.11.4.

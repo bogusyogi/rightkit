@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Handoff recovery and its callbacks moved to `rightkit-agent-server-live::handoff`; `recover_orphaned_handoff` stays here as a call into it.
+- The browser workspace registers its own clean-up for deleted sessions.
+
 ## 0.1.1
 
 - The context fold routes take a `SessionReader` in place of the whole daemon state.

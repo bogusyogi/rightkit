@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Add `accounts`: the account list, account selection and the account of a new session (moved from `rightkit-agent-server-extensions`).
+
 ## 0.1.2
 
 - Add the execution-workspace record, its loader, the id check and the three session lookups (moved from `rightkit-agent-server-extensions`).
