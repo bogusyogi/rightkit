@@ -55,9 +55,8 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Assign one owner per capability; when changing a shared capability, migrate named consumers, verify them & retire superseded paths in the same change.
 
 ## Working
-- Work & build only in the repository's own folder in the workspace, on `main` or one branch, never in a clone or scratch, the RightKit loop below excepted: Gate refuses it (OD-21); `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
+- Work & build only in the repository's own folder in the workspace, on `main` or one branch, never in a clone or scratch, RightKit's app loop excepted (OD-51): Gate refuses it (OD-21); `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
 - Use worktrees only for a swarm, never to build; whoever merges its branches builds there & removes the worktrees in that same piece of work, once they hold nothing unmerged (OD-21).
-- Iterate on a RightKit change an app needs in a scratch copy of RightKit with the app pointed at it, compiled & tested on Linux in a cloud container or CI; open the RightKit PR & publish only once that passes, then build on Windows & Mac in the repository's own folder. Never wait on a publish to go on (Adrian, 29 Dec 2026).
 - Write code & do routine work yourself; use lower-cost agents only for independent slices whose result you can check, never where a mistake could pass the checks.
 - Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish.
 - Read files & repo state before asking; message chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.
@@ -99,6 +98,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 
 ## Commands
 - Loop on Linux CI while fixing: each crate's author pushes a branch & starts `crate-loop.yml` on it, all crates in one run, without a slot, approval or wait for the Mac or Dell; use `system=windows|macos` or a local build only for OS-specific code (`docs/CI.md` "The compile loop").
+- Iterate on a RightKit change an app needs in a scratch copy of RightKit with the app pointed at it, compiled & tested on Linux in a cloud container or CI; open the RightKit PR & publish only once that passes, then build on Windows & Mac in the repository's own folder. Never wait on a publish to go on (Adrian, 29 Dec 2026).
 - Run the one `gate` build before publish on the Mac & Dell, naming every crate, never per fix; when they are busy use RightKit CI or a cloud chat on Linux, & never wait in line behind apps (OD-35).
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
 - Qualify each named package through `gate` before publish; never hand-format.
