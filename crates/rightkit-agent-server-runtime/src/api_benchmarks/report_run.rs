@@ -56,6 +56,7 @@ pub(super) async fn run_benchmark_handler(
             .unwrap_or_default()
     });
     let report = state
+        .control
         .benchmark_role(
             &body.role,
             &model,
@@ -91,6 +92,7 @@ pub(super) async fn run_promotion_handler(
         .get_session(&body.session_id)
         .ok_or(StatusCode::NOT_FOUND)?;
     let decision = state
+        .control
         .run_promotion(
             &body.role,
             &body.challenger_model,

@@ -114,7 +114,7 @@ pub(super) async fn deliver_session_message(
 ) -> Result<(), String> {
     let message = delivery_message_content(source_artifact, fallback_content);
     rightkit_agent_coding_tools::MessageDispatcher::dispatch(
-        state,
+        state.control.message_dispatcher(),
         rightkit_agent_coding_tools::MessageDispatch {
             from_session_id: session_id.to_string(),
             target_session_id: target

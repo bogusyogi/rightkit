@@ -312,6 +312,7 @@ impl RuntimeNodeDispatcher {
                     })?;
                 let live = self
                     .state
+                    .control
                     .create_recipe_session_with_toolset_policy(
                         &session_id,
                         workspace,
@@ -415,6 +416,7 @@ impl RuntimeNodeDispatcher {
         }
         let mut events = live.conduit.subscribe();
         self.state
+            .control
             .submit_text_with_trust(&session_id, &prompt, ctx.prompt_trust.clone(), "workflow")
             .await
             .map_err(DispatcherError::Runtime)?;

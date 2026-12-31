@@ -37,6 +37,7 @@ pub(super) async fn run_recipe_handler(
         clean_optional_recipe_schedule_string(rendered.settings.execution_backend.as_deref());
     let session_id = format!("recipe-run-{}", now_millis());
     let live = state
+        .control
         .create_recipe_session_with_toolset_policy(
             &session_id,
             &workspace_root,

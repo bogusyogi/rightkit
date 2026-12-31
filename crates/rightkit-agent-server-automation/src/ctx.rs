@@ -22,6 +22,8 @@ pub struct AutomationCtx {
     pub audit: AuditLog,
     pub database_path: String,
     pub storage: Option<SharedStorage>,
+    pub runtime_middleware:
+        Arc<Mutex<rightkit_agent_engine_runtime_middleware::RuntimeMiddlewareRegistry>>,
     pub license: License,
     pub control: SessionControl,
 }

@@ -216,6 +216,7 @@ pub(super) async fn fire_schedule_inner(
     // R41: no human is attached. An `ask_user` is declined at once; a plan card ends the run.
     let interaction_required = crate::unattended_guard::watch_unattended_session(state, session_id);
     match state
+        .control
         .submit_text_with_trust_delivery(
             session_id,
             &text,
@@ -584,6 +585,7 @@ pub(super) async fn run_post_run_verifier(
         .get_session(&verifier_session_id)
         .map(|session| session.conduit.subscribe());
     match state
+        .control
         .submit_text_with_trust_delivery(
             &verifier_session_id,
             &prompt,

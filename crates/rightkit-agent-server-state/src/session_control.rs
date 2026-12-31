@@ -94,6 +94,67 @@ impl SessionControl {
         self.0.spawn(role, task, parent_session_id, options).await
     }
 
+    pub fn create_recipe_session_with_toolset_policy(
+        &self,
+        id: &str,
+        workspace_root: &str,
+        title: &str,
+        toolset_id: Option<&str>,
+        active_skills: Vec<String>,
+        execution_backend: Option<String>,
+    ) -> Result<Arc<LiveSession>, axum::http::StatusCode> {
+        self.0.create_recipe_session_with_toolset_policy(
+            id,
+            workspace_root,
+            title,
+            toolset_id,
+            active_skills,
+            execution_backend,
+        )
+    }
+
+    pub async fn submit_text_with_trust_delivery(
+        &self,
+        id: &str,
+        text: &str,
+        trust_level: rightkit_agent_engine_protocol::ContentTrust,
+        source: &str,
+    ) -> Result<(i64, bool), String> {
+        self.0
+            .submit_text_with_trust_delivery(id, text, trust_level, source)
+            .await
+    }
+
+    pub async fn benchmark_role(
+        &self,
+        role: &str,
+        model_id: &str,
+        goal: &str,
+        repeats: u32,
+        session_id: &str,
+    ) -> rightkit_agent_orchestration::coding::BenchmarkReport {
+        self.0
+            .benchmark_role(role, model_id, goal, repeats, session_id)
+            .await
+    }
+
+    pub async fn run_promotion(
+        &self,
+        role: &str,
+        challenger_model: &str,
+        goal: &str,
+        repeats: u32,
+        session_id: &str,
+    ) -> rightkit_agent_orchestration::coding::PromotionDecision {
+        self.0
+            .run_promotion(role, challenger_model, goal, repeats, session_id)
+            .await
+    }
+
+    pub fn message_dispatcher(&self) -> &dyn rightkit_agent_coding_tools::MessageDispatcher {
+        &self.0
+    }
+
     pub fn sessions(&self) -> &Mutex<HashMap<String, Arc<LiveSession>>> {
         &self.0.sessions
     }

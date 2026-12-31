@@ -20,6 +20,7 @@ pub(crate) fn scratch_ctx() -> ctx::AutomationCtx {
         audit: state.audit.clone(),
         database_path: state.database_path.clone(),
         storage: state.storage.clone(),
+        runtime_middleware: state.runtime_middleware.clone(),
         license: state.license(),
         control: state.session_control(),
     }

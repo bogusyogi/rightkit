@@ -666,6 +666,7 @@ async fn deliver_trigger(
     let event = validated_event_name(&headers, provider);
     let prompt = webhook_session_prompt(&entry, provider, &delivery_id, event.as_deref(), &payload);
     if state
+        .control
         .submit_text_with_trust(
             &session_id,
             &prompt,

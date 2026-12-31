@@ -758,6 +758,7 @@ pub(super) async fn execute_routed_candidate_body(
             .as_ref()
             .expect("production candidate scaffold requires coding verifier");
         let outcome = state
+            .control
             .run_conductor(&parent_id, &request.prompt, false)
             .await?;
         let (cost, tool_calls) = collect_live_evidence(state, &parent_id).await?;
