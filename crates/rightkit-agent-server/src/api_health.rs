@@ -276,7 +276,7 @@ fn diagnostics_log_sources(scratch: &FsPath) -> (Vec<rightkit_logs::LogSource>, 
 fn diagnostics_bundle_settings() -> Value {
     let doctor = serde_json::to_value(crate::doctor::gather_runtime())
         .unwrap_or_else(|error| json!({ "error": format!("doctor report unavailable: {error}") }));
-    let config = match crate::main_runtime::redacted_merged_config_view() {
+    let config = match rightkit_agent_server_config::redacted_merged_config_view() {
         Ok(mut view) => {
             if let Some(hooks) = view.get_mut("hooks").and_then(Value::as_object_mut) {
                 let names: Vec<String> = hooks.keys().cloned().collect();

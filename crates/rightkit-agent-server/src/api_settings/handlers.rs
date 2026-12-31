@@ -498,12 +498,12 @@ pub(super) async fn get_inference_catalog(State(state): State<DaemonState>) -> J
     // servers configure models. A session runs on one through `providerId` +
     // `model` (the route path), so the desktop sets those instead of an
     // inference selection; the group carries authority "config" to say so.
-    let config = crate::main_runtime::load_current_merged_config();
+    let config = rightkit_agent_server_config::load_current_merged_config();
     let mut route_ids: Vec<&String> = config.provider_routes.keys().collect();
     route_ids.sort();
     for id in route_ids {
         let route = &config.provider_routes[id];
-        let has_key = crate::main_runtime::route_api_key(id, route).is_some();
+        let has_key = rightkit_agent_server_config::route_api_key(id, route).is_some();
         let ready = has_key || !route.api_key_required;
         let name = if route.display_name.trim().is_empty() {
             id.clone()

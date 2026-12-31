@@ -21,9 +21,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Once;
 
 use rightkit_overlay_win as ov;
-use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Graphics::Gdi::AddFontMemResourceEx;
-use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::draw::{Align, DrawOp, Rgba, VRect};
 use crate::regions::Region;
@@ -297,12 +295,7 @@ pub fn animations_enabled() -> bool {
 
 /// Cursor position in physical screen pixels.
 pub fn cursor_pos() -> Option<(i32, i32)> {
-    let mut pt = POINT { x: 0, y: 0 };
-    if unsafe { GetCursorPos(&mut pt) } == 0 {
-        None
-    } else {
-        Some((pt.x, pt.y))
-    }
+    ov::pointer_position()
 }
 
 /// Play the launch sound through the default output; failures are silent. The host picks the

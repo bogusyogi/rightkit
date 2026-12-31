@@ -221,7 +221,7 @@ pub(super) async fn publish_mcp_lifecycle(state: &DaemonState, server: &str, act
         .values()
         .cloned()
         .collect::<Vec<_>>();
-    let launcher = match crate::main_runtime::governed_mcp_process_launcher() {
+    let launcher = match rightkit_agent_server_config::governed_mcp_process_launcher() {
         Ok(launcher) => launcher,
         Err(error) => {
             tracing::warn!(error = %error, "MCP lifecycle reload denied");

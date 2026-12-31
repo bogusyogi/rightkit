@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use crate::api_stores::strip_verbatim_prefix;
 
 pub(crate) fn parse_permission_decision(
     s: &str,
@@ -194,18 +195,6 @@ pub(super) fn project_rule_key_with(workspace_root: &str, fold_case: bool) -> St
         key = key.to_lowercase();
     }
     key
-}
-
-/// `\\?\C:\x` -> `C:\x`, `\\?\UNC\host\share` -> `\\host\share` (what `canonicalize` returns on
-/// Windows); any other path is returned unchanged.
-pub(crate) fn strip_verbatim_prefix(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        path.to_string()
-    }
 }
 
 /// Every stored rule for `workspace_root`, as `(stored key, index in that key's list)`, in a

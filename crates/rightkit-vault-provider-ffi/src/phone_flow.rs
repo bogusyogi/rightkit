@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use crate::phone_ffi::seeds;
 use crate::{clear, json_bytes, publish, run, text, RkvpBuffer};
 
 #[derive(Deserialize)]
@@ -55,6 +56,14 @@ enum Request {
     Wipe {
         vault_path: String,
         state_path: String,
+    },
+    /// [`Request::Wipe`], unless the server may lack something the vault holds: then the screen is `unsent` and nothing
+    /// is removed.
+    WipeSent {
+        vault_path: String,
+        state_path: String,
+        sign_seed_b64: String,
+        enc_seed_b64: String,
     },
 }
 
@@ -161,6 +170,19 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
             phone::wipe(Path::new(&vault_path), Path::new(&state_path))?;
             Ok(json!({ "screen": "wiped" }))
         }
+        Request::WipeSent {
+            vault_path,
+            state_path,
+            sign_seed_b64,
+            enc_seed_b64,
+        } => {
+            let sign = Zeroizing::new(sign_seed_b64);
+            let enc = Zeroizing::new(enc_seed_b64);
+            let seeds = seeds(&sign, &enc)?;
+            let wiped =
+                phone::wipe_if_sent(Path::new(&vault_path), Path::new(&state_path), &seeds)?;
+            Ok(json!({ "screen": if wiped { "wiped" } else { "unsent" } }))
+        }
     }
 }
 
@@ -171,7 +193,7 @@ fn reply(result: Result<Value, Failure>) -> Value {
     )
 }
 
-/// One step of getting in (`op`: `site_begin`, `site_finish`, `sign_in`, `cf_begin`, `cf_finish`, `recover`, `wipe`). `out` is `{screen, ...}`; a refusal is the
+/// One step of getting in (`op`: `site_begin`, `site_finish`, `sign_in`, `cf_begin`, `cf_finish`, `recover`, `wipe`, `wipe_sent`). `out` is `{screen, ...}`; a refusal is the
 /// screen `refused` with `code` and `message`. Blocks for the requests and the password derivation: never on the main
 /// thread.
 ///

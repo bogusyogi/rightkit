@@ -248,4 +248,15 @@ public struct FallbackBackend: MasterPasswordBackend {
     public func savePassword(_ request: PasswordSaveRequest) async throws -> String {
         try await attempt({ try await primary.savePassword(request) }, { try await fallback.savePassword(request) })
     }
+
+    public func savePasswordOrOfferUpdate(_ request: PasswordSaveRequest) async throws -> PasswordSaveOutcome {
+        try await attempt({ try await primary.savePasswordOrOfferUpdate(request) },
+                          { try await fallback.savePasswordOrOfferUpdate(request) })
+    }
+
+    public func updatePassword(_ request: PasswordSaveRequest,
+                               replacing candidate: PasswordUpdateCandidate) async throws -> String {
+        try await attempt({ try await primary.updatePassword(request, replacing: candidate) },
+                          { try await fallback.updatePassword(request, replacing: candidate) })
+    }
 }

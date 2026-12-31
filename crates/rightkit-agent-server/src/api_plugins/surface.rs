@@ -10,7 +10,7 @@ use axum::{
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 pub(crate) use rightkit_agent_engine_api_integrations::discovery::{
     discover_plugin_report, discover_plugins, local_plugin_middleware_definitions,
-    plugin_manifests_with_roots, provider_extension_documents,
+    plugin_manifests_with_roots,
 };
 pub(crate) use rightkit_agent_engine_api_integrations::plugin_manifest::{
     default_plugin_dir, default_plugin_marketplace_path, plugin_manifest_json,

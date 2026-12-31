@@ -8,27 +8,13 @@ use axum::{
     Router,
 };
 use serde::Deserialize;
-use std::path::{Path as FsPath, PathBuf};
 
 use crate::api::DaemonState;
+use crate::live_commands::{session_fold_archive_dir, ContextFoldCommand};
 
 const MAX_SUBTASK_ID_BYTES: usize = 128;
 const MAX_MARKER_BYTES: usize = 512;
 const MAX_SUMMARY_BYTES: usize = 32 * 1024;
-
-#[derive(Debug)]
-pub struct ContextFoldCommand {
-    pub subtask_id: String,
-    pub start_marker: String,
-    pub end_marker: String,
-    pub summary: String,
-    pub response: tokio::sync::oneshot::Sender<
-        Result<
-            rightkit_agent_engine_core::FoldedTrajectory,
-            rightkit_agent_engine_core::ContextFoldError,
-        >,
-    >,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -46,21 +32,6 @@ pub(crate) fn context_fold_routes() -> Router<DaemonState> {
             "/sessions/{id}/context-folds/{archive_ref}",
             get(get_context_fold),
         )
-}
-
-pub(crate) fn session_fold_archive_dir(
-    database_path: &str,
-    session_id: &str,
-) -> Result<PathBuf, String> {
-    let database = FsPath::new(database_path);
-    let parent = database
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .ok_or_else(|| "context-fold archive root is unavailable".to_string())?;
-    Ok(rightkit_agent_engine_core::session_archive_dir(
-        &parent.join("context-folds"),
-        session_id,
-    ))
 }
 
 fn validate_request(body: &FoldRequest) -> Result<(), StatusCode> {

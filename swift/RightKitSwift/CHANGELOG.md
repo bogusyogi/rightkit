@@ -1,5 +1,17 @@
 # RightKitSwift changelog
 
+## 0.23.0 - 2026-12-31
+
+- Breaking (`RightKitVaultProvider`): needs ABI 10 (`rightkit-vault-provider-ffi` 0.6.0). `ProviderError` has the new case `itemChanged`.
+- Fixed (`RightKitVaultProvider`): a sign-out that fails part way no longer strands the phone. `VaultPhoneSync.forget` runs every step, throws `VaultSignOutError.incomplete` with what is left, and `signOutUnfinished` stays true, also after a restart, until another call finishes. A phone whose sign-out stopped part way takes a new set-up once its vault file is gone. Show `signOutUnfinished` before `session.phase`.
+- Added (`RightKitVaultProvider`): `VaultPhoneSync.sendThenForget()` signs out only when a pass ran just then and left nothing to send.
+- Fixed (`RightKitVaultProvider`): an unreadable store and a damaged vault are no longer reported as a wrong password: `VaultSessionLockController.unlockFailure`, and `lastError` words for each.
+- Added (`RightKitVaultProvider`): `VaultProviderController.presentFailure(_:during:onClose:)` shows why a fill, save or passkey creation failed; the request ends when `onClose` is called. The default ends it at once, as before.
+- Added (`RightKitVaultProvider`): a saved password can update a login instead of adding a second one. A host that overrides `offersPasswordUpdate` (true) and `presentPasswordUpdate` is asked when exactly one login of the exact origin has that user name; the old password stays in the item's history.
+- Fixed (`RightKitVaultProvider`): `sendThenForget` signs out only when the pass had no problem and left nothing to send, and Rust checks again and removes the vault under one write lock (`wipe_sent`). A sign-out waits for a pass in flight, which then changes nothing. A sync-state write for a removed vault is refused.
+- Fixed (`RightKitVaultProvider`): device keys that cannot be cleared keep the account's address until they are; a new set-up for another account is refused with `VaultSignOutError.incomplete([.deviceKeys])` until then. A refused removal of the vault files is now reported; before, it read as success.
+- Fixed (`RightKitVaultProvider`): a double tap no longer ends a request twice (a second start while one runs is ignored), a failure sheet swiped away ends its request, and Cancel is ignored once an update is being written.
+
 ## 0.22.0 - 2026-12-31
 
 - Breaking (`RightKitVaultProvider`): the root key is stored only when the person turns it on. Opening, pairing, recovering and typing the master password keep the key in memory until the app locks; `VaultSessionLockController.turnOnDeviceUnlock(reason:)` stores it, `turnOffDeviceUnlock()` removes it and the chooser index key, and `deviceUnlockIsOn` says which. `VaultCopyEnrollment.install` and `ProviderSyncHost` only replace a key that is already stored. A vault copy without a stored key is `.locked`, never `.unpaired`. AutoFill then asks for the master password through the new `VaultProviderController.presentMasterPassword(wrongPassword:onSubmit:onCancel:)` (a host that does not override it ends the request); `NeedsAppReason` has the new cases `deviceUnlockOff` and `passwordNeedsApp` (the vault asks for more than 64 MiB) and `tooManyWrongPasswords` (five in one sheet). `VaultSessionLockController.init` requires `enrolLibrary`. A key that an earlier version stored without asking stays on for a vault that is already here: call `turnOffDeviceUnlockOnce()` at start to clear it once and ask again. A stored key with no vault of its account is removed.

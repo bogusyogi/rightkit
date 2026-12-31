@@ -14,6 +14,7 @@
 //!   process changed since is left alone and reported as a conflict.
 //! - **both**.
 
+pub(crate) use rightkit_agent_server_session::reminders::strip_system_reminders;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -153,33 +154,6 @@ fn redo_stashes() -> &'static std::sync::Mutex<HashMap<String, RedoStash>> {
     static STASHES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, RedoStash>>> =
         std::sync::OnceLock::new();
     STASHES.get_or_init(Default::default)
-}
-
-const SYSTEM_REMINDER_OPEN: &str = "<system-reminder>";
-const SYSTEM_REMINDER_CLOSE: &str = "</system-reminder>";
-
-/// The single wrapper for host-injected reminders. Every injection site builds
-/// its block here, so `strip_system_reminders` always matches the exact bytes
-/// that were appended to the user turn.
-pub(crate) fn wrap_system_reminder(body: &str) -> String {
-    format!("{SYSTEM_REMINDER_OPEN}\n{body}\n{SYSTEM_REMINDER_CLOSE}")
-}
-
-/// Remove host-injected `<system-reminder>…</system-reminder>` blocks, leaving
-/// the user's own text. An unclosed block drops the remainder.
-pub(crate) fn strip_system_reminders(content: &str) -> String {
-    let mut remaining = content;
-    let mut out = String::new();
-    while let Some(start) = remaining.find(SYSTEM_REMINDER_OPEN) {
-        out.push_str(&remaining[..start]);
-        let after = &remaining[start + SYSTEM_REMINDER_OPEN.len()..];
-        match after.find(SYSTEM_REMINDER_CLOSE) {
-            Some(end) => remaining = &after[end + SYSTEM_REMINDER_CLOSE.len()..],
-            None => return out,
-        }
-    }
-    out.push_str(remaining);
-    out
 }
 
 /// What the user typed: provider-only `<system-reminder>` blocks removed.

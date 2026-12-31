@@ -28,6 +28,25 @@ public enum VaultPhoneSyncState: Equatable, Sendable {
     case problem(String)
 }
 
+/// What a sign-out could not remove.
+public enum VaultSignOutStep: String, Equatable, Sendable, CaseIterable {
+    /// The device's sync keys in the Keychain.
+    case deviceKeys
+    /// The vault copy or the key stored for it.
+    case vaultCopy
+    /// The vault file, its sync state or queued signals.
+    case vaultFiles
+    /// The account's names among the AutoFill suggestions.
+    case autoFillNames
+}
+
+public enum VaultSignOutError: Error, Equatable, Sendable {
+    /// The sign-out ran and these are left. `forget()` again removes what is left.
+    case incomplete([VaultSignOutStep])
+    /// Not everything here is known to be on the server, so nothing was removed.
+    case notSent
+}
+
 @available(iOS 17.0, macOS 14.0, *)
 @MainActor
 @Observable
@@ -35,19 +54,28 @@ public final class VaultPhoneSync {
     public private(set) var state: VaultPhoneSyncState = .never
     /// A revocation left the root key to be replaced at the next password unlock on the device that made it.
     public private(set) var rootRotationOwed = false
+    /// True from the start of a sign-out until all of it is done, across app restarts. Show it before anything
+    /// `session.phase` draws, with a way to call `forget()` again. Nothing is removed until that is called.
+    public private(set) var signOutUnfinished = false
+    /// What the last sign-out left; nil after a restart, when only `signOutUnfinished` is known.
+    public private(set) var signOutError: VaultSignOutError?
 
     @ObservationIgnored private let library: any PhoneVaultLibrary
     @ObservationIgnored private let vaultURL: URL?
     @ObservationIgnored private let session: VaultSessionLockController
     @ObservationIgnored private let deviceKeys: any VaultDeviceKeyPersistence
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var running = false
+    /// The pass in flight. A sign-out waits for it.
+    @ObservationIgnored private var running: Task<PassOutcome, Never>?
+    /// Moves at every sign-out: a pass started before one touches nothing after it.
+    @ObservationIgnored private var signOuts: UInt64 = 0
     @ObservationIgnored private var pendingRecovery: VaultPendingRecoveryCodes?
 
     private static let accountKey = "rightkit.vault.phone.account"
     private static let originKey = "rightkit.vault.phone.origin"
     /// The account whose recovery is over while its old codes could not be removed from the device state yet.
     private static let recoveredKey = "rightkit.vault.phone.recovered"
+    private static let signingOutKey = "rightkit.vault.phone.signingOut"
 
     public init(library: any PhoneVaultLibrary, vaultURL: URL?, session: VaultSessionLockController,
                 deviceKeys: any VaultDeviceKeyPersistence, defaults: UserDefaults = .standard) {
@@ -56,6 +84,10 @@ public final class VaultPhoneSync {
         self.session = session
         self.deviceKeys = deviceKeys
         self.defaults = defaults
+        // An address whose vault file is gone is a sign-out that stopped part way, also one of an earlier version.
+        let stranded = defaults.string(forKey: Self.accountKey) != nil
+            && vaultURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true
+        self.signOutUnfinished = defaults.bool(forKey: Self.signingOutKey) || stranded
     }
 
     public var isSetUp: Bool { defaults.string(forKey: Self.accountKey) != nil }
@@ -65,10 +97,27 @@ public final class VaultPhoneSync {
     /// Keeps what getting in produced: the device's seeds, the account's address and the root key. The vault files
     /// are already written. When `pendingRecovery` is set, stores the codes in Keychain-backed device state until
     /// `sync()` completes recovery key takeover (`recovered: true`). When this fails, all of it is taken back,
-    /// the installed vault files included, so the person can start again. A phone that is set up is left as it is.
+    /// the installed vault files included, so the person can start again. A phone that is set up is left as it is; one
+    /// whose sign-out did not finish, and whose new vault is installed, takes the new account.
     public func adopt(account: String, origin: String, signSeed: Data, encSeed: Data, rootKey: Data,
                       pendingRecovery: VaultPendingRecoveryCodes? = nil) async throws {
-        guard !isSetUp else { throw ProviderError.failed("this device already has a vault") }
+        guard !isSetUp || signOutUnfinished else { throw ProviderError.failed("this device already has a vault") }
+        // A new vault is installed only where no vault file is: what an unfinished sign-out left is nobody's.
+        if signOutUnfinished {
+            // The address is what names the old keys: it stays until they are gone.
+            if let old = defaults.string(forKey: Self.accountKey), old != account {
+                do {
+                    try deviceKeys.clearDeviceState(account: old)
+                } catch {
+                    try? wipeFiles()
+                    let failure = VaultSignOutError.incomplete([.deviceKeys])
+                    signOutError = failure
+                    throw failure
+                }
+            }
+            forgetAddress()
+            finishSignOut()
+        }
         session.discardStoredKeys()
         do {
             let pendingJSON = try pendingRecovery.map { try Self.encodePending($0) } ?? ""
@@ -89,11 +138,53 @@ public final class VaultPhoneSync {
 
     /// One pass, when the vault is unlocked. Applies what websites signalled first, so it goes out with the pass.
     public func sync(manual: Bool = false) async {
-        guard !running, session.isUnlocked, let vaultURL, let stateURL,
+        guard running == nil else { return }
+        _ = await startPass(manual: manual)
+    }
+
+    /// A pass, then the sign-out, only when the server has everything written here. The last look and the removal of
+    /// the vault are one step in Rust, so nothing AutoFill writes meanwhile is lost. Otherwise throws `.notSent` and
+    /// removes nothing; `forget()` is then the person's choice to sign out and lose what was not sent. Returns normally
+    /// too when the pass found this device removed from the account, which signs out by itself.
+    public func sendThenForget() async throws {
+        while let current = running { _ = await current.value }
+        if signOutUnfinished { throw signOutError ?? VaultSignOutError.incomplete([]) }
+        guard isSetUp else { return }
+        switch await startPass(manual: true) {
+        case .removed(let failure):
+            if let failure { throw failure }
+        case .notSent:
+            throw VaultSignOutError.notSent
+        case .sent:
+            try wipeSentFiles()
+            try await forget()
+        }
+    }
+
+    private enum PassOutcome {
+        /// The server has everything this device wrote, as far as the pass saw.
+        case sent
+        case notSent
+        /// The signed device list removed this device; `failure` is what its sign-out could not remove.
+        case removed(failure: VaultSignOutError?)
+    }
+
+    private func startPass(manual: Bool) async -> PassOutcome {
+        let task = Task { () -> PassOutcome in
+            defer { running = nil }
+            return await pass(manual: manual)
+        }
+        running = task
+        return await task.value
+    }
+
+    private func pass(manual: Bool) async -> PassOutcome {
+        guard !signOutUnfinished, session.isUnlocked, let vaultURL, let stateURL,
               let account = defaults.string(forKey: Self.accountKey),
-              let origin = defaults.string(forKey: Self.originKey) else { return }
-        running = true
-        defer { running = false }
+              let origin = defaults.string(forKey: Self.originKey) else { return .notSent }
+        let started = signOuts
+        // After every wait: no sign-out began, so this is still the account the pass is for.
+        var current: Bool { signOuts == started }
         state = .syncing
         do {
             guard let device = try deviceKeys.loadDeviceState(account: account) else {
@@ -133,11 +224,18 @@ public final class VaultPhoneSync {
                 }.value
             }
             defer { reply.resetBytes(in: 0..<reply.count) }
+            guard current else { return .notSent }
             let status = try JSONDecoder().decode(Status.self, from: reply)
             excludeFromBackup()
             if status.revoked {
-                try await forget(account: account, revoked: true)
-                return
+                // Not `forget()`: that waits for this very pass.
+                do {
+                    try await remove(account: account, revoked: true)
+                    return .removed(failure: nil)
+                } catch {
+                    state = .problem("Could not sync.")
+                    return .removed(failure: error as? VaultSignOutError)
+                }
             }
             if status.recovered == true {
                 pendingRecovery = nil
@@ -148,14 +246,21 @@ public final class VaultPhoneSync {
             // Another device rotated the root key: the old one no longer opens this vault.
             if let text = status.rootKey, var key = Data(base64Encoded: text) {
                 defer { key.resetBytes(in: 0..<key.count) }
-                try await session.adoptInstalledVault(rootKey: key)
+                try await session.adoptRotatedRootKey(key)
+                guard current else { return .notSent }
             }
             state = status.code == "ok"
                 ? .synced(at: Date())
                 : .problem(status.problem ?? status.message)
             await session.notifyVaultMutated()
+            // A `problem` is a step that did not happen, such as AutoFill's writes not being read: not all sent.
+            let allSent = current && status.code == "ok" && status.problem == nil && status.pendingOps == 0
+                && (status.deferredExports ?? 0) == 0 && (status.divergedExports ?? 0) == 0
+                && (recovery == nil || status.recovered == true)
+            return allSent ? .sent : .notSent
         } catch {
-            state = .problem("Could not sync.")
+            if current { state = .problem("Could not sync.") }
+            return .notSent
         }
     }
 
@@ -165,28 +270,93 @@ public final class VaultPhoneSync {
         defaults.removeObject(forKey: Self.recoveredKey)
     }
 
-    /// Removes this device's vault, keys and address (sign-out, or a removal the signed device list proves).
+    /// Removes this device's vault, keys and address (sign-out, or a removal the signed device list proves), after a
+    /// pass in flight has ended. Every step runs even when another fails; what is left is thrown as
+    /// `VaultSignOutError.incomplete` and another call takes it up, also after a restart. It does not look for unsent
+    /// changes: `sendThenForget()` does.
     public func forget(account: String? = nil, revoked: Bool = false) async throws {
-        let account = account ?? defaults.string(forKey: Self.accountKey)
-        if let account { try deviceKeys.clearDeviceState(account: account) }
-        try await session.signOut(revoked: revoked)
-        try wipeFiles()
-        forgetAddress()
+        beginSignOut()
+        _ = await running?.value
+        try await remove(account: account, revoked: revoked)
     }
 
-    /// Undoes a set-up that failed part-way. Each step runs whether or not another one could.
+    private func beginSignOut() {
+        signOuts &+= 1
+        // Written first: an app that ends part way through still knows.
+        defaults.set(true, forKey: Self.signingOutKey)
+        signOutUnfinished = true
+    }
+
+    private func remove(account: String?, revoked: Bool) async throws {
+        let account = account ?? defaults.string(forKey: Self.accountKey)
+        beginSignOut()
+        var left: [VaultSignOutStep] = []
+        if let account {
+            do { try deviceKeys.clearDeviceState(account: account) } catch {
+                left.append(.deviceKeys)
+                // The address is what names these keys: kept, or written, until they are gone.
+                defaults.set(account, forKey: Self.accountKey)
+            }
+        }
+        do {
+            try await session.signOut(revoked: revoked)
+            if await session.autoFillNamesRemain() { left.append(.autoFillNames) }
+        } catch {
+            left.append(.vaultCopy)
+        }
+        do { try wipeFiles() } catch { left.append(.vaultFiles) }
+        // Names left in AutoFill need no address to be cleared, and do not stand in the way of a new set-up.
+        if left.allSatisfy({ $0 == .autoFillNames }) { forgetAddress() }
+        guard left.isEmpty else {
+            let failure = VaultSignOutError.incomplete(left)
+            signOutError = failure
+            throw failure
+        }
+        finishSignOut()
+    }
+
+    private func finishSignOut() {
+        defaults.removeObject(forKey: Self.signingOutKey)
+        signOutUnfinished = false
+        signOutError = nil
+    }
+
+    /// Undoes a set-up that failed part-way. It is a sign-out: what could not be removed is left to finish.
     private func takeBack(account: String) async {
-        try? deviceKeys.clearDeviceState(account: account)
-        try? await session.signOut()
-        try? wipeFiles()
-        forgetAddress()
+        try? await remove(account: account, revoked: false)
     }
 
     /// Rust removes the files; after a proven revocation it already has.
     private func wipeFiles() throws {
         guard let vaultURL, let stateURL else { return }
-        let request = try Self.json(["op": "wipe", "vault_path": vaultURL.path, "state_path": stateURL.path])
-        _ = try library.phoneAccount(requestJSON: request)
+        guard try wipe(["op": "wipe", "vault_path": vaultURL.path, "state_path": stateURL.path]) == "wiped" else {
+            throw ProviderError.failed("the vault files could not all be removed")
+        }
+    }
+
+    /// Removes the vault files only if the server has all they hold; Rust looks and removes under one write lock.
+    private func wipeSentFiles() throws {
+        guard let vaultURL, let stateURL, let account = defaults.string(forKey: Self.accountKey),
+              let device = try? deviceKeys.loadDeviceState(account: account) else { throw VaultSignOutError.notSent }
+        let screen = try? wipe([
+            "op": "wipe_sent",
+            "vault_path": vaultURL.path,
+            "state_path": stateURL.path,
+            "sign_seed_b64": device.signSeed.base64EncodedString(),
+            "enc_seed_b64": device.encSeed.base64EncodedString(),
+        ])
+        // The vault goes first: while it is there, nothing was removed. Once it is gone the sign-out goes on.
+        if screen != "wiped", FileManager.default.fileExists(atPath: vaultURL.path) {
+            throw VaultSignOutError.notSent
+        }
+    }
+
+    /// A refusal is an answer too (`refused`), not an error of the call.
+    private func wipe(_ fields: [String: Any]) throws -> String {
+        var request = try Self.json(fields)
+        defer { request.resetBytes(in: 0..<request.count) }
+        let reply = try library.phoneAccount(requestJSON: request)
+        return try JSONDecoder().decode(WipeReply.self, from: reply).screen
     }
 
     private func forgetAddress() {
@@ -196,6 +366,8 @@ public final class VaultPhoneSync {
         pendingRecovery = nil
         state = .never
     }
+
+    private struct WipeReply: Decodable { let screen: String }
 
     private struct PendingWrapper: Codable {
         let pendingRecovery: VaultPendingRecoveryCodes
@@ -233,11 +405,17 @@ public final class VaultPhoneSync {
         let recovered: Bool?
         let rootRotationOwed: Bool?
         let rootKey: String?
+        let pendingOps: Int?
+        let deferredExports: Int?
+        let divergedExports: Int?
 
         enum CodingKeys: String, CodingKey {
             case code, message, problem, revoked, recovered
             case rootRotationOwed = "root_rotation_owed"
             case rootKey = "root_key_b64"
+            case pendingOps = "pending_ops"
+            case deferredExports = "deferred_exports"
+            case divergedExports = "diverged_exports"
         }
     }
 

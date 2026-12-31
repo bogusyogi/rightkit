@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.8
+
+- `driver::unsent_in`: the rule behind `vault.sync.set_aside`'s `unsent`, for a host with no `SyncHost`.
+- Fixed: the answer to a changed sync server could name the old one when the vault was locked meanwhile.
+
 ## 0.3.7
 
 - `driver`: `vault.sync.set_aside {}` -> `{folder, unsent}` moves the vault of this device, with its sync and recovery state, into a new folder beside it and forgets the device's keys, sync token and sync server, so this device can sign in again. Nothing is deleted from disk; the folder holds an `.rkbackup` of the vault that `vault.backup.restore` reads. Allowed on a locked window; refused with `no_vault`, `travel_away`, `join_open`, `busy` (another process is moving it) and `password_change_pending`. An interrupted move is finished or undone at the next start.

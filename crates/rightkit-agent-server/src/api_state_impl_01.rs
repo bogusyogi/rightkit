@@ -240,7 +240,7 @@ impl DaemonState {
 
     pub fn with_skillopt_store_path(mut self, path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let runs = crate::api_runtime::load_skillopt_store(&path);
+        let runs = crate::api_stores::load_skillopt_store(&path);
         self.skillopt_store_path = Some(path);
         self.skillopt_runs = Arc::new(Mutex::new(runs));
         self

@@ -1,0 +1,5 @@
+# Changelog
+
+## 0.1.0
+
+- Extracted from `rightkit-agent-server`. Session tool catalogs, role profiles, local approval bindings and inline shell policy.
