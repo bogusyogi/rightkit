@@ -256,6 +256,9 @@ export type DaemonApiOperationId =
   | "postPluginsReload"
   | "postPluginsInstall"
   | "deletePluginsById"
+  | "getPluginsMarketplace"
+  | "postPluginsMarketplaceSync"
+  | "postPluginsMarketplaceByIdInstall"
   | "postPluginsByIdEnable"
   | "postPluginsByIdDisable"
   | "getSkills"
@@ -281,11 +284,8 @@ export type DaemonApiOperationId =
   | "postSkillsBySlugQuarantine"
   | "postSkillsBySlugActivate"
   | "postSkillsBySlugRetire"
-  | "getPluginsMarketplace"
-  | "postPluginsMarketplaceSync"
-  | "postPluginsMarketplaceByIdInstall"
-  | "getMcpServerStatus"
   | "getMcp"
+  | "getMcpServerStatus"
   | "postMcpServers"
   | "deleteMcpServersByName"
   | "postMcpServersByNameProbe"
@@ -561,8 +561,8 @@ export type DaemonApiOperationId =
 
 export const DAEMON_OPENAPI_GENERATED_AT = "source:rightkit-agent-server/src/api_contract.rs" as const;
 export const DAEMON_OPENAPI_OPERATION_COUNT = 528 as const;
-export const DAEMON_OPENAPI_REQUEST_SCHEMA_COUNT = 113 as const;
-export const DAEMON_OPENAPI_RESPONSE_SCHEMA_COUNT = 238 as const;
+export const DAEMON_OPENAPI_REQUEST_SCHEMA_COUNT = 114 as const;
+export const DAEMON_OPENAPI_RESPONSE_SCHEMA_COUNT = 248 as const;
 
 export const DAEMON_OPENAPI_OPERATIONS = [
   {
@@ -2600,6 +2600,33 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "responseSchema": "PluginRemovedResponse"
   },
   {
+    "method": "GET",
+    "path": "/plugins/marketplace",
+    "summary": "List plugin marketplace entries",
+    "openapiPath": "/plugins/marketplace",
+    "operationId": "getPluginsMarketplace",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/marketplace/sync",
+    "summary": "Sync the plugin marketplace catalog",
+    "openapiPath": "/plugins/marketplace/sync",
+    "operationId": "postPluginsMarketplaceSync",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/marketplace/{id}/install",
+    "summary": "Install a plugin from the marketplace",
+    "openapiPath": "/plugins/marketplace/{id}/install",
+    "operationId": "postPluginsMarketplaceByIdInstall",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
     "method": "POST",
     "path": "/plugins/{id}/enable",
     "summary": "Enable a plugin",
@@ -2832,6 +2859,15 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "operationId": "getMcp",
     "requestSchema": null,
     "responseSchema": "McpListResponse"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/server/status",
+    "summary": "Read MCP server mode status",
+    "openapiPath": "/mcp/server/status",
+    "operationId": "getMcpServerStatus",
+    "requestSchema": null,
+    "responseSchema": null
   },
   {
     "method": "POST",
@@ -3218,7 +3254,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers",
     "operationId": "getCliProviders",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliProviderList"
   },
   {
     "method": "GET",
@@ -3227,7 +3263,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers/{provider}/discovery",
     "operationId": "getCliProvidersByProviderDiscovery",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliDiscovery"
   },
   {
     "method": "GET",
@@ -3236,7 +3272,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers/{provider}/auth-status",
     "operationId": "getCliProvidersByProviderAuthStatus",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliAuthenticationStatus"
   },
   {
     "method": "GET",
@@ -3245,7 +3281,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers/{provider}/models",
     "operationId": "getCliProvidersByProviderModels",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliModelCatalog"
   },
   {
     "method": "GET",
@@ -3254,7 +3290,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers/{provider}/attestation",
     "operationId": "getCliProvidersByProviderAttestation",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliHarnessAttestation"
   },
   {
     "method": "POST",
@@ -3263,7 +3299,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers/{provider}/login",
     "operationId": "postCliProvidersByProviderLogin",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliProviderLogin"
   },
   {
     "method": "POST",
@@ -3272,7 +3308,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers/{provider}/logout",
     "operationId": "postCliProvidersByProviderLogout",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliProviderLogout"
   },
   {
     "method": "POST",
@@ -3281,7 +3317,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/cli-providers/{provider}/verify-harness",
     "operationId": "postCliProvidersByProviderVerifyHarness",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliHarnessVerification"
   },
   {
     "method": "GET",
@@ -3290,7 +3326,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "openapiPath": "/sessions/{id}/cli-delegation-policy",
     "operationId": "getSessionsByIdCliDelegationPolicy",
     "requestSchema": null,
-    "responseSchema": null
+    "responseSchema": "CliDelegationPolicy"
   },
   {
     "method": "PUT",
@@ -3298,8 +3334,8 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "summary": "Set which vendor CLIs a session may delegate to",
     "openapiPath": "/sessions/{id}/cli-delegation-policy",
     "operationId": "putSessionsByIdCliDelegationPolicy",
-    "requestSchema": null,
-    "responseSchema": null
+    "requestSchema": "CliDelegationPolicy",
+    "responseSchema": "CliDelegationPolicy"
   },
   {
     "method": "POST",
@@ -3736,7 +3772,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
   {
     "method": "GET",
     "path": "/workspace/recent",
-    "summary": "List recently opened workspace files",
+    "summary": "List recently opened projects",
     "openapiPath": "/workspace/recent",
     "operationId": "getWorkspaceRecent",
     "requestSchema": null,
@@ -5280,48 +5316,152 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "operationId": "getOpenapiJson",
     "requestSchema": null,
     "responseSchema": "OpenapiDocumentResponse"
-  },
-  {
-    "method": "GET",
-    "path": "/plugins/marketplace",
-    "summary": "List plugin marketplace entries",
-    "openapiPath": "/plugins/marketplace",
-    "operationId": "getPluginsMarketplace",
-    "requestSchema": null,
-    "responseSchema": null
-  },
-  {
-    "method": "POST",
-    "path": "/plugins/marketplace/sync",
-    "summary": "Sync the plugin marketplace catalog",
-    "openapiPath": "/plugins/marketplace/sync",
-    "operationId": "postPluginsMarketplaceSync",
-    "requestSchema": null,
-    "responseSchema": null
-  },
-  {
-    "method": "POST",
-    "path": "/plugins/marketplace/{id}/install",
-    "summary": "Install a plugin from the marketplace",
-    "openapiPath": "/plugins/marketplace/{id}/install",
-    "operationId": "postPluginsMarketplaceByIdInstall",
-    "requestSchema": null,
-    "responseSchema": null
-  },
-  {
-    "method": "GET",
-    "path": "/mcp/server/status",
-    "summary": "Read MCP server mode status",
-    "openapiPath": "/mcp/server/status",
-    "operationId": "getMcpServerStatus",
-    "requestSchema": null,
-    "responseSchema": null
   }
 ] as const satisfies readonly DaemonOpenApiOperation[];
 
 export const DAEMON_OPENAPI_OPERATIONS_BY_ID = Object.fromEntries(
   DAEMON_OPENAPI_OPERATIONS.map((operation) => [operation.operationId, operation]),
 ) as Record<DaemonApiOperationId, DaemonOpenApiOperation>;
+
+export interface CliProviderCardAuth {
+  mode: "native_cli_account" | "byok_or_external_api" | "unknown";
+  signedIn: boolean;
+  detectedSignedIn: boolean;
+  launchReady: boolean;
+  source: string;
+  state: string;
+  accountLabel?: string | null;
+}
+
+export interface CliProviderCardHarness {
+  eligibility: string;
+  attestationId?: string | null;
+  isolationMode?: string;
+  reason?: string;
+}
+
+export interface CliProviderCardModels {
+  available: boolean;
+  source: string | null;
+  items: Array<string>;
+}
+
+export interface CliProviderCard {
+  providerId: string;
+  displayName: string;
+  installed: boolean;
+  executable: string | null;
+  binaryVersion: string | null;
+  executableSha256: string | null;
+  transport: "claude_stream_json" | "codex_app_server" | "acp" | "resumable_ndjson";
+  auth: CliProviderCardAuth;
+  harness: CliProviderCardHarness;
+  models: CliProviderCardModels;
+  repairActions: Array<string>;
+  unavailable?: boolean;
+  timedOut?: boolean;
+}
+
+export interface CliProviderList {
+  providers: Array<CliProviderCard>;
+}
+
+export interface CliDiscovery {
+  installed: boolean;
+  executable?: string | null;
+  binary_version?: string | null;
+  executable_sha256?: string | null;
+  protocol_version?: string | null;
+  transport: "claude_stream_json" | "codex_app_server" | "acp" | "resumable_ndjson";
+}
+
+export interface CliAuthenticationStatus {
+  signed_in: boolean;
+  auth_mode: "native_cli_account" | "byok_or_external_api" | "unknown";
+  account_label?: string | null;
+  account_fingerprint?: string | null;
+  source_label: string;
+  observed_at: string;
+}
+
+export interface CliModelCatalog {
+  models: Array<string>;
+  source: string;
+  fetched_at: string;
+}
+
+export interface CliHarnessAttestation {
+  id: string;
+  providerId: string;
+  executableSha256: string;
+  binaryVersion: string;
+  protocolVersion: string;
+  profileHash: string;
+  policyHash: string;
+  toolSchemaHash: string;
+  operatingSystem: string;
+  architecture: string;
+  isolationMode: string;
+  passedProbes: Array<string>;
+  failedProbes: Array<string>;
+  verifiedAt: string;
+}
+
+export interface CliAccountProfile {
+  id: string;
+  provider_id: string;
+  label: string;
+  managed_home: string;
+  auth_mode: "native_cli_account" | "byok_or_external_api" | "unknown";
+  signed_in: boolean;
+  account_fingerprint?: string | null;
+  last_verified_at?: string | null;
+}
+
+export interface CliProviderLogin {
+  providerId: string;
+  profile: CliAccountProfile;
+}
+
+export interface CliProviderLogout {
+  loggedOut: boolean;
+}
+
+export interface CliHarnessVerification {
+  providerId: string;
+  attestationId: string;
+  passed: boolean;
+  failedMandatoryProbes: Array<string>;
+}
+
+export interface CliRuntimeSelection {
+  kind: "provider" | "profile" | "inherit_root" | "native_fallback";
+  provider_id?: string;
+  profile_label?: string;
+}
+
+export interface CliDelegationPolicy {
+  allowedChildProviders: Array<string>;
+  defaultChildProvider?: string | null;
+  roleRoutes: Record<string, CliRuntimeSelection>;
+  permitModelProviderHints: boolean;
+  maxDepth: number;
+  maxParallelChildren: number;
+  maxParallelPerProvider: Record<string, number>;
+}
+
+export interface DaemonResponseByOperationId {
+  getCliProviders: CliProviderList;
+  getCliProvidersByProviderDiscovery: CliDiscovery;
+  getCliProvidersByProviderAuthStatus: CliAuthenticationStatus;
+  getCliProvidersByProviderModels: CliModelCatalog;
+  getCliProvidersByProviderAttestation: CliHarnessAttestation;
+  postCliProvidersByProviderLogin: CliProviderLogin;
+  postCliProvidersByProviderLogout: CliProviderLogout;
+  postCliProvidersByProviderVerifyHarness: CliHarnessVerification;
+  getSessionsByIdCliDelegationPolicy: CliDelegationPolicy;
+  putSessionsByIdCliDelegationPolicy: CliDelegationPolicy;
+}
 
 export function buildDaemonApiPath(
   operation: Pick<DaemonOpenApiOperation, "path">,

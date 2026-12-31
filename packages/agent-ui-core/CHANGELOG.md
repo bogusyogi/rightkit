@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Fixed: the generated daemon client is that of `rightkit-agent-server` 0.7.5 again. The CLI provider and delegation-policy operations name their schemas and have response types.
+- Fixed: `daemonContract` reads the request and response schemas from the crates split from `rightkit-agent-server` too. It takes `crateDirs` for a host that knows their folders.
+
 ## 0.2.1
 
 - The protocol event union recognizes the harness replay event `assistantStepRecorded`.
