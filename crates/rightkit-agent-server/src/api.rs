@@ -106,7 +106,7 @@ pub(crate) use rightkit_agent_server_session::reminders::{
     build_session_environment_snapshot, round_limit, session_posture_block,
 };
 pub(crate) use rightkit_agent_server_session_routes::api::{
-    same_path, session_row, AfterQuery, AnswerQuestion, CreateSession, PostMessage, ResolvePlan,
+    same_path, AfterQuery, AnswerQuestion, CreateSession, PostMessage, ResolvePlan,
     SessionSearchQuery,
 };
 use serde_json::{json, Map, Value};
@@ -162,10 +162,8 @@ pub(crate) use api_session_contract::{
     set_goal_request_schema, set_goal_response_schema, steer_session_request_schema,
     steer_session_response_schema,
 };
-pub(crate) use api_state::{
-    append_partial_reply_at_shutdown, governed_workspace_worktree_pool, open_subagent_worktree_pool,
-};
+pub(crate) use api_state::append_partial_reply_at_shutdown;
 pub(crate) use api_state::{
     lock_recover, record_engine_unavailable_reason, DriverToolRequest, SessionRuntimeOptions,
 };
-pub use api_state::{DaemonSettingsStore, DaemonState, LiveSession, SharedStorage};
+pub use api_state::{DaemonState, LiveSession, SharedStorage};

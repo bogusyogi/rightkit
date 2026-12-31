@@ -417,7 +417,7 @@ mod session_row_permission_mode_tests {
             PermissionMode::Bypass,
         ] {
             tx.send_replace(mode);
-            let row = crate::api::session_row(&live);
+            let row = rightkit_agent_server_session_routes::api::session_row(&live);
             let wire = row["permissionMode"]
                 .as_str()
                 .expect("the session row carries permissionMode");
