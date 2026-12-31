@@ -15,10 +15,10 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }
-rightkit-agent-server-launch = { version = "0.1.4", path = "../rightkit-agent-server-launch" }
+rightkit-agent-server-launch = { version = "0.1.2", path = "../rightkit-agent-server-launch" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 http = "1"
-rightkit-agent-server-host = { version = "0.7.7", path = "../rightkit-agent-server-host" }
+rightkit-agent-server-host = { version = "0.7.3", path = "../rightkit-agent-server-host" }
 rightkit-hooks = { version = "0.5.0", path = "../rightkit-hooks", features = ["agent_hooks", "agent_hooks-host-env"] }
 rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", features = ["execution"] }

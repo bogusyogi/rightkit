@@ -14,7 +14,7 @@ name = "rightkit_agent_server_context"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-agent-server-host = { version = "0.7.7", path = "../rightkit-agent-server-host" }
+rightkit-agent-server-host = { version = "0.7.2", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.1", path = "../rightkit-agent-server-contract" }
 rightkit-memory-client = { version = "0.5.0", path = "../rightkit-memory-client", features = ["agent_host"] }
 rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }

@@ -18,14 +18,14 @@ route-sources = []
 benchmarks = []
 
 [dependencies]
-rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-launch = { version = "0.1.4", path = "../rightkit-agent-server-launch" }
+rightkit-agent-server-state = { version = "0.1.3", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-services = { version = "0.1.2", path = "../rightkit-agent-server-services" }
-rightkit-agent-server-live = { version = "0.1.2", path = "../rightkit-agent-server-live" }
+rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-supervision = { version = "0.1.1", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }
-rightkit-agent-server-host = { version = "0.7.7", path = "../rightkit-agent-server-host" }
+rightkit-agent-server-host = { version = "0.7.5", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.3", path = "../rightkit-agent-server-contract" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
@@ -49,4 +49,4 @@ tempfile = { version = "3" }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state", features = ["test-support"] }
+rightkit-agent-server-state = { version = "0.1.3", path = "../rightkit-agent-server-state", features = ["test-support"] }

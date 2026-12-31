@@ -12126,7 +12126,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-host"
-version = "0.7.7"
+version = "0.7.6"
 dependencies = [
  "axum",
  "base64 0.23.1",
