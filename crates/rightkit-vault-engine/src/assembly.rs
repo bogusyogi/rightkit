@@ -850,6 +850,8 @@ mod tests {
             "vault.browser.pairings",
             "vault.browser.pair_decide",
             "vault.browser.unpair",
+            "vault.browser.never_list",
+            "vault.browser.never_remove",
             "vault.alias.providers",
             "vault.alias.create",
             "vault.grant.list",
