@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-ingest-engine"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Engine process of a desktop app that ingests web pages, social posts, documents, audio and video: job queue, extraction, speech and OCR calls, history, sync and a headless command line, over a host-supplied identity."
@@ -43,7 +43,9 @@ tokio = { workspace = true }
 crossbeam-channel = "0.5.17"
 parking_lot = "0.13.0"
 url = "2.5.8"
-pdfium-render = "0.9.5"
+# The interface of a set PDFium, not "latest": that one moves with every update of this crate, and then the library in the app
+# (chromium/8021 in rightkit-ffmpeg's catalog) lacks a function and no PDF opens. A newer library still has this interface.
+pdfium-render = { version = "0.9.5", default-features = false, features = ["pdfium_7881", "image_latest", "thread_safe"] }
 # Decoders for every format the app's pickers offer. webp stays off: it pulls a native C build.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff"] }
 scraper = "0.29.0"
