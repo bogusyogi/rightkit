@@ -33,6 +33,7 @@ use install_validate::*;
 #[path = "run_deeplink_schedule.rs"]
 mod run_deeplink_schedule;
 use run_deeplink_schedule::*;
+pub(crate) use run_deeplink_schedule::recipe_refusal;
 #[path = "store_schedule_helpers.rs"]
 mod store_schedule_helpers;
 pub use store_schedule_helpers::*;
