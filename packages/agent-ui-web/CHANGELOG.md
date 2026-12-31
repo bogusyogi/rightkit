@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.2.1 (unpublished)
+## 0.2.2
+
+- Recognize the harness replay event without displaying a second reply. Completed messages still supply the visible transcript.
+
+## 0.2.1
 
 - A relative image or link name with ":" before its first slash (`12:30.png`) is refused; write `./12:30.png`.
 - **Security:** `safeLinkHref` now owns the link policy for `@rightkit/doc-render` too: it judges an address with entities decoded, and takes the `allowTel` and `allowRelative` options. `safeImageHref` is here too, under the same rule. No new dependency. Not compiled.
