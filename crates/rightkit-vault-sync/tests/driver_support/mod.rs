@@ -132,7 +132,8 @@ impl SyncServer for MemServer {
                 let log = held(&server.0);
                 format!("{}-{}", log.roster.len(), log.ops.len())
             };
-            for _ in 0..2_000 {
+            // As long as a real server holds it: one that answers sooner with nothing new is not asked again for a while.
+            for _ in 0..25_000 {
                 if asked.as_deref() != Some(mark().as_str()) || stop.load(Ordering::SeqCst) {
                     break;
                 }

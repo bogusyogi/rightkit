@@ -305,7 +305,7 @@ const MIN_GAP: Duration = Duration::from_millis(50);
 /// The gap while there are files left to send or fetch.
 const FILE_GAP: Duration = Duration::from_secs(5);
 /// The gap when the live line asks for a pass: a server that says so without end does not get one without end.
-const LIVE_GAP: Duration = Duration::from_millis(500);
+const LIVE_GAP: Duration = Duration::from_millis(150);
 /// A wait that ends sooner than this with nothing new is not one: the server does not hold requests open.
 const LIVE_SHORTEST: Duration = Duration::from_secs(5);
 /// The gap before the live line is asked again after it failed.

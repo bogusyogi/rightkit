@@ -218,7 +218,7 @@ public final class VaultPhoneSync {
                         liveMark = mark
                         failures = 0
                         // A server that says so without end does not get a pass without end.
-                        pause = 0.5
+                        pause = 0.15
                     } else {
                         failures += 1
                         pause = Self.pause(after: failures)

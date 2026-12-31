@@ -84,7 +84,7 @@ fn a_save_reaches_the_other_device_by_itself_in_both_directions() -> R {
         from.save(None, &from.first_collection()?, title)?;
         let took = arrives(to, title)?;
         println!("{title}: {} ms", took.as_millis());
-        assert!(took < Duration::from_secs(5), "{title}: {took:?}");
+        assert!(took < Duration::from_secs(2), "{title}: {took:?}");
     }
     Ok(())
 }
