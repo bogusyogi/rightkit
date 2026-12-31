@@ -10,6 +10,13 @@ pub mod store_write;
 pub mod tui_plugin_slots;
 pub mod tui_status_script;
 
+#[derive(serde::Deserialize)]
+pub struct WorkspaceQuery {
+    #[serde(default)]
+    #[serde(rename = "workspaceRoot", alias = "workspace_root")]
+    pub workspace_root: String,
+}
+
 /// A message attachment on the daemon wire.
 #[derive(serde::Deserialize, serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]

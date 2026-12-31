@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Add `require_license_feature`, moved from `rightkit-agent-server-access`, and re-export `enforce_trusted_source_authority`.
+
 ## 0.1.1
 
 - Use the matching server host release in resume compatibility checks.
