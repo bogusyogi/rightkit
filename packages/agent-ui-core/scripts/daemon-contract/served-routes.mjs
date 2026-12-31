@@ -207,11 +207,19 @@ export function readServedRoutes({ crate, lockPath, lockName = "Cargo.lock" }) {
   for (const file of own)
     for (const m of fs.readFileSync(file, "utf8").matchAll(/\.merge\(\s*([a-z_][a-z0-9_]*)::/g))
       if (!["crate", "self", "super"].includes(m[1])) merged.add(m[1].replace(/_/g, "-"));
-  const mergedCrates = [...merged].sort().map((name) => `${name}-${lockVersion(name)}`);
-  const files = [
-    ...own,
-    ...mergedCrates.flatMap((dir) => rustFiles(path.join(registry, dir, "src"))),
-  ];
+  // Local workspace crates are unversioned siblings. Registry sources must match the lock.
+  const workspace = path.basename(crate) === "rightkit-agent-server";
+  const mergedCrates = [];
+  const files = [...own];
+  const schemaFiles = [...own];
+  for (const name of [...merged].sort()) {
+    const locked = `${name}-${lockVersion(name)}`;
+    mergedCrates.push(locked);
+    const sources = rustFiles(path.join(registry, workspace ? name : locked, "src"));
+    files.push(...sources);
+    // Request schemas move with their handlers. External routers keep their own schema catalog.
+    if (name.startsWith("rightkit-agent-server-")) schemaFiles.push(...sources);
+  }
   const isTestFile = testOnlyFiles(files);
   const all = files.flatMap((file) => routesIn(file, registry, isTestFile));
   const contract = readWithIncludes(path.join(crate, "src", "api_contract.rs"));
@@ -230,7 +238,7 @@ export function readServedRoutes({ crate, lockPath, lockName = "Cargo.lock" }) {
     [...new Map(rows.map((r) => [r.key, r])).values()].sort((a, b) => a.key.localeCompare(b.key));
   return {
     crate: path.basename(crate),
-    requestSchemas: requestSchemas(own),
+    requestSchemas: requestSchemas(schemaFiles),
     mergedCrates,
     served: byKey(all.filter((r) => !r.test)).map(({ key, where }) => ({ key, where })),
     testOnly: byKey(all.filter((r) => r.test && !servedKeys.has(r.key))).map(({ key, where }) => ({

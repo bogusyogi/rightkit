@@ -402,7 +402,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/agent-rpc-client` | npm | 0.1.1 | 0.1.1 | ok |  | agent-rpc-client | Thin Node and Python clients for an agent binary's JSON-RPC mode over stdio. |
 | `@rightkit/agent-ui-approvals` | npm | 0.3.1 | 0.3.1 | ok |  | agent-ui-approvals | Headless agent approval queue, approval card model and agent settings model. Screens belong to the app. |
 | `@rightkit/agent-ui-components` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
-| `@rightkit/agent-ui-core` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
+| `@rightkit/agent-ui-core` | npm | 0.2.1 | 0.2.0 | not yet published |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
 | `@rightkit/agent-ui-hooks` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
 | `@rightkit/agent-ui-settings` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-settings | Settings panes for coding-agent UIs. |
 | `@rightkit/agent-ui-web` | npm | 0.2.1 | 0.2.1 | ok |  | agent-ui-web | Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens. |
