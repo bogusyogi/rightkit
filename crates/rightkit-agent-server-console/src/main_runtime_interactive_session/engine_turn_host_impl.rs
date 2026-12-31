@@ -2046,26 +2046,37 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
                 super::super::write_user_config_key(table, name, None)?
             }
         };
+        let workspace = crate::tui_host::TurnHost::active_directory(self);
+        // A folder's own config.toml wins over the saved value, so the live chat is left unchanged.
+        let folder_wins = super::super::setting_source(key, workspace.as_deref()) == "workspace";
+        let mut live_refusal = None;
         match (key, value) {
-            ("permissions.mode", Some(mode)) => {
+            ("permissions.mode", Some(mode)) if !folder_wins => {
                 if let Some(mode) = preset_permission_mode(mode) {
                     self.store_permission_mode(mode);
                 }
             }
-            ("session.effort", Some(effort)) => {
-                let _ = crate::tui_host::TurnHost::select_effort(self, effort).await;
+            ("session.effort", Some(effort)) if !folder_wins => {
+                // The setting is saved either way; a refused level is reported, not dropped.
+                if let Err(reason) = crate::tui_host::TurnHost::select_effort(self, effort).await {
+                    live_refusal = Some(reason);
+                }
             }
             _ => {}
         }
-        let workspace = crate::tui_host::TurnHost::active_directory(self);
-        if super::super::setting_source(key, workspace.as_deref()) == "workspace" {
-            return Ok(format!(
-                "Saved, but this folder's own config.toml sets `{key}` and wins here."
-            ));
-        }
-        Ok(match value {
-            Some(value) => format!("{key} = {value}, saved in {}", path.display()),
-            None => format!("{key} removed from {}", path.display()),
+        let message = if folder_wins {
+            format!("Saved, but this folder's own config.toml sets `{key}` and wins here.")
+        } else {
+            match value {
+                Some(value) => format!("{key} = {value}, saved in {}", path.display()),
+                None => format!("{key} removed from {}", path.display()),
+            }
+        };
+        Ok(match live_refusal {
+            Some(reason) => {
+                format!("{message}. The live chat did not change its effort: {reason}")
+            }
+            None => message,
         })
     }
 

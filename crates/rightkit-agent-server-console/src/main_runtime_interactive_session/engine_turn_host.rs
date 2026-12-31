@@ -390,6 +390,24 @@ impl EngineTurnHost {
             .unwrap_or_else(|e| e.into_inner()) = Some(self.provider.clone());
     }
 
+    /// The effort of the turn being admitted: a pending `/effort` choice is committed to this chat and used up, so it
+    /// reaches no other chat; later turns repeat the committed one.
+    pub(in super::super) fn admit_effort(&self) -> Option<String> {
+        let selected = self
+            .selected_effort
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let mut committed = self
+            .committed_route_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if selected.is_some() {
+            committed.effort = selected;
+        }
+        committed.effort.clone()
+    }
+
     /// The folder the active session's turns run in: the selected
     /// canonical repository, else (D18: unscoped session, context
     /// unavailable) the root recorded for the active session when it is
