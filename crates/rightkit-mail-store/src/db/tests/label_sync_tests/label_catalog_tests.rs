@@ -92,3 +92,17 @@ fn the_label_catalog_does_not_count_a_snoozed_thread() {
     snooze_thread(&conn, "a@x.com", "t1", 0).unwrap();
     assert_eq!(counts(), (1, 1));
 }
+
+#[test]
+fn the_primary_count_leaves_the_other_tabs_out() {
+    let conn = test_conn();
+    upsert_account(&conn, "a@x.com").unwrap();
+    let msgs = vec![
+        msg("t1", &["INBOX", "UNREAD"], true, 10),
+        msg("t2", &["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"], true, 11),
+        msg("t3", &["INBOX", "CATEGORY_PERSONAL"], false, 12),
+    ];
+    apply_messages(&conn, "a@x.com", &msgs).unwrap();
+    let counts = unread_counts(&conn).unwrap();
+    assert_eq!((counts.total, counts.primary), (2, 1));
+}
