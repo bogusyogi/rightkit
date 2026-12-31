@@ -238,3 +238,32 @@ test("agents for an item are the active ones that hold it; a destination filters
   assert.deepEqual(itemsIn(items, "kind:login").map((i) => i.id), ["i1"]);
   assert.equal(itemsIn(items, "all").length, 2);
 });
+
+test("a sync status that cannot be read is marked and keeps the last sync time", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let fail = false;
+  const session = createVaultSession({
+    vault: {
+      status: async () => OPEN,
+      collections: async () => [],
+      list: async () => [],
+      lock: async () => SHUT,
+      takeCaptures: async () => [],
+    },
+    approvals: async () => [],
+    syncStatus: async () => {
+      if (fail) throw new Error("no answer");
+      return { configured: true, state: "idle", code: "ok", message: "", last_sync_at: 100 };
+    },
+    onDrop: () => undefined,
+    visible: () => true,
+  });
+  const stop = session.start();
+  await flush();
+  assert.deepEqual([session.getState().syncCheck, session.getState().lastSyncedAt], ["checked", 100]);
+  fail = true;
+  t.mock.timers.tick(SESSION_POLL_MS.sync);
+  await flush();
+  assert.deepEqual([session.getState().syncCheck, session.getState().lastSyncedAt], ["failed", 100]);
+  stop();
+});

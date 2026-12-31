@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8
+
+- `Vault::compare_heads`, and `fields` in each entry of `vault.conflicts`: which fields differ between the versions. A secret field says only whether it changed.
+
 ## 0.4.7
 
 - A damaged vault opened with the right password answers `Format("damaged")` (`vault_format`), not `UnlockFailed`, and records no failed-unlock event. A wrong password answers as before.
