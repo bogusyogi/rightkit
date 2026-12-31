@@ -22,7 +22,9 @@ fn a_conflict_names_what_differs_and_gives_no_secret_value() -> Result<()> {
     let collection = here.collections()?.remove(0).id;
     let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
     there.unlock("correct horse")?;
-    let item = here.save(login(&collection, "Shared", "made-up-one"), 1)?.id;
+    let item = here
+        .save(login(&collection, "Shared", "made-up-one"), 1)?
+        .id;
     let shared = here.primary_revision(&item)?;
     there.import_revision(&here.export_revision(&item, &shared)?, 2)?;
     for (vault, at, title, password) in [

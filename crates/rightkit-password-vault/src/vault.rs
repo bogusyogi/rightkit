@@ -79,8 +79,8 @@ pub use selected_read::read_login_candidates;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
 pub use selected_read::VaultItemReader;
 
-use history::{encode_body, remember, renew_marks_of_changed_secrets, PastVersion};
 pub use compare::{FieldComparison, FieldPlace};
+use history::{encode_body, remember, renew_marks_of_changed_secrets, PastVersion};
 pub use history::{ItemPatch, TrashedItem, VersionInfo, MAX_VERSIONS, TRASH_RETENTION_SECS};
 pub use meta::{CustomField, FieldKind, ItemMeta, Section};
 pub use recovery::{RecoveryMethod, RecoveryWrap};

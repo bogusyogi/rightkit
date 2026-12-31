@@ -93,7 +93,8 @@ impl Vault {
                     .collect(),
             ),
         };
-        let part = |name: &str, value: &dyn Fn(&Body) -> Value| shown(name, FieldPlace::Item, value);
+        let part =
+            |name: &str, value: &dyn Fn(&Body) -> Value| shown(name, FieldPlace::Item, value);
         let mut out = vec![
             part("kind", &|b| json!(b.kind)),
             part("title", &|b| json!(b.title)),
