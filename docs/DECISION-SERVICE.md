@@ -343,7 +343,7 @@ Every evaluation set is split four ways, by date, before any arm sees it.
 - HeardRight's designated recordings stay evaluation-only (Prana's C29). DS-1 uses text.
 - **Provenance and forgetting.** Every row records its source IDs and revisions, owning app, content class, synthetic flag, split and labeller. A forget in any owner removes matching rows from every split, teacher export and shadow journal; a revision trained on a since-forgotten row is marked for Adrian to keep or retire (binding section 8).
 - **Sealed sets are versioned.** Each build is admitted once per sealed version; a sealed version used to choose among several candidates is replaced by a fresh one from newer data.
-- **Test layers.** Synthetic worlds and deterministic oracles test system invariants, concurrency, scope and recovery; synthetic rows may train; only real rows calibrate and admit; installed journeys run on real data (binding section 9).
+- **Test layers.** Synthetic worlds and deterministic oracles test system invariants, concurrency, scope and recovery; synthetic rows may train; only real rows calibrate and admit; journeys run on a separate test profile (orthic OD-54, 2026-12-31).
 - **Families evaluate independently.** Train jointly where permitted; each family's owner sets its fixtures, ground truth, risk classes and bars. Membrane's families are part of the first round (DS-1).
 
 **Private data and weights (R11, proposed; rule S25).** Binding section 8 says a revision trained on a since-forgotten row is marked, and Adrian chooses to keep it or retire it. R11 proposes a tighter default, in three parts:
@@ -427,7 +427,7 @@ No duration is given. Every step is unmeasured.
 
 ## 14. Acceptance
 
-End to end, on installed builds, on Adrian's real data, on the Mac mini, the Dell and, for journeys that touch the always-on computer, the box. No mocks. Synthetic data is for training and invariant tests only (binding section 9).
+End to end, on installed builds, on a separate test profile (orthic OD-54, 2026-12-31), on the Mac mini, the Dell and, for journeys that touch the always-on computer, the box. No mocks. Synthetic rows never calibrate or admit a model (binding section 9).
 
 | Id | Journey | Owner |
 |---|---|---|

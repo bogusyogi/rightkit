@@ -1338,11 +1338,14 @@ impl EngineTurnHost {
             let events = std::sync::Arc::clone(&self.host_events);
             let conversations = std::sync::Arc::clone(&self.vendor_conversations);
             let permission_mode = self.current_permission_mode();
-            let effort = self
-                .selected_effort
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
+            let effort = self.admit_effort();
+            // A staged inline prompt never outlives its turn, so the vendor path clears it too.
+            drop(
+                STAGED_INLINE_PROMPT
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take(),
+            );
             return tokio::spawn(async move {
                 let code = super::super::run_vendor_turn(
                     vendor_kind,
@@ -1367,28 +1370,7 @@ impl EngineTurnHost {
         // admission via the session-create body; afterwards the session's
         // committed effort is re-asserted on later turns. Model pending
         // state was already consumed above before `begin_turn`.
-        let effort = {
-            let selected = self
-                .selected_effort
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-            match selected {
-                Some(level) => {
-                    self.committed_route_state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .effort = Some(level.clone());
-                    Some(level)
-                }
-                None => self
-                    .committed_route_state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .effort
-                    .clone(),
-            }
-        };
+        let effort = self.admit_effort();
         let mut args = build_turn_args(
             prompt,
             &session_id,
@@ -2297,6 +2279,17 @@ mod session_view_tests {
         let row = serde_json::json!({"workspaceRoot": there.path().to_str().unwrap()});
         assert!(!row_is_in_workspace(&row, here.path().to_str().unwrap()));
         assert!(row_is_in_workspace(&row, there.path().to_str().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_chosen_effort_lasts_in_its_chat_and_is_not_left_pending() {
+        let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
+        *host.selected_effort.lock().unwrap() = Some("high".into());
+        assert_eq!(host.admit_effort().as_deref(), Some("high"));
+        assert!(host.selected_effort.lock().unwrap().is_none());
+        assert_eq!(host.admit_effort().as_deref(), Some("high"));
+        host.committed_route_state.lock().unwrap().effort = Some("low".into());
+        assert_eq!(host.admit_effort().as_deref(), Some("low"));
     }
 
     #[tokio::test]

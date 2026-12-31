@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.7
+
+- Calls that see one engine death restart the engine once, and an engine spawned during shutdown is stopped.
+- A named list of capabilities, a window pattern with a character class and a switch written with a slash are checked too.
+- An older engine generation no longer replaces a newer one, and the time of a stall callback is not counted as the observer's lateness.
+
+## 0.10.6
+
+- Fixed: `rk_shell_badge` did nothing on Windows. The count is drawn on the taskbar button, and put back when a hidden window is shown again.
+- Add `TrayUpdate::count`: text beside the icon in the macOS menu bar, drawn on the tray icon elsewhere; zero removes it.
+
 ## 0.10.5
 
 - Share update logic with the updater. Move geometry, restore and reveal policy to `rightkit-tauri-window`.

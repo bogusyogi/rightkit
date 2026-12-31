@@ -79,6 +79,10 @@ func ParseTraceSummaryConfig(section any) (TraceSummaryConfig, error) {
 			for _, item := range f.list(value, at) {
 				rule.matchers = append(rule.matchers, f.matcher(item, at))
 			}
+			// An empty "all" holds for every trace, empty or not: refuse it rather than cover.
+			if rule.kind == "all" && len(rule.matchers) == 0 {
+				f.fail(at, "a non-empty list of matchers")
+			}
 		case "sameSession":
 			rule.names = f.texts(value, at)
 		case "positiveAfter":
@@ -146,6 +150,20 @@ func sessionID(event *Object) string {
 	return id
 }
 
+// namesInOrder reports whether the events of one session carry every name, in order.
+func namesInOrder(events []*Object, session string, names []string) bool {
+	if len(names) == 0 {
+		return false
+	}
+	index := 0
+	for _, event := range events {
+		if index < len(names) && sessionID(event) == session && isText(event, "event", names[index]) {
+			index++
+		}
+	}
+	return index == len(names)
+}
+
 func covers(events []*Object, rule coverageRule) bool {
 	seen := func(m matcher) bool {
 		return slices.ContainsFunc(events, func(event *Object) bool { return matches(event, m) })
@@ -156,22 +174,15 @@ func covers(events []*Object, rule coverageRule) bool {
 	case "any":
 		return slices.ContainsFunc(rule.matchers, seen)
 	case "sameSession":
-		index, active := 0, ""
+		// One session must carry every name in order; any session that does covers the rule.
+		tried := map[string]bool{}
 		for _, event := range events {
-			if index >= len(rule.names) || !isText(event, "event", rule.names[index]) {
-				continue
-			}
 			session := sessionID(event)
-			if session == "" {
+			if session == "" || tried[session] {
 				continue
 			}
-			if index == 0 {
-				active = session
-			} else if session != active {
-				continue
-			}
-			index++
-			if index == len(rule.names) {
+			tried[session] = true
+			if namesInOrder(events, session, rule.names) {
 				return true
 			}
 		}

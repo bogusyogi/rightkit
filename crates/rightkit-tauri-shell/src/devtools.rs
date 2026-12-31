@@ -268,7 +268,8 @@ pub fn forbidden_switches_in(args: &str) -> Vec<String> {
     let mut out = Vec::new();
     for raw in args.split_whitespace() {
         let token = raw.trim_matches(|c| c == '"' || c == '\'');
-        let Some(rest) = token.strip_prefix('-') else {
+        // Chromium on Windows reads `/` as a switch prefix too.
+        let Some(rest) = token.strip_prefix(['-', '/']) else {
             continue;
         };
         let rest = rest.trim_start_matches('-');
@@ -892,6 +893,9 @@ fn valid_content_label(label: &str) -> bool {
 /// Could any label match both patterns? Conservative: patterns are compared by their literal head
 /// (the text before the first wildcard), and heads that are prefixes of one another overlap.
 pub fn patterns_may_overlap(a: &str, b: &str) -> bool {
+    if has_char_class(a) || has_char_class(b) {
+        return true;
+    }
     let head = |p: &str| match p.find(['*', '?']) {
         Some(i) => (p[..i].to_owned(), true),
         None => (p.to_owned(), false),
@@ -904,6 +908,12 @@ pub fn patterns_may_overlap(a: &str, b: &str) -> bool {
         (false, true) => ha.starts_with(&hb) && glob_match(b, a),
         (true, true) => ha.starts_with(&hb) || hb.starts_with(&ha),
     }
+}
+
+/// Tauri matches capability patterns with `glob::Pattern`, which also reads `[...]` classes. This
+/// subset does not, so a pattern with a class is judged to match: the gate fails closed.
+fn has_char_class(pattern: &str) -> bool {
+    pattern.contains('[')
 }
 
 /// `*` matches any run, `?` one character: the glob subset Tauri capability patterns use.
@@ -959,9 +969,14 @@ pub fn capability_granting_ipc(
         serde_json::from_str(doc).map_err(|e| DevToolsError::CapabilitiesUnreadable {
             detail: e.to_string(),
         })?;
+    // Tauri's `CapabilityFile` also takes the named-list form `{"capabilities": [...]}`: its
+    // entries are the capabilities, not the wrapper object.
     let docs: Vec<&serde_json::Value> = match &parsed {
         serde_json::Value::Array(items) => items.iter().collect(),
-        other => vec![other],
+        other => match other.get("capabilities").and_then(|v| v.as_array()) {
+            Some(named) => named.iter().collect(),
+            None => vec![other],
+        },
     };
     for cap in docs {
         let applies = patterns(cap, "webviews")
@@ -969,7 +984,7 @@ pub fn capability_granting_ipc(
             .any(|p| patterns_may_overlap(p, webview_label))
             || patterns(cap, "windows")
                 .iter()
-                .any(|p| glob_match(p, window_label));
+                .any(|p| has_char_class(p) || glob_match(p, window_label));
         let grants = cap
             .get("permissions")
             .and_then(|v| v.as_array())
@@ -1911,6 +1926,13 @@ mod tests {
     }
 
     #[test]
+    fn slash_prefixed_switches_are_found_too() {
+        assert!(!forbidden_switches_in("/remote-debugging-port=9222").is_empty());
+        assert!(!forbidden_switches_in("/auto-open-devtools-for-tabs").is_empty());
+        assert!(forbidden_switches_in("/Applications/Tools/app").is_empty());
+    }
+
+    #[test]
     fn webview2_overrides_are_scrubbed_case_insensitively_and_nothing_else() {
         let lower = env_override().to_ascii_lowercase();
         let found = env_vars_to_scrub([
@@ -2141,6 +2163,33 @@ mod tests {
         // ContentOnly with nothing registered denies everything.
         let none = build_gate(DevToolsPolicy::ContentOnly, "main", &[], true).unwrap();
         assert_eq!(none.decide("html-live"), WebviewDecision::Deny);
+    }
+
+    #[test]
+    fn a_named_list_capability_document_is_checked_like_an_array() {
+        let named = r#"{ "capabilities": [{ "identifier": "x", "webviews": ["preview"], "permissions": ["core:default"] }] }"#;
+        assert_eq!(
+            capability_granting_ipc(named, "preview", "content").unwrap(),
+            Some("x".to_owned())
+        );
+        let err = build_gate(
+            DevToolsPolicy::ContentOnly,
+            "main",
+            &[content("preview", "content").capability(named)],
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, DevToolsError::ContentHasIpc { .. }));
+    }
+
+    #[test]
+    fn a_capability_window_pattern_with_a_character_class_is_judged_to_match() {
+        let classed = r#"{ "identifier": "classed", "windows": ["conten[t]"], "permissions": ["core:default"] }"#;
+        assert_eq!(
+            capability_granting_ipc(classed, "preview", "content").unwrap(),
+            Some("classed".to_owned())
+        );
+        assert!(patterns_may_overlap("main", "ma[i]n"));
     }
 
     #[test]

@@ -38,7 +38,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Build, test & publish only the packages named.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
 - Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code, run full builds per edit, or benchmark outside performance work.
-- Write each regression test at the lowest layer that can reproduce the bug, run it first on the warm local cache & add an in-app journey when the bug depends on wiring, packaging, OS behavior or what the user sees: unit tests for rules, integration tests for pieces that must agree, a few critical journeys on the real app with real data; test no mocks or implementation details, use made-up data only below journeys (no check refuses it, OD-47), never call a feature working on unit tests alone & delete a test only if it protects no distinct behavior (OD-44; `rightkit/docs/E2E-TESTING-STANDARD.md` D7-D9).
+- Write each regression test at the lowest layer that can reproduce the bug, run it first on the warm local cache & add an in-app journey when the bug depends on wiring, packaging, OS behavior or what the user sees: unit tests for rules, integration tests for pieces that must agree, a few critical journeys on the real app in a separate test profile; test no mocks or implementation details, use made-up data at every layer (OD-47, OD-54), never call a feature working on unit tests alone & delete a test only if it protects no distinct behavior (OD-44; `rightkit/docs/E2E-TESTING-STANDARD.md` D7-D9).
 - Trace failures to root cause without mocks or test weakening; fix every in-scope error a build lists before building again, record unrelated failures without repo sweeps & send gate bugs to the gate owner with the log.
 
 ## QA
@@ -46,7 +46,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Keep journeys, expectations & verdicts outside the product. App manifests own IDs, hosts, fixtures, effects, reset & restart policy.
 - Require proven identity, artifact, permissions & isolated data before mutation. Batch compatible cases with disjoint leases & verify each leaf & cleanup.
 - Keep dev entries out of shipped packages. Remove superseded routes with each migration & retain recovery only for pending journals.
-- Keep QA independent of release. Use disposable credentials & scratch data; require Adrian's request for irreversible effects.
+- Keep QA independent of release. Use disposable credentials & scratch data, & a copy of real data only when Adrian asks for that run (OD-54); require Adrian's request for irreversible effects.
 - Report pass, fail, blocked or not run with ACTUAL versus EXPECTED & evidence. Exclude secrets & user content from receipts.
 
 ## Coding principles

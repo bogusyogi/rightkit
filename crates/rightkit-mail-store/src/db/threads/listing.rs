@@ -218,14 +218,21 @@ pub struct AccountCount {
 #[derive(serde::Serialize)]
 pub struct UnreadCounts {
     pub total: i64,
+    /// The part of `total` that the Primary tab shows: new mail outside the other categories.
+    pub primary: i64,
     pub per_account: Vec<AccountCount>,
 }
 
 /// Unread INBOX thread counts, total + per account, for sidebar badges.
 pub fn unread_counts(conn: &Connection) -> Result<UnreadCounts, String> {
-    let per_account = crate::db::query_map_collect(
+    let rows = crate::db::query_map_collect(
         conn,
-        "SELECT t.account_id, COUNT(*)
+        &format!(
+            "SELECT t.account_id, COUNT(*), SUM(NOT EXISTS(
+             SELECT 1 FROM thread_labels tl2
+             WHERE tl2.account_id = t.account_id AND tl2.thread_id = t.id
+               AND tl2.label IN ({OTHER_CATEGORIES})
+           ))
          FROM threads t
          WHERE t.unread = 1
            AND EXISTS(
@@ -237,16 +244,24 @@ pub fn unread_counts(conn: &Connection) -> Result<UnreadCounts, String> {
              SELECT 1 FROM snoozes s
              WHERE s.account_id = t.account_id AND s.thread_id = t.id AND s.until_ms > ?1
            )
-         GROUP BY t.account_id",
+         GROUP BY t.account_id"
+        ),
         [now_ms()],
         "unread",
         |r| {
-            Ok(AccountCount {
+            let account = AccountCount {
                 account_id: r.get(0)?,
                 count: r.get(1)?,
-            })
+            };
+            Ok((account, r.get::<_, i64>(2)?))
         },
     )?;
+    let primary = rows.iter().map(|(_, primary)| primary).sum();
+    let per_account: Vec<_> = rows.into_iter().map(|(account, _)| account).collect();
     let total = per_account.iter().map(|ac| ac.count).sum();
-    Ok(UnreadCounts { total, per_account })
+    Ok(UnreadCounts {
+        total,
+        primary,
+        per_account,
+    })
 }

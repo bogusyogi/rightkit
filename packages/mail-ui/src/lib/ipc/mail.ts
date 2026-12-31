@@ -99,6 +99,8 @@ export function setBlockTrackers(enabled: boolean): Promise<void> {
 
 export interface UnreadCounts {
   total: number;
+  /** The part of `total` in the Primary tab. An engine before rightkit-mail-store 0.4.3 leaves it out. */
+  primary?: number;
   per_account: { account_id: string; count: number }[];
 }
 
@@ -281,7 +283,7 @@ export function setAccountDisplay(
 // ── Desktop shell (tray, notifications, autostart) ──
 let lastBadge: number | null = null;
 /**
- * Show the unread count: the Dock / taskbar badge (`rk_shell_badge`) and the tray tooltip
+ * Show the unread count: the Dock / taskbar badge (`rk_shell_badge`), the tray and its tooltip
  * (`rk_shell_set_tray`). Repeats of the same count are skipped; a failed call is retried by the
  * next count.
  */
@@ -289,7 +291,7 @@ export async function setUnreadBadge(count: number): Promise<void> {
   if (lastBadge === count) return;
   const tooltip = count === 0 ? hostAppName() : `${hostAppName()} — ${count} unread`;
   await invoke<number>("rk_shell_badge", { count });
-  await invoke<void>("rk_shell_set_tray", { update: { tooltip } });
+  await invoke<void>("rk_shell_set_tray", { update: { tooltip, count } });
   lastBadge = count;
 }
 /** Fire a native OS notification (the shell's `rk_shell_notify`; it holds the toast while Do-Not-Disturb is on). */

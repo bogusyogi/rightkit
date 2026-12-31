@@ -721,7 +721,8 @@ public struct LicenseActivationClient: Sendable {
     }
 
     public func activateLease(key: String, deviceLabel: String? = nil) async throws -> StoredLicense {
-        let deviceHash = Self.deviceIDHash(configuration.deviceID())
+        let deviceId = try configuration.requiredDeviceID()
+        let deviceHash = Self.deviceIDHash(deviceId)
         let platform = await Self.platform()
         var payload = leaseBody(["licenseKey": key.trimmingCharacters(in: .whitespacesAndNewlines), "deviceIdHash": deviceHash, "platform": platform])
         if let deviceLabel { payload["deviceLabel"] = deviceLabel }
@@ -731,7 +732,7 @@ public struct LicenseActivationClient: Sendable {
             throw LicenseError.invalidResponse
         }
         // Signature, then scope (fail closed), both before anything is stored.
-        let license = try verifiedLicense(from: lease, activationToken: token, deviceId: configuration.deviceID())
+        let license = try verifiedLicense(from: lease, activationToken: token, deviceId: deviceId)
         try await store.save(license)
         return license
     }
@@ -1067,7 +1068,15 @@ public struct StoredLicenseResolver: LicenseEntitlementResolving, Sendable {
 
     public func resolve() async -> LicenseClaims? {
         let license: StoredLicense?
-        if let refreshed = try? await client.refresh() {
+        // Lease-bound records renew their lease, as LicenseController does; refresh() is the legacy call only.
+        let current = await client.load()
+        let refreshed: StoredLicense?
+        if current?.leaseId != nil {
+            refreshed = try? await client.renewLease()
+        } else {
+            refreshed = try? await client.refresh()
+        }
+        if let refreshed {
             license = refreshed
         } else {
             license = await client.load()
