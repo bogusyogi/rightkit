@@ -32,7 +32,6 @@ use axum::{
     response::Json,
 };
 use rightkit_agent_server_live::signals::delegated_session_id;
-pub(crate) use rightkit_agent_server_live::signals::is_delegated;
 
 use super::idempotency::run_idempotent;
 use super::lifecycle::{create_session_handler, CreateSessionError};

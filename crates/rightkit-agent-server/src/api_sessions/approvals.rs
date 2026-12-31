@@ -7,9 +7,6 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json, Response},
 };
-pub(crate) use rightkit_agent_server_live::signals::{
-    forget_pending_question, forget_session_questions, note_pending_question,
-};
 
 /// Failure of `POST /sessions/{id}/compact`. A bare status keeps the router's generic envelope;
 /// a compaction failure carries the engine's reason so the client sees why instead of "Bad Gateway".

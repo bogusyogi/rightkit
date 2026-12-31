@@ -131,7 +131,7 @@ pub struct DaemonState {
     pub qualification_bindings: Arc<std::sync::RwLock<HashSet<String>>>,
     /// Binding-scoped plaintext launch material. Secrets live only in memory;
     /// storage retains lease hashes and non-secret binding metadata.
-    pub cli_launch_contexts: Option<Arc<crate::api::api_state::StoredCliLaunchContexts>>,
+    pub(crate) cli_launch_contexts: Option<Arc<crate::api::api_state::StoredCliLaunchContexts>>,
     /// Serializes binding + lease + process authority transitions. This closes
     /// start/open/resume races where a losing request could invalidate a live
     /// process instance or rotate its lease underneath it.

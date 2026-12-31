@@ -1,7 +1,6 @@
 use super::*;
 pub(crate) use rightkit_agent_server_live::events::{
-    goal_state_from_row, now_iso, push_session_artifact, stamp_spec_artifact_metadata,
-    trust_envelope,
+    goal_state_from_row, now_iso, push_session_artifact, trust_envelope,
 };
 
 pub(crate) async fn persist_artifacts_snapshot(

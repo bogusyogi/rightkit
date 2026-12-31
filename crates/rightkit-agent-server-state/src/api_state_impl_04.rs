@@ -9,4 +9,5 @@ mod daemon_state_impl;
 
 #[path = "api_state_impl_04/abac_policy_invalid_rule.rs"]
 mod abac_policy_invalid_rule;
+pub use abac_policy_invalid_rule::inherited_child_root;
 pub(crate) use abac_policy_invalid_rule::*;

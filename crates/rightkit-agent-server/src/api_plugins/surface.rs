@@ -12,8 +12,7 @@ pub(crate) use rightkit_agent_engine_api_integrations::discovery::{
     discover_plugin_report, discover_plugins, plugin_manifests_with_roots,
 };
 pub(crate) use rightkit_agent_engine_api_integrations::plugin_manifest::{
-    default_plugin_dir, default_plugin_marketplace_path, plugin_manifest_json,
-    plugin_manifest_json_with_provenance,
+    default_plugin_dir, plugin_manifest_json, plugin_manifest_json_with_provenance,
 };
 pub(crate) use rightkit_agent_engine_api_integrations::plugin_signature::*;
 use serde::{Deserialize, Serialize};
