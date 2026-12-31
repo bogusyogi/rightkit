@@ -471,6 +471,7 @@ function offering(kind: "new" | "update" = "new", refusals: string[] = []) {
     if (method === "popup.offer") return kind === "new" ? { kind, title: "", offer: 7, candidates } : { kind, title: "One" };
     if (method === "pair") return { state: "paired" };
     if (method === "gesture") return { token: "once" };
+    if (method === "popup.never") return {};
     if (method !== "popup.keep") return undefined;
     const code = refusals.shift();
     return code ? { refuse: code } : { kind: "update" };
