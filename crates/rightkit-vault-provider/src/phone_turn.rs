@@ -15,7 +15,7 @@ use rightkit_vault_sync::{
 
 use crate::error::Failure;
 
-/// Longer than the longest request of a pass. A suspended process loses its turn after this; one that ended, at once.
+/// Longer than one try of a pass's longest request; a pass that needs more finds its turn lost, and sends nothing. A suspended process loses its turn after this; one that ended, at once.
 pub(crate) const TURN: Duration = Duration::from_secs(90);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 

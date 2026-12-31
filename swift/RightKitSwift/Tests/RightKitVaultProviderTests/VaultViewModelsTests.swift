@@ -2009,9 +2009,10 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     /// What the live line answers, one each; without one it does not tell.
     var liveReplies: [String] = []
     var liveMarks: [String?] = []
-    func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data {
+    func phoneChange(requestJSON: Data, mark: String?) throws -> () throws -> Data {
         liveMarks.append(mark)
-        return Data((liveReplies.isEmpty ? #"{"unserved":true}"# : liveReplies.removeFirst()).utf8)
+        let reply = Data((liveReplies.isEmpty ? #"{"unserved":true}"# : liveReplies.removeFirst()).utf8)
+        return { reply }
     }
     func passwordFill(_ vault: Int, recordID: String, serviceURL: String, expectedUser: String?) throws -> Data { Data() }
     func passkeyAssert(_ vault: Int, rpID: String, clientDataHash: Data, credentialID: Data, userVerified: Bool) throws -> Data { Data() }
@@ -3325,6 +3326,20 @@ final class VaultPhoneFaultTests: XCTestCase {
         XCTAssertGreaterThan(library.drops, drops)
         await phone.listen()
         XCTAssertEqual(library.liveMarks.count, 3, "a locked vault does not listen")
+    }
+
+    func testAChangeWhosePassFailedIsAskedForAgain() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        library.liveReplies = [#"{"mark":"a-1"}"#, #"{"mark":"a-1"}"#]
+        library.nextSyncReply = #"{"code":"offline","message":"made up","revoked":false}"#
+        library.onSync = { [library] in
+            library.onSync = { library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false}"# }
+        }
+        await phone.listen()
+        XCTAssertEqual(library.liveMarks, [nil, nil, "a-1"], "the mark is kept once a pass got through")
     }
 
     func testAnUnlockThatFailsSaysWhy() async throws {

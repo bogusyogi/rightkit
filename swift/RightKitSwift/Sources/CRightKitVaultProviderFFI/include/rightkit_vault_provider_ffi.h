@@ -258,9 +258,11 @@ int32_t rkvp_phone_sync(const char *request_json, const uint8_t *root_key, size_
 // `autofill: true` in either is the AutoFill extension's pass.
 // NULL drops what it holds.
 int32_t rkvp_phone_prepare(const char *request_json);
-// Waits up to half a minute for another device's change. mark: NULL first, then the last answer's. out: {mark} or
-// {unserved: true}. Never on the main thread.
-int32_t rkvp_phone_live(const char *request_json, const char *mark, RkvpBuffer *out);
+// Another device's change. begin signs in (mark: NULL first, then the last answer's); zero the request after it. wait
+// takes up to half a minute, frees the handle and answers {mark} or {unserved: true}. Never on the main thread.
+typedef struct RkvpLive RkvpLive;
+int32_t rkvp_phone_live_begin(const char *request_json, const char *mark, RkvpLive **out_live);
+int32_t rkvp_phone_live_wait(RkvpLive *live, RkvpBuffer *out);
 
 // out: {code, valid_for_seconds}, only for a site the login is saved for. The caller verified the person.
 int32_t rkvp_one_time_code(const RkvpVault *vault, const char *record_id, const char *service_url, RkvpBuffer *out);

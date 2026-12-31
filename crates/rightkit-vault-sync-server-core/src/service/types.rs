@@ -195,12 +195,13 @@ impl AdmittedRoute {
     }
 }
 
-/// Whether this answer to such a route changed something: a push of which nothing was taken did not, and telling its sender
+/// Whether this answer to such a route changed something: a push or a zone save of which nothing was taken did not, and telling its sender
 /// would only have it try again.
 pub fn worth_telling(answer: &HttpResponse) -> bool {
     answer.status < 300
         && (!holds(&answer.body, b"\"outcomes\"")
-            || holds(&answer.body, b"\"status\":\"accepted\""))
+            || holds(&answer.body, b"\"status\":\"accepted\"")
+            || holds(&answer.body, b"\"status\":\"ok\""))
 }
 
 fn holds(body: &[u8], text: &[u8]) -> bool {
@@ -689,5 +690,43 @@ impl HttpResponse {
         } else {
             Self::json(status, &payload, &[])
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_wakes_the_other_devices_only_when_something_was_taken() {
+        let zone = |outcome| {
+            HttpResponse::json(
+                200,
+                &serde_json::json!({ "outcomes": [outcome] }),
+                &[] as &[(&str, &str)],
+            )
+        };
+        let refused = LogOutcome::Rejected {
+            permanent: false,
+            code: "quota_exceeded",
+            message: "full",
+        };
+        let taken = LogOutcome::Accepted {
+            server_seq: 1,
+            link: [0; 32],
+        };
+        assert!(!worth_telling(&zone(serde_json::json!(refused))));
+        assert!(worth_telling(&zone(serde_json::json!(taken))));
+        let saved = ZoneSaveOutcome::Ok {
+            name: "made-up".to_owned(),
+            change_tag: "1".to_owned(),
+            seq: 1,
+        };
+        let conflict = ZoneSaveOutcome::Conflict {
+            name: "made-up".to_owned(),
+            server_record: None,
+        };
+        assert!(worth_telling(&zone(serde_json::json!(saved))));
+        assert!(!worth_telling(&zone(serde_json::json!(conflict))));
     }
 }

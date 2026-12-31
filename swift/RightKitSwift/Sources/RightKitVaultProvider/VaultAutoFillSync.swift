@@ -50,7 +50,7 @@ public final class VaultAutoFillSync: @unchecked Sendable {
     /// Starts the download. Call it as a request begins, before the person is verified.
     func prepare() {
         let task = Task.detached(priority: .userInitiated) { [self] in
-            guard let request = try? request() else { return }
+            guard let request = try? request(), !Task.isCancelled else { return }
             try? request.use(library.preparePhoneSync)
         }
         lock.withLock { preparing = task }
@@ -68,7 +68,11 @@ public final class VaultAutoFillSync: @unchecked Sendable {
     }
 
     func drop() {
-        lock.withLock { VaultSensitiveBytes.zeroizeOptional(&held) }
+        lock.withLock {
+            VaultSensitiveBytes.zeroizeOptional(&held)
+            preparing?.cancel()
+            preparing = nil
+        }
         library.dropPreparedPhoneSync()
     }
 

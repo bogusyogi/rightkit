@@ -6,7 +6,7 @@
 - Added (`RightKitVaultProvider`): a site that asks for a passkey is offered the vault's passkeys (`presentSignInChoices`), not only its passwords.
 - Changed (`RightKitVaultProvider`): `VaultPhoneSync` syncs at once after a write of the app, and `prepare()` downloads before the unlock.
 - Added (`RightKitVaultProvider`): `VaultPhoneSync.listen()` runs a pass as soon as another device changed something, while the app is open.
-- Needs `rightkit-vault-provider-ffi` 0.6.3 (`rkvp_phone_prepare`, `rkvp_phone_live`). ABI 10 is unchanged.
+- Needs `rightkit-vault-provider-ffi` 0.6.3 (`rkvp_phone_prepare`, `rkvp_phone_live_begin`). ABI 10 is unchanged.
 
 ## 0.24.1 - 2026-12-31
 

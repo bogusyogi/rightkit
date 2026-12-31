@@ -208,12 +208,21 @@ public final class VaultPhoneSync {
                 failures += 1
                 pause = failures == 1 ? 1 : 10
             case .mark(let mark):
-                failures = 0
                 if mark != liveMark {
-                    liveMark = mark
-                    if running == nil { await sync() } else { again = true }
-                    // A server that says so without end does not get a pass without end.
-                    pause = 0.5
+                    let started = signOuts
+                    while let current = running { _ = await current.value }
+                    await sync()
+                    guard signOuts == started else { return }
+                    // Only a pass that got through has seen the change: after another, the old mark asks again.
+                    if case .synced = state {
+                        liveMark = mark
+                        failures = 0
+                        // A server that says so without end does not get a pass without end.
+                        pause = 0.5
+                    } else {
+                        failures += 1
+                        pause = failures == 1 ? 1 : failures < 5 ? 10 : 60
+                    }
                 } else if Date().timeIntervalSince(asked) < 5 {
                     pause = 10
                 }
@@ -247,7 +256,9 @@ public final class VaultPhoneSync {
             // It blocks for as long as nothing changes, so it gets a thread that no other task waits for.
             return await withCheckedContinuation { done in
                 DispatchQueue.global(qos: .utility).async {
-                    let reply = try? request.use { try library.waitPhoneChange(requestJSON: $0, mark: mark) }
+                    // The request, with the device's keys in it, is gone before the wait.
+                    let wait = try? request.use { try library.phoneChange(requestJSON: $0, mark: mark) }
+                    let reply = try? wait?()
                     let said = reply.flatMap { try? JSONDecoder().decode(LiveReply.self, from: $0) }
                     done.resume(returning: said?.unserved == true ? .unserved : said?.mark.map(LiveAnswer.mark) ?? .failed)
                 }

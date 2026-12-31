@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_vault_provider::{ops, phone, signals, Failure};
 use rightkit_vault_sync::wire::base64_decode;
-use rightkit_vault_sync::{HttpSyncServer, Live, SyncServer};
+use rightkit_vault_sync::{HttpSyncServer, Live, LiveWait, SyncServer};
 use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -166,7 +166,7 @@ fn prepared() -> std::sync::MutexGuard<'static, Option<Prepared>> {
 pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 {
     run(|| {
         if request_json.is_null() {
-            let mut prepared = prepared();
+            let mut prepared = self::prepared();
             DROPS.fetch_add(1, Ordering::SeqCst);
             *prepared = None;
             return Ok(());
@@ -200,7 +200,7 @@ pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 
         // Nobody may come for it.
         std::thread::spawn(|| {
             std::thread::sleep(PREPARED_FOR);
-            let mut prepared = prepared();
+            let mut prepared = self::prepared();
             if prepared.as_ref().is_some_and(|p| Instant::now() >= p.until) {
                 *prepared = None;
             }
@@ -209,23 +209,33 @@ pub unsafe extern "C" fn rkvp_phone_prepare(request_json: *const c_char) -> i32 
     })
 }
 
-/// Waits until another device changes something, for up to half a minute, and answers `{"mark"}` to ask with next: one
-/// that is not `mark` means that something changed. `{"unserved": true}`: this server cannot tell. While it waits it
-/// holds the session token and no key of the device. Call it off the main thread.
+/// A wait for another device's change. It holds the session token and no key of the device.
+#[repr(C)]
+pub struct RkvpLive {
+    _private: [u8; 0],
+}
+
+/// Signs in for one wait. `out_live` goes to `rkvp_phone_live_wait`, once. The caller zeroes its copy of the request before
+/// it waits.
 ///
 /// # Safety
 ///
-/// `request_json` is a NUL-terminated UTF-8 string, the request of `rkvp_phone_sync`; `mark` is NULL or one too; `out`
-/// points to writable memory for one `RkvpBuffer`.
+/// `request_json` is a NUL-terminated UTF-8 string, the request of `rkvp_phone_sync`; `mark` is NULL or one too;
+/// `out_live` points to writable memory for one pointer.
 #[no_mangle]
-pub unsafe extern "C" fn rkvp_phone_live(
+pub unsafe extern "C" fn rkvp_phone_live_begin(
     request_json: *const c_char,
     mark: *const c_char,
-    out: *mut RkvpBuffer,
+    out_live: *mut *mut RkvpLive,
 ) -> i32 {
-    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
-    unsafe { clear(out) };
+    if !out_live.is_null() {
+        // SAFETY: not null; writable for one pointer by the caller's promise.
+        unsafe { out_live.write(std::ptr::null_mut()) };
+    }
     run(|| {
+        if out_live.is_null() {
+            return Err(Failure::malformed("argument"));
+        }
         // SAFETY: the caller promises a NUL-terminated string valid for the call.
         let raw = unsafe { text(request_json) }?;
         let mark = if mark.is_null() {
@@ -236,15 +246,39 @@ pub unsafe extern "C" fn rkvp_phone_live(
         };
         let input: Sync =
             serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
-        let wait = {
-            let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
-            phone::server_for(&input.origin, &input.account, &device_seeds)?.live_wait(mark)
-        };
-        let offline = || Failure::new("offline", "the server did not answer");
-        let answer = match wait.ok_or_else(offline)?(Arc::default()) {
+        let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
+        let wait: LiveWait = phone::server_for(&input.origin, &input.account, &device_seeds)?
+            .live_wait(mark)
+            .ok_or_else(|| Failure::new("offline", "the server did not answer"))?;
+        let handle = Box::into_raw(Box::new(wait)).cast::<RkvpLive>();
+        // SAFETY: not null (checked above) and writable by the caller's promise.
+        unsafe { out_live.write(handle) };
+        Ok(())
+    })
+}
+
+/// Waits until another device changes something, for up to half a minute, and frees `live`. Answers `{"mark"}` to ask with
+/// next: one that is not the last `mark` means that something changed. `{"unserved": true}`: this server cannot tell.
+/// Call it off the main thread.
+///
+/// # Safety
+///
+/// `live` is a handle of `rkvp_phone_live_begin` that was not waited on yet; `out` points to writable memory for one
+/// `RkvpBuffer`.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_phone_live_wait(live: *mut RkvpLive, out: *mut RkvpBuffer) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        if live.is_null() {
+            return Err(Failure::malformed("argument"));
+        }
+        // SAFETY: made by `Box::into_raw` in `rkvp_phone_live_begin` and given up by the caller.
+        let wait = unsafe { Box::from_raw(live.cast::<LiveWait>()) };
+        let answer = match wait(Arc::default()) {
             Live::Mark(mark) => json!({ "mark": mark }),
             Live::Unserved => json!({ "unserved": true }),
-            Live::Failed => return Err(offline()),
+            Live::Failed => return Err(Failure::new("offline", "the server did not answer")),
         };
         // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
         unsafe { publish(out, json_bytes(&answer)?) }
@@ -296,8 +330,7 @@ pub unsafe extern "C" fn rkvp_phone_sync(
             phone::Runner::App
         };
         let mut status = phone::sync_by(
-            runner,
-            ahead,
+            phone::By { runner, ahead },
             Path::new(&input.vault_path),
             Path::new(&input.state_path),
             &phone::Pass {

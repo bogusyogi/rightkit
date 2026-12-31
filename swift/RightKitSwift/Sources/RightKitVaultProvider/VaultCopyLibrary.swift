@@ -68,14 +68,17 @@ public protocol PhoneVaultLibrary: VaultCopyLibrary {
     func preparePhoneSync(requestJSON: Data) throws
     /// Forgets what `preparePhoneSync` holds, the device's keys among it.
     func dropPreparedPhoneSync()
-    /// Waits up to half a minute until another device changes something: `{mark}`, to ask with next, or `{unserved}`.
-    func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data
+    /// Signs in for one wait, and gives the wait, which must be run once and needs the request no more. It takes up to
+    /// half a minute, until another device changes something: `{mark}`, to ask with next, or `{unserved}`.
+    func phoneChange(requestJSON: Data, mark: String?) throws -> () throws -> Data
 }
 
 public extension PhoneVaultLibrary {
     func preparePhoneSync(requestJSON: Data) throws {}
     func dropPreparedPhoneSync() {}
-    func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data { Data(#"{"unserved":true}"#.utf8) }
+    func phoneChange(requestJSON: Data, mark: String?) throws -> () throws -> Data {
+        { Data(#"{"unserved":true}"#.utf8) }
+    }
 }
 
 public extension VaultCopyLibrary {

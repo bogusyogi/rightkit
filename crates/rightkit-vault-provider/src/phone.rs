@@ -301,6 +301,13 @@ impl Runner {
     }
 }
 
+/// Who runs a pass, and for which saved state [`read_ahead`] downloaded, if it did.
+#[derive(Clone, Copy)]
+pub struct By {
+    pub runner: Runner,
+    pub ahead: Option<StateMark>,
+}
+
 /// Which saved state something was read for.
 pub type StateMark = [u8; 32];
 
@@ -354,8 +361,10 @@ pub fn sync(
     server: &dyn SyncServer,
 ) -> Result<Value, Failure> {
     sync_by(
-        Runner::App,
-        None,
+        By {
+            runner: Runner::App,
+            ahead: None,
+        },
         vault_path,
         state_path,
         pass,
@@ -370,8 +379,7 @@ pub fn sync(
 /// `waiting_to_upload`, the changes of this device that the server does not have, as far as the pass saw (null once sync halted).
 /// A failed request is reported in the status, not as an error.
 pub fn sync_by(
-    runner: Runner,
-    ahead: Option<StateMark>,
+    by: By,
     vault_path: &Path,
     state_path: &Path,
     pass: &Pass<'_>,
@@ -379,6 +387,7 @@ pub fn sync_by(
     seeds: &[u8; 64],
     server: &dyn SyncServer,
 ) -> Result<Value, Failure> {
+    let By { runner, ahead } = by;
     let _checked = root_key_from(root_key)?;
     let _one = PASS.lock().unwrap_or_else(PoisonError::into_inner);
     let unreadable = || Failure::new("vault_format", "the sync state is not readable");
@@ -449,23 +458,25 @@ pub fn sync_by(
         .save(STATE_FORMAT)
         .map_err(|_| Failure::internal("sync state"))?;
     // Another process that took the turn meanwhile has saved a state of its own, and its next pass brings this one's work.
-    let kept = turn.mine();
-    if kept {
-        keep_state(vault_path, state_path, &state)?;
-    } else if new_root.is_none() {
-        return Err(Failure::new(
+    let lost = if turn.mine() {
+        keep_state(vault_path, state_path, &state).err()
+    } else {
+        Some(Failure::new(
             "busy",
             "the sync took too long and lost its turn",
-        ));
-    }
+        ))
+    };
+    let lost = match lost {
+        Some(lost) if new_root.is_none() => return Err(lost),
+        lost => lost,
+    };
     let mut status = mirror.status();
     // The vault file already has the new root key, so the host gets it all the same.
-    if let (false, Some(map)) = (kept, status.as_object_mut()) {
-        map.insert("code".to_string(), json!("busy"));
-        map.insert(
-            "message".to_string(),
-            json!("the sync took too long and lost its turn"),
-        );
+    if let (Some(lost), Some(map)) = (&lost, status.as_object_mut()) {
+        map.insert("code".to_string(), json!(lost.code));
+        map.insert("message".to_string(), json!(lost.detail));
+        // A recovery that was not saved is not over: the host keeps its codes.
+        recovered = false;
     }
     if let (Some(map), Some(why)) = (status.as_object_mut(), header_problem) {
         map.insert("problem".to_string(), json!(why));

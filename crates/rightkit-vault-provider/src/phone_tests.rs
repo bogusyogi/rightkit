@@ -429,8 +429,10 @@ fn what_was_read_for_an_earlier_state_is_not_used() -> R {
     run(&phone, &server, &desktop.account, &root, codes())?;
     let again = |mark| {
         sync_by(
-            Runner::AutoFill,
-            Some(mark),
+            By {
+                runner: Runner::AutoFill,
+                ahead: Some(mark),
+            },
             &phone.vault,
             &phone.state,
             &Pass {

@@ -1723,7 +1723,11 @@ fn actor_main(
         return;
     }
     match Actor::boot(&host, handle, Arc::clone(&stop)) {
-        Ok(mut actor) => actor.run(&rx, &stop),
+        Ok(mut actor) => {
+            actor.run(&rx, &stop);
+            // A wait on the live line ends with it, also when the vault locked.
+            stop.store(true, Ordering::SeqCst);
+        }
         Err((code, message)) => {
             host.boot_failed.store(true, Ordering::SeqCst);
             host.publish(json!({
@@ -1968,7 +1972,12 @@ impl Actor {
                         .live
                         .asked
                         .is_some_and(|asked| asked.elapsed() < LIVE_SHORTEST);
-                self.live.again = hasty.then(|| Instant::now() + LIVE_RETRY);
+                // A new mark at every ask is no reason to ask without end.
+                self.live.again = if hasty {
+                    Some(Instant::now() + LIVE_RETRY)
+                } else {
+                    self.live.asked.map(|asked| asked + LIVE_GAP)
+                };
                 new
             }
             Live::Unserved => {

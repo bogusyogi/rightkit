@@ -347,14 +347,15 @@ extension VaultCopyFFI: PhoneVaultLibrary {
 
     public func dropPreparedPhoneSync() { _ = rkvp_phone_prepare(nil) }
 
-    public func waitPhoneChange(requestJSON: Data, mark: String?) throws -> Data {
+    public func phoneChange(requestJSON: Data, mark: String?) throws -> () throws -> Data {
         try checkABI()
-        return try answer { out in
-            Self.withText(requestJSON) { request in
-                guard let mark else { return rkvp_phone_live(request, nil, &out) }
-                return mark.withCString { rkvp_phone_live(request, $0, &out) }
-            }
+        var live: OpaquePointer?
+        let code = Self.withText(requestJSON) { request in
+            guard let mark else { return rkvp_phone_live_begin(request, nil, &live) }
+            return mark.withCString { rkvp_phone_live_begin(request, $0, &live) }
         }
+        guard code == 0, let live else { throw ProviderError.failed("the wait did not start (\(code))") }
+        return { try self.answer { out in rkvp_phone_live_wait(live, &out) } }
     }
 
     public func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
