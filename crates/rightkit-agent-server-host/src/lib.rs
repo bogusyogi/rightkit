@@ -7,6 +7,7 @@ use rightkit_agent_server_contract::host_options;
 
 pub mod cli_journal;
 pub mod cli_log;
+pub mod github_api;
 pub mod github_signin;
 pub mod guest_share_store;
 pub mod harness_options;

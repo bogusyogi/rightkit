@@ -33,7 +33,7 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, Once};
 
 use crate::api::DaemonState;
-use crate::api_cloud_forge::{
+use rightkit_agent_server_host::github_api::{
     github_api_base, github_api_base_overridden, github_client, github_get_json, json_error,
     list_installation_repositories, resolve_token, scrub_token, GithubError,
 };
@@ -515,7 +515,7 @@ async fn create_handler(
     // Not connected: 409 and NO record.
     match resolve_token().await {
         Ok(Some(_)) => {}
-        _ => return crate::api_cloud_forge::not_connected_response(),
+        _ => return rightkit_agent_server_host::github_api::not_connected_response(),
     }
 
     let _gate = CREATE_GATE.lock().await;
