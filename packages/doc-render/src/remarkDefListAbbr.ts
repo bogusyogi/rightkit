@@ -53,6 +53,10 @@ function transformTopLevel(
 ): (RootContent | DescriptionList)[] {
   const out: (RootContent | DescriptionList)[] = [];
   let i = 0;
+  // No definition list starts before this index: a run of paragraphs that ends without a detail line
+  // ends that way from each of its paragraphs, and reading it again for each made long documents
+  // take time by the square of their length.
+  let noListBefore = 0;
   while (i < children.length) {
     const child = children[i];
     if (child && child.type === "paragraph") {
@@ -75,12 +79,13 @@ function transformTopLevel(
         continue;
       }
     }
-    const result = consumeDefinitionList(children, i);
-    if (result) {
+    const result = i < noListBefore ? null : consumeDefinitionList(children, i);
+    if (result?.list) {
       out.push(result.list);
       i = result.nextIndex;
       continue;
     }
+    if (result) noListBefore = result.nextIndex;
     if (child && "children" in child && Array.isArray(child.children)) {
       out.push(transformNode(child, abbreviations) as RootContent);
       i += 1;
@@ -189,10 +194,12 @@ function parseInlineDefinitionList(node: Paragraph): DescriptionList | null {
   return { type: "descriptionList", children: items };
 }
 
+/** The definition list at `start`; without one, `list` is null and `nextIndex` is where the run of
+ *  paragraphs that held no detail line ends. Null when no paragraph starts there. */
 function consumeDefinitionList(
   children: RootContent[],
   start: number,
-): { list: DescriptionList; nextIndex: number } | null {
+): { list: DescriptionList | null; nextIndex: number } | null {
   const items: DescriptionItem[] = [];
   let firstTermParagraph: Paragraph | null = null;
   let lastDetailParagraph: Paragraph | null = null;
@@ -201,7 +208,10 @@ function consumeDefinitionList(
     const termResult = consumeTerms(children, i);
     if (!termResult) break;
     const detailsResult = consumeDetails(children, termResult.nextIndex);
-    if (detailsResult.details.length === 0) break;
+    if (detailsResult.details.length === 0) {
+      if (items.length === 0) return { list: null, nextIndex: termResult.nextIndex };
+      break;
+    }
     if (!firstTermParagraph) firstTermParagraph = termResult.terms[0] ?? null;
     lastDetailParagraph = detailsResult.details[detailsResult.details.length - 1] ?? null;
     items.push({
