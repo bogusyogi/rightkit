@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13
+
+- Changed: `.cmd` and `.bat` are not document formats any more. Windows runs them on double-click, and an app that registers this table took that over.
+
 ## 0.1.12
 
 - Requires `rightkit-pdf` 0.5.0. Not compiled.
