@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- The output of an inline command is put in without the `\r\n` a Windows shell ends it with; `inline_shell::without_line_end`.
+
 ## 0.3.0 (unpublished)
 - Additive. Feature `skill-library`: `library` checks a packaged skill library against the format rules and builds its manifest, `library::package` builds its deterministic `.tar.gz` and release record, `manifest::strict` reads the strict frontmatter, and the program `rightkit-skill-library` runs `manifest` and `package`. The host passes its name lists (`LibraryNames`). Moved from a host's Python tools. New optional dependency `flate2` on C zlib. Not compiled or run.
 - Fixed: a rejected skill was left out of the triggered and listed skills in silence, its deny list with it. The file and the reason are now written to standard error. Not compiled.

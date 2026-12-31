@@ -2289,7 +2289,9 @@ pub(in super::super) async fn expand_typed_prompt_inline(
         match run_inline_shell_command(&marker.command, mode, trust, workspace, events, control)
             .await?
         {
-            ShellOutcome::Output(text) => out.push_str(text.strip_suffix('\n').unwrap_or(&text)),
+            ShellOutcome::Output(text) => {
+                out.push_str(rightkit_agent_skills::inline_shell::without_line_end(&text))
+            }
             ShellOutcome::Denied(reason) => {
                 out.push_str(&format!("[command not run: {reason}: {}]", marker.command))
             }

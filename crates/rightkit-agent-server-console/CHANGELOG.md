@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- The output of a command typed in a prompt ends without the `\r` a Windows shell leaves.
 - A `!{command}` in a typed prompt runs here, under the shell policy and approval card, on the routes of a vendor's program too. The text was sent to the program unexpanded.
 
 ## 0.1.1
