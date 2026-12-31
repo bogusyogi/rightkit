@@ -10,13 +10,20 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use rightkit_qa_host::live::{eval, mute_tooltips, order, tooltips_shown, Page};
+    use rightkit_qa_host::live::{eval, mute_tooltips, order, tooltip_state, tooltips_shown, Page};
     use serde_json::{json, Value};
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::{Duration, Instant};
     use tauri::test::{mock_context, noop_assets};
     use tauri::webview::WebviewBuilder;
     use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
+
+    #[repr(C)]
+    struct Point(f64, f64);
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWarpMouseCursorPosition(to: Point) -> i32;
+    }
 
     type Win = Page<Wry>;
     const NAMES: [&str; 13] = [
@@ -159,26 +166,53 @@ mod mac {
         }
     }
 
-    /// On CI only: the second half shows a real tooltip, which proves that the first half could have.
+    /// On CI only, with the window on the screen: it first shows a real tooltip, which proves that the muted half could
+    /// have failed. AppKit shows none for a window that is not on a screen, nor away from the real pointer, which this
+    /// test therefore moves.
     fn a_hidden_session_shows_no_tooltip(win: &Win) {
         if std::env::var_os("CI").is_none() {
             return;
         }
         eval(win, "(function(){document.body.innerHTML='<p id=a title=one style=\"position:absolute;left:20px;top:20px;width:200px;height:60px\">a</p><p id=b title=two style=\"position:absolute;left:20px;top:200px;width:200px;height:60px\">b</p>';return '1'})()").unwrap();
+        let window = win.app_handle().get_window("main").unwrap();
+        let scale = window.scale_factor().unwrap();
         let hover = |y: i32| {
+            let at = window.inner_position().unwrap().to_logical::<f64>(scale);
+            // SAFETY: a plain C call with a point by value.
+            unsafe {
+                CGWarpMouseCursorPosition(Point(at.x + 80.0, at.y + f64::from(y)));
+            }
             for x in [60, 70, 80] {
                 order(win, "move", json!({"x": x, "y": y})).unwrap();
             }
         };
+        let most_shown = |within: u64| {
+            let end = Instant::now() + Duration::from_millis(within);
+            let mut most = 0;
+            while Instant::now() < end {
+                most = most.max(tooltips_shown(win, true));
+                sleep(100);
+            }
+            most
+        };
+        window.show().unwrap();
+        sleep(1000);
+        tooltips_shown(win, true);
         hover(50);
-        sleep(4000);
-        assert_eq!(tooltips_shown(win, true), 0);
-        hover(230);
-        sleep(2000);
-        println!(
-            "    tooltips after the delay was cut: {}",
-            tooltips_shown(win, false)
+        assert_eq!(
+            most_shown(5000),
+            1,
+            "this Mac shows no tooltip at all: {}",
+            tooltip_state(win)
         );
+        mute_tooltips();
+        hover(500);
+        sleep(3000);
+        for y in [50, 230, 50, 230] {
+            hover(y);
+            assert_eq!(most_shown(2000), 0, "a muted tooltip was shown");
+        }
+        window.hide().unwrap();
     }
 
     fn a_click_is_confirmed_and_seen_once(win: &Win) {
@@ -288,7 +322,9 @@ mod mac {
             .build(mock_context(noop_assets()))
             .expect("app");
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
-        mute_tooltips();
+        if std::env::var_os("CI").is_none() {
+            mute_tooltips();
+        }
         let win = WebviewWindowBuilder::new(
             &app,
             "main",
