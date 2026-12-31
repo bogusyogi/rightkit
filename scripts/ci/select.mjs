@@ -191,6 +191,29 @@ export function reach(lock, name, memo = new Map()) {
   return seen;
 }
 
+/**
+ * What a change of the root Cargo.lock reaches among `members` (crate names). A third-party package whose entry changed selects
+ * the crates that depend on it directly for `test`, and every other crate whose resolved graph holds it for `check`. No limit
+ * drops a crate: a package that nearly all use is a change of nearly all. `unreached` names the changed packages no crate uses.
+ * Our own crates are left out: a change of theirs is a change under their directory.
+ */
+export function lockChange(previous, next, members) {
+  const outside = (name) => next.get(name).signatures.some((signature) => signature.split("|")[1] !== "");
+  const changed = [...changedLockNames(previous, next)].filter(outside);
+  const memo = new Map(), test = new Set(), check = new Set(), reached = new Set();
+  for (const name of members) {
+    const direct = next.get(name)?.deps ?? new Set();
+    const all = reach(next, name, memo);
+    for (const one of changed) {
+      if (!all.has(one)) continue;
+      reached.add(one);
+      (direct.has(one) ? test : check).add(name);
+    }
+  }
+  for (const name of test) check.delete(name);
+  return { test, check, unreached: changed.filter((one) => !reached.has(one)).sort() };
+}
+
 /** Every dependency table of a parsed Cargo.toml, per-target ones included. */
 function dependencyTables(manifest) {
   return [manifest, ...Object.values(manifest.target ?? {})].flatMap((part) => [part.dependencies, part["dev-dependencies"], part["build-dependencies"]]).filter(Boolean);
@@ -221,8 +244,9 @@ export function sharedManifestChange(before, after, members) {
  * `test`: a file under the crate's directory (or one of its `paths`, or a listed shared input) changed, or its gate config changed.
  * `check`: `dependents(test)` names it: it path-depends on a `test` crate, transitively, and must still compile. `dependents` comes from
  * scripts/ci/crate-workspaces.mjs reverseDependents over the manifests' path dependencies (injected: this file reads nothing).
+ * `lockChecked` adds the crates that a changed third-party package reaches (lockChange).
  */
-export function selectRust({ changedPaths, members, dependents = () => new Set(), configChanged = new Set(), all = false }) {
+export function selectRust({ changedPaths, members, dependents = () => new Set(), configChanged = new Set(), lockChecked = new Set(), all = false }) {
   const names = members.map((m) => m.name).sort();
   if (all) {
     return { all: true, test: names, check: [] };
@@ -244,7 +268,7 @@ export function selectRust({ changedPaths, members, dependents = () => new Set()
   for (const { re, crates } of RUST_SHARED_INPUTS) {
     if (changedPaths.some((p) => re.test(p))) for (const name of crates) if (memberNames.has(name)) test.add(name);
   }
-  const check = [...dependents([...test])].filter((name) => memberNames.has(name) && !test.has(name)).sort();
+  const check = [...new Set([...dependents([...test]), ...lockChecked])].filter((name) => memberNames.has(name) && !test.has(name)).sort();
   return { all: false, test: [...test].sort(), check };
 }
 

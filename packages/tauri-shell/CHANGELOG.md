@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.9
+- Add `window.isMaximized()`, also on `bridge()` (rightkit-tauri-shell 0.10.10; an older host rejects it).
 ## 0.1.8
 
 - Add `TrayUpdate.count` (rightkit-tauri-shell 0.10.6).

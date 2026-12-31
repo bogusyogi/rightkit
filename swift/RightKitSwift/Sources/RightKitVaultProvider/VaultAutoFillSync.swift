@@ -152,15 +152,16 @@ public final class VaultAutoFillSync: @unchecked Sendable {
               FileManager.default.fileExists(atPath: vaultURL.path),
               let device = try deviceKeys.loadDeviceState(account: address.account),
               device.syncSnapshotJSON.isEmpty else { return nil }
-        return VaultOneUseRequest(try JSONSerialization.data(withJSONObject: [
+        var fields: [String: Any] = [
             "vault_path": vaultURL.path,
             "state_path": vaultURL.appendingPathExtension("sync").path,
             "account": address.account,
             "origin": address.origin,
             "autofill": true,
             "sign_seed_b64": device.signSeed.base64EncodedString(),
-            "enc_seed_b64": device.encSeed.base64EncodedString(),
-        ]))
+        ]
+        if !device.encSeed.isEmpty { fields["enc_seed_b64"] = device.encSeed.base64EncodedString() }
+        return try VaultOneUseRequest(fields: fields)
     }
 }
 

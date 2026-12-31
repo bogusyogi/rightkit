@@ -215,6 +215,8 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
   const key = selection(part, crates, features);
   const kept = readLists(target)[key] ?? {};
   const json = "--message-format=json-render-diagnostics";
+  // First and in seconds: Gate refuses unformatted code before it compiles anything.
+  if (does("lint")) await step("fmt", ["fmt", ...crates.flatMap((c) => ["-p", c]), "--", "--check"]);
   const built = does("tests") ? await step("tests-build", ["build", "--locked", "--tests", "--keep-going", json, ...named]) : "";
   const linted = does("lint") ? await step("clippy", ["clippy", "--locked", "--all-targets", "--no-deps", "--keep-going", json, ...named, "--", "-D", "warnings"]) : "";
   const now = tracked(root);

@@ -50,7 +50,7 @@ import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
 import { dependentChecks, gateBuildCommand, gateFetchCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds, SWIFT_PACKAGES, SWIFT_ROOT_MANIFEST } from "./shards.mjs";
-import { changedConfigCrates, changedPnpmImporters, onlyNewFoldersExcluded, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits, sharedManifestChange } from "./select.mjs";
+import { changedConfigCrates, changedPnpmImporters, onlyNewFoldersExcluded, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits, lockChange, sharedManifestChange } from "./select.mjs";
 import { loadTomlParse } from "./toml-parser.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -225,6 +225,15 @@ function plan() {
     const members = rustMembers(config).map(({ name, dir }) => ({ name, manifest: parse(fs.readFileSync(path.join(ROOT, dir, "Cargo.toml"), "utf8")) }));
     for (const name of sharedManifestChange(at(base), at(head), members)) configChanged.add(name);
   }
+  // A third-party package that changed in the root Cargo.lock selects the crates that use it.
+  let lockChecked = new Set();
+  if (!all && changedPaths.includes("Cargo.lock")) {
+    const at = (commit) => { const shown = git("show", `${commit}:Cargo.lock`); if (shown.status !== 0) throw new Error(`cannot read Cargo.lock at ${commit}`); return parseLock(shown.stdout); };
+    const change = lockChange(at(base), at(head), rustMembers(config).map((m) => m.name));
+    for (const name of change.test) configChanged.add(name);
+    lockChecked = change.check;
+    if (change.unreached.length) console.error(`gate: Cargo.lock changed ${change.unreached.join(", ")}, which no crate uses: nothing selected for that`);
+  }
   const packages = npmPackages();
   // pnpm-lock.yaml at both ends selects the packages whose locked closure changed (select.mjs changedPnpmImporters).
   let lockImporters = null;
@@ -243,7 +252,7 @@ function plan() {
   return {
     host: HOST, base, all, changedPaths: changedPaths.length, config, packages,
     go: all ? [...current.keys()].sort() : selectGo(current, previous, changedPaths),
-    rust: selectRust({ changedPaths, members: rustMembers(config), dependents: crateDependents(), configChanged, all }),
+    rust: selectRust({ changedPaths, members: rustMembers(config), dependents: crateDependents(), configChanged, lockChecked, all }),
     npm: selectNpm({ changedPaths, packages, all, lockImporters, workspaceCovered }),
     root: selectByPaths({ changedPaths, suites: ROOT_SUITES, all }),
     swift: HOST === "macos" ? selectByPaths({ changedPaths, suites: SWIFT_PACKAGES, all }) : [],

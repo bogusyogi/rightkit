@@ -378,39 +378,71 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
     assert_eq!(finished.get("screen"), Some(&json!("done")), "{finished}");
     assert!(path.exists());
 
-    // A pass through the C ABI to a name that never resolves: the status says why it did not reach the end.
-    let request = std::ffi::CString::new(
-        json!({
+    // Passes through the C ABI to a name that never resolves: the status says why they did not reach the end.
+    let root = rightkit_vault_sync::wire::base64_decode(field(&finished, "root_key_b64")?)
+        .ok_or("root key")?;
+    let enc = field(&finished, "enc_seed_b64")?;
+    let pass = |autofill: bool, given: Option<&str>| -> R<Value> {
+        let mut request = json!({
             "vault_path": path,
             "state_path": dir.path().join("phone.sync"),
             "account": account,
             "origin": "https://sync.invalid",
+            "autofill": autofill,
             "sign_seed_b64": field(&finished, "sign_seed_b64")?,
-            "enc_seed_b64": field(&finished, "enc_seed_b64")?,
-        })
-        .to_string(),
-    )?;
-    let root = rightkit_vault_sync::wire::base64_decode(field(&finished, "root_key_b64")?)
-        .ok_or("root key")?;
-    let mut out = crate::RkvpBuffer {
-        data: std::ptr::null_mut(),
-        len: 0,
+        });
+        if let (Some(given), Some(map)) = (given, request.as_object_mut()) {
+            map.insert("enc_seed_b64".to_string(), json!(given));
+        }
+        let request = std::ffi::CString::new(request.to_string())?;
+        let mut out = crate::RkvpBuffer {
+            data: std::ptr::null_mut(),
+            len: 0,
+        };
+        // SAFETY: the string is NUL-terminated, the key is `root.len()` readable bytes and `out` is writable.
+        let code = unsafe {
+            crate::phone_ffi::rkvp_phone_sync(request.as_ptr(), root.as_ptr(), root.len(), &mut out)
+        };
+        if code != 0 {
+            return Err(format!("refused with {code}").into());
+        }
+        // SAFETY: the call succeeded, so `out` holds `len` readable bytes until it is freed.
+        let status: Value =
+            serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) })?;
+        // SAFETY: `out` came from the library and is freed once.
+        unsafe { crate::rkvp_buffer_free(&mut out) };
+        assert_eq!(
+            status.get("blocked_by"),
+            Some(&json!("offline")),
+            "{status}"
+        );
+        Ok(status)
     };
-    // SAFETY: the string is NUL-terminated, the key is `root.len()` readable bytes and `out` is writable.
-    let code = unsafe {
-        crate::phone_ffi::rkvp_phone_sync(request.as_ptr(), root.as_ptr(), root.len(), &mut out)
-    };
-    assert_eq!(code, 0);
-    // SAFETY: the call succeeded, so `out` holds `len` readable bytes until it is freed.
-    let status: Value =
-        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) })?;
-    // SAFETY: `out` came from the library and is freed once.
-    unsafe { crate::rkvp_buffer_free(&mut out) };
-    assert_eq!(
-        status.get("blocked_by"),
-        Some(&json!("offline")),
-        "{status}"
+    let kept = |status: &Value| status.get("enc_seed_kept").and_then(Value::as_bool);
+    assert_eq!(kept(&pass(true, Some(enc))?), Some(false));
+    assert!(
+        pass(false, None).is_err(),
+        "AutoFill gave the vault nothing"
     );
+    assert_eq!(kept(&pass(false, Some(enc))?), Some(true));
+    assert_eq!(kept(&pass(false, None)?), Some(true));
+    assert_eq!(kept(&pass(true, None)?), Some(true));
+
+    // The sign-out asks the vault for the seed too, and without the right key removes nothing.
+    let wipe = |root: &[u8]| -> R<Value> {
+        let request = serde_json::from_value(json!({
+            "op": "wipe_sent",
+            "vault_path": path,
+            "state_path": dir.path().join("phone.sync"),
+            "sign_seed_b64": field(&finished, "sign_seed_b64")?,
+            "root_key_b64": base64_encode(root),
+        }))?;
+        Ok(reply(answer(&cloud, request)))
+    };
+    assert_eq!(wipe(&[9; 32])?.get("screen"), Some(&json!("refused")));
+    assert!(path.exists());
+    assert_eq!(wipe(&root)?.get("screen"), Some(&json!("wiped")));
+    assert!(!path.exists());
     Ok(())
 }
 
@@ -571,7 +603,7 @@ impl Http for Offline {
     }
 }
 
-fn asked(request: Value) -> Result<Value, Box<dyn std::error::Error>> {
+fn asked(request: Value) -> R<Value> {
     Ok(reply(answer(&Offline, serde_json::from_value(request)?)))
 }
 
