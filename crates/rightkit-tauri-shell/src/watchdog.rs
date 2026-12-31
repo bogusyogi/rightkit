@@ -753,6 +753,9 @@ pub(crate) fn poll_loop(mut detector: StallDetector, deps: &LoopDeps) {
         }
         let beat = deps.last.load(Ordering::SeqCst);
         let now = (deps.clock)();
+        // Where the wait starts: after any stall callback and emit below, so their time is not
+        // counted as the observer's lateness.
+        let mut waiting_from = now;
         if detector.fired && reported != Some(beat) {
             detector.fired = false;
             close_episode(&mut open);
@@ -794,6 +797,7 @@ pub(crate) fn poll_loop(mut detector: StallDetector, deps: &LoopDeps) {
                     deps.counters.emit_failures.fetch_add(1, Ordering::Relaxed);
                 }
             }
+            waiting_from = (deps.clock)();
         }
         let asked;
         let stopped = if detector.fired {
@@ -808,7 +812,7 @@ pub(crate) fn poll_loop(mut detector: StallDetector, deps: &LoopDeps) {
         }
         if deps.observer_gap_ms > 0 {
             let after = (deps.clock)();
-            let late = lateness_ms(after.saturating_sub(now), asked);
+            let late = lateness_ms(after.saturating_sub(waiting_from), asked);
             if late > deps.observer_gap_ms {
                 deps.counters.observer_gaps.fetch_add(1, Ordering::Relaxed);
                 deps.episodes
@@ -1359,6 +1363,32 @@ mod tests {
             }
             now_ms() + offset.load(Ordering::SeqCst)
         })
+    }
+
+    #[test]
+    fn a_slow_stall_callback_is_not_an_observer_gap() {
+        let last = Arc::new(AtomicU64::new(0)); // stale: stalled from the start
+        let counters = Arc::new(PollCounters::new());
+        let bell = Arc::new(Bell::new());
+        let fired = Arc::new(AtomicUsize::new(0));
+        let f = Arc::clone(&fired);
+        let on_stall: StallCallback = Arc::new(move |_| {
+            f.fetch_add(1, Ordering::SeqCst);
+            // Slower than the observer gap, like writing a hang dump.
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        let mut deps = plain(&last, &bell, &counters, Some(on_stall), None);
+        deps.observer_gap_ms = 100;
+        let thread = spawn_loop(Duration::from_millis(50), deps);
+        wait_for("the stall", || fired.load(Ordering::SeqCst) == 1);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            counters.observer_gaps.load(Ordering::SeqCst),
+            0,
+            "the callback's own time is not a gap in the observer"
+        );
+        bell.stop();
+        thread.join().unwrap();
     }
 
     #[test]

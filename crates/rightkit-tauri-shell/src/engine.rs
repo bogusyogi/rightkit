@@ -454,7 +454,9 @@ impl GenerationLatch {
     /// Record the generation now observed; the epoch calls issue under.
     pub(crate) fn observe(&self, generation: u64) -> u64 {
         let mut seen = lock(&self.seen);
-        if generation != *seen {
+        // Generations only grow: an older reading, read before a restart and observed after it,
+        // must not move the fence back and stale the tickets issued for the current engine.
+        if generation > *seen {
             *seen = generation;
             self.fence.advance();
         }
@@ -533,6 +535,8 @@ pub struct EngineHost {
     stop_fence: Arc<GenerationFence>,
     /// Boots of the unsupervised engine (the supervised one counts its own).
     legacy_generation: AtomicU64,
+    /// Serializes replacing the unsupervised engine, so calls that saw one death restart it once.
+    restart_gate: Mutex<()>,
     snapshots: Mutex<SnapshotBoard>,
     revoking: AtomicUsize,
     stale_frames: Arc<AtomicU64>,
@@ -581,6 +585,7 @@ impl EngineHost {
             latch: GenerationLatch::default(),
             stop_fence: Arc::new(GenerationFence::default()),
             legacy_generation: AtomicU64::new(0),
+            restart_gate: Mutex::new(()),
             snapshots: Mutex::new(SnapshotBoard::default()),
             revoking: AtomicUsize::new(0),
             stale_frames: Arc::new(AtomicU64::new(0)),
@@ -638,6 +643,17 @@ impl EngineHost {
         }
     }
 
+    /// Replace the unsupervised engine that `failed` ran on, unless another call already has: the
+    /// calls that saw one death share one replacement.
+    fn replace_unless_replaced(&self, failed: &Arc<EngineClient>) -> Result<(), JobError> {
+        let _single = lock(&self.restart_gate);
+        let current = lock(&self.client).clone();
+        if current.is_some_and(|c| Arc::ptr_eq(&c, failed)) {
+            self.start_inner()?;
+        }
+        Ok(())
+    }
+
     /// The spawn itself, without the presence protocol.
     fn start_inner(&self) -> Result<Value, JobError> {
         if self.closing.load(Ordering::SeqCst) {
@@ -655,8 +671,16 @@ impl EngineHost {
             self.spec.hello_timeout,
         )?);
         let hello = client.hello().clone();
+        // `closing` is set before a shutdown takes the client, so checking it under the same lock
+        // as the store catches a shutdown that ran during the spawn: that one stops this engine.
+        let mut slot = lock(&self.client);
+        if self.closing.load(Ordering::SeqCst) {
+            drop(slot);
+            client.shutdown(self.spec.shutdown_grace);
+            return Err(shutting_down());
+        }
         self.legacy_generation.fetch_add(1, Ordering::SeqCst);
-        *lock(&self.client) = Some(client);
+        *slot = Some(client);
         Ok(hello)
     }
 
@@ -1140,11 +1164,16 @@ impl EngineHost {
                 self.closing.load(Ordering::SeqCst)
                     || self.stop_fence.admit_reply(&stop_ticket).is_err()
             };
-            match self.client().and_then(|c| attempt(c, ticket)) {
+            let used = self.client();
+            match used.clone().and_then(|c| attempt(c, ticket)) {
                 // The request never left this process (write to a dead pipe): safe to retry once on a
                 // fresh engine, under the new engine's generation.
                 Err(e) if matches!(e.code.as_str(), "io" | "engine_write") && !closing() => {
-                    self.start_inner().and_then(|_| {
+                    let replaced = match &used {
+                        Ok(failed) => self.replace_unless_replaced(failed),
+                        Err(_) => Ok(()),
+                    };
+                    replaced.and_then(|_| {
                         let epoch = self.latch.observe(self.generation());
                         ticket = Some(self.latch.issue(epoch).map_err(stale_error)?);
                         attempt(self.client()?, ticket)
@@ -1153,7 +1182,9 @@ impl EngineHost {
                 // The engine died while the call was in flight: it may have partly run, so the call is
                 // NOT replayed. Restart so the next call works, and report the failure.
                 Err(e) if e.code == "engine_exited" && !closing() => {
-                    let _ = self.start_inner();
+                    if let Ok(failed) = &used {
+                        let _ = self.replace_unless_replaced(failed);
+                    }
                     Err(e)
                 }
                 other => other,
@@ -1456,6 +1487,14 @@ mod policy_tests {
     }
 
     #[test]
+    fn an_older_generation_reading_never_moves_the_latch_back() {
+        let latch = GenerationLatch::default();
+        let ticket = latch.issue(latch.observe(2)).unwrap();
+        latch.observe(1);
+        assert!(latch.admit(&ticket, Ok(Value::Null)).is_ok());
+    }
+
+    #[test]
     #[should_panic(expected = "declared twice")]
     fn a_snapshot_slot_is_declared_once() {
         let _ = EnginePolicy::default()
@@ -1520,7 +1559,7 @@ mod policy_tests {
 #[cfg(test)]
 mod engine_integration_tests {
     use super::{
-        EngineHost, EnginePolicy, EngineSpec, PresencePolicy, RestartMode, RestartPolicy,
+        lock, EngineHost, EnginePolicy, EngineSpec, PresencePolicy, RestartMode, RestartPolicy,
         SnapshotSlot, ERROR_REVOCATION_PENDING, ERROR_SNAPSHOT_NOT_DECLARED,
     };
     use rightkit_child_process::OwnedCommand;
@@ -1829,6 +1868,73 @@ mod engine_integration_tests {
         // Acknowledged, so the same engine carries on.
         assert_eq!(pid(&host), first_pid);
         assert!(call(&host, "echo").is_ok());
+        host.shutdown();
+    }
+
+    #[test]
+    fn an_engine_spawned_while_the_app_shuts_down_is_stopped_not_kept() {
+        let fixture = fixture();
+        let slot: Arc<std::sync::OnceLock<Arc<EngineHost>>> = Arc::new(std::sync::OnceLock::new());
+        let racing = Arc::clone(&slot);
+        // The shutdown runs during this spawn, so it finds no engine to stop.
+        let mut spec = EngineSpec::new(move || {
+            if let Some(host) = racing.get() {
+                let _ = host.shutdown_ordered();
+            }
+            OwnedCommand::new(&fixture)
+        });
+        spec.hello_timeout = Duration::from_secs(5);
+        spec.shutdown_grace = Duration::from_millis(500);
+        let host = Arc::new(EngineHost::with_policy(
+            spec,
+            EnginePolicy::default().allow_methods(["echo"]),
+        ));
+        assert!(slot.set(Arc::clone(&host)).is_ok());
+        assert!(
+            host.start().is_err(),
+            "a start that raced the shutdown must fail"
+        );
+        assert!(
+            lock(&host.client).is_none(),
+            "the engine it spawned must not be kept"
+        );
+    }
+
+    #[test]
+    fn calls_that_see_one_engine_death_restart_it_once() {
+        let fixture = fixture();
+        let mut spec = EngineSpec::new(move || OwnedCommand::new(&fixture));
+        spec.hello_timeout = Duration::from_secs(5);
+        spec.shutdown_grace = Duration::from_millis(500);
+        spec.call_timeout = Some(Duration::from_secs(3));
+        let host = Arc::new(EngineHost::with_policy(
+            spec,
+            EnginePolicy::default().allow_methods(["slower", "crash"]),
+        ));
+        host.start().unwrap();
+        let before = host.generation();
+        // The engine answers one request at a time: `slower` holds it, `crash` ends the process,
+        // and the calls queued behind `crash` are lost with it.
+        let call = |method: &'static str| {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || {
+                let _ = host.call_tagged(method, Value::Null, None, Arc::new(|_| {}));
+            })
+        };
+        let mut calls = vec![call("slower")];
+        std::thread::sleep(Duration::from_millis(50));
+        calls.push(call("crash"));
+        std::thread::sleep(Duration::from_millis(50));
+        calls.push(call("slower"));
+        calls.push(call("slower"));
+        for thread in calls {
+            thread.join().unwrap();
+        }
+        assert_eq!(
+            host.generation(),
+            before + 1,
+            "one death is one replacement, however many calls saw it"
+        );
         host.shutdown();
     }
 
