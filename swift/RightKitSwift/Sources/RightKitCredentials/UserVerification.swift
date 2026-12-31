@@ -14,6 +14,12 @@ public enum UserVerificationOutcome: Sendable, Equatable {
     case unavailable(String)
 }
 
+/// The one prompt of a context, which may be withdrawn from another task: `invalidate` is safe to call from any thread.
+private final class Withdrawable: @unchecked Sendable {
+    let context: LAContext
+    init(_ context: LAContext) { self.context = context }
+}
+
 /// Proving the person at the keyboard is the account owner: Touch ID / Face ID, or the account
 /// password when `biometricsOnly` is false. The Swift counterpart of `verify_user` in the Rust
 /// `rightkit-credentials` crate (Windows Hello there); both answer verified, cancelled, or not.
@@ -40,8 +46,17 @@ public enum UserVerification {
         guard context.canEvaluatePolicy(chosen, error: &evaluation) else {
             return .unavailable(evaluation?.localizedDescription ?? "user verification is not available")
         }
+        // A cancelled task shows no prompt, takes down the one it shows and is never verified.
+        guard !Task.isCancelled else { return .cancelled }
+        let prompt = Withdrawable(context)
         do {
-            return try await context.evaluatePolicy(chosen, localizedReason: reason) ? .verified : .failed
+            let verified = try await withTaskCancellationHandler {
+                try await prompt.context.evaluatePolicy(chosen, localizedReason: reason)
+            } onCancel: {
+                prompt.context.invalidate()
+            }
+            guard !Task.isCancelled else { return .cancelled }
+            return verified ? .verified : .failed
         } catch {
             return outcome(for: error)
         }

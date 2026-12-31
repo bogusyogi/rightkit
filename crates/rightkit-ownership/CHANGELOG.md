@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.20
+
+- Record the server session and resource owners.
+
 ## 0.4.19
 
 - Register the new server capability owners and their dependency boundaries.

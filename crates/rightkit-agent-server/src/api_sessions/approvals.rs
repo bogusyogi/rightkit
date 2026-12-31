@@ -752,43 +752,6 @@ fn session_remembered(
     serde_json::json!({ "scope": "session", "rule": rule, "description": description })
 }
 
-/// What an open `ask_user` question looked like when it was raised: the engine keeps only the
-/// answer channel (`LiveSession::pending_questions`), so the question itself is kept here, beside
-/// it, and dropped when the wait ends. Keyed by session id and question id.
-type QuestionPayloads = std::collections::HashMap<(String, String), (String, serde_json::Value)>;
-static PENDING_QUESTION_PAYLOADS: std::sync::OnceLock<std::sync::Mutex<QuestionPayloads>> =
-    std::sync::OnceLock::new();
-
-fn question_payloads() -> std::sync::MutexGuard<'static, QuestionPayloads> {
-    PENDING_QUESTION_PAYLOADS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
-
-pub(crate) fn note_pending_question(
-    session_id: &str,
-    question_id: &str,
-    questions: &[rightkit_agent_engine_protocol::UserQuestion],
-) {
-    question_payloads().insert(
-        (session_id.to_string(), question_id.to_string()),
-        (
-            crate::api::now_iso(),
-            serde_json::to_value(questions).unwrap_or(serde_json::Value::Null),
-        ),
-    );
-}
-
-pub(crate) fn forget_pending_question(session_id: &str, question_id: &str) {
-    question_payloads().remove(&(session_id.to_string(), question_id.to_string()));
-}
-
-/// Drop the questions of a session that ended; their waits ended with it.
-pub(crate) fn forget_session_questions(session_id: &str) {
-    question_payloads().retain(|(session, _), _| session != session_id);
-}
-
 /// The approval cards of one session as the live event drew them, oldest first.
 fn approval_rows(
     contexts: &std::collections::HashMap<
@@ -853,24 +816,7 @@ pub(crate) async fn list_pending(
             .filter(|(_, sender)| !sender.is_closed())
             .map(|(question_id, _)| question_id.clone())
             .collect();
-    let mut questions: Vec<(String, serde_json::Value)> = {
-        let payloads = question_payloads();
-        question_ids
-            .iter()
-            .map(|question_id| {
-                let kept = payloads.get(&(id.clone(), question_id.clone()));
-                (
-                    kept.map(|(at, _)| at.clone()).unwrap_or_default(),
-                    serde_json::json!({
-                        "questionId": question_id,
-                        "requestedAt": kept.map(|(at, _)| at.clone()),
-                        "questions": kept.map(|(_, q)| q.clone()),
-                    }),
-                )
-            })
-            .collect()
-    };
-    questions.sort_by(|a, b| a.0.cmp(&b.0));
+    let questions = rightkit_agent_server_live::signals::pending_question_rows(&id, &question_ids);
     let mut plans: Vec<String> = lock_recover(&live.pending_plans, "session.pending_plans")
         .iter()
         .filter(|(_, sender)| !sender.is_closed())

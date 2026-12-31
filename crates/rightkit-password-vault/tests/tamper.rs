@@ -238,3 +238,21 @@ fn one_password_typed_two_ways_opens_one_vault() -> Result<()> {
     reopened.unlock(decomposed)?;
     Ok(())
 }
+
+#[test]
+fn a_damaged_vault_opened_with_the_right_password_is_not_called_a_wrong_password() -> Result<()> {
+    let mut damaged = file_of(&seeded()?)?;
+    let header = damaged.as_object_mut().ok_or(Error::Format("test file"))?;
+    header.insert("planted".to_string(), json!(1));
+    let mut vault = open(&damaged)?;
+    assert!(matches!(
+        vault.unlock("not the current password"),
+        Err(Error::UnlockFailed)
+    ));
+    assert!(matches!(
+        vault.unlock(PASSWORD),
+        Err(Error::Format("damaged"))
+    ));
+    assert!(!vault.is_unlocked());
+    Ok(())
+}

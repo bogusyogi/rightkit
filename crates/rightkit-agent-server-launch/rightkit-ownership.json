@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-server-launch",
+  "capabilities": [
+    {
+      "capability": "agent-server-launch",
+      "summary": "Session preparation, skill discovery, execution defaults and system prompts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The daemon and its configuration routes use the same session preparation code. Live session ownership, persistence and request authorization remain outside the setup path."
+      ]
+    }
+  ]
+}

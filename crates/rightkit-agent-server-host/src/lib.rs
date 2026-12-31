@@ -1,5 +1,8 @@
 //! Agent server host identity, startup, licensing, logging and launch integrations.
 
+/// Server release used by host identity and by the resume-format compatibility check.
+pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 use rightkit_agent_server_contract::host_options;
 
 pub mod cli_journal;

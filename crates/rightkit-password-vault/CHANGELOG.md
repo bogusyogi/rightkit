@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- A damaged vault opened with the right password answers `Format("damaged")` (`vault_format`), not `UnlockFailed`, and records no failed-unlock event. A wrong password answers as before.
+
 ## 0.4.6
 
 - For moving a vault away: `VaultHandle::retire`, `VaultHandle::asked_by_extension`, `engine::forget_device_unlock` and `Vault::head_marks`.

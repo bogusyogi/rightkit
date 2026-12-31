@@ -338,6 +338,16 @@ fn many_changes_in_one_write_reach_the_file_together_or_not_at_all() -> Result<(
     Ok(())
 }
 
+/// Fails when `what` took longer than `limit` seconds in a release build, which is what people run. A debug build beside
+/// other tests on a shared machine takes many times as long and says nothing about that: there it is only printed.
+fn within(took: Duration, limit: u64, what: &str) {
+    println!("{what} took {took:?}, limit {limit} s in a release build");
+    assert!(
+        cfg!(debug_assertions) || took < Duration::from_secs(limit),
+        "{what} took {took:?}"
+    );
+}
+
 /// Ten thousand saves to a real file. One write each took minutes and outlasted the engine's 30-second answer limit.
 #[test]
 fn ten_thousand_items_reach_a_real_file_within_budget() -> Result<()> {
@@ -347,7 +357,7 @@ fn ten_thousand_items_reach_a_real_file_within_budget() -> Result<()> {
     let started = Instant::now();
     add_many(&mut vault, &file, "Imported", 10_000)?;
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(20), "ten thousand took {took:?}");
+    within(took, 10, "ten thousand saves");
     let mut reopened = Vault::open(&file)?;
     reopened.unlock(PASSWORD)?;
     assert_eq!(reopened.list()?.len(), 10_000);
@@ -388,18 +398,12 @@ fn ten_thousand_items_list_and_save_within_budget() -> Result<()> {
     let listed = vault.list()?;
     let list_time: Duration = started.elapsed();
     assert_eq!(listed.len(), 10_000);
-    assert!(
-        list_time < Duration::from_secs(5),
-        "list took {list_time:?}"
-    );
+    within(list_time, 2, "the list");
 
     let started = Instant::now();
     vault.save(login(&collection, "One more", "synthetic-secret"), 20_000)?;
     let save_time: Duration = started.elapsed();
-    assert!(
-        save_time < Duration::from_secs(5),
-        "one save took {save_time:?}"
-    );
+    within(save_time, 2, "one save");
 
     let size = vault.to_bytes()?.len();
     assert!(

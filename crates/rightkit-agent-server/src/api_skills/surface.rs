@@ -7,7 +7,8 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use rightkit_agent_skills::{SkillCategory, SkillEffects, SkillLifecycle, SkillManifest};
+pub(crate) use rightkit_agent_server_launch::skills::*;
+use rightkit_agent_skills::{SkillCategory, SkillLifecycle, SkillManifest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::path::{Path as FsPath, PathBuf};
@@ -45,9 +46,6 @@ use benchmark::*;
 #[path = "lifecycle.rs"]
 mod lifecycle;
 use lifecycle::*;
-#[path = "runtime_context.rs"]
-mod runtime_context;
-pub(crate) use runtime_context::*;
 #[path = "files.rs"]
 mod files;
 use files::*;

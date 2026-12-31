@@ -10,8 +10,8 @@ pub enum Error {
         what: &'static str,
         reason: &'static str,
     },
-    /// The password or the Secret Key is wrong, or the vault file was altered. The three are
-    /// deliberately indistinguishable.
+    /// The password or the Secret Key is wrong, or what proves it (the header, the root key wrap) was altered. The
+    /// three are deliberately indistinguishable. A key released by something else over an altered file answers this too.
     #[error("the vault could not be unlocked")]
     UnlockFailed,
     /// The operation needs an unlocked vault.

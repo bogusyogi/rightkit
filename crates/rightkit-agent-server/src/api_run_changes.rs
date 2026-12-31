@@ -7,9 +7,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-pub(crate) use rightkit_agent_server_workspace::changes::{
-    register_subagent_parent, shared_run_changes_store, DaemonRunChangesSink,
-};
+pub(crate) use rightkit_agent_server_workspace::changes::shared_run_changes_store;
 use rightkit_agent_server_workspace::changes::{
     CaptureSnapshotRequest, DiffBodyRequest, HunkDecisionRequest, InventoryRequest,
     ProposalDecisionRequest, RevisionUpdateRequest, RunChangeStore, UndoRequest,

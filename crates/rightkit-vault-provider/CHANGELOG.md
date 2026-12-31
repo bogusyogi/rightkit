@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+- A passkey assertion that saves a counter takes the vault's write lock and reads the vault again under it; after a sign-out it answers `no_vault` and writes nothing.
+- A damaged vault opened with the right password answers `vault_format`, not `unlock_failed` (`rightkit-password-vault` 0.4.7).
+- A wipe keeps the empty `<vault>.lock`, so every writer locks one and the same file; a signal for a vault that is gone writes nothing.
+
 ## 0.2.3
 
 - `ops::login_update_candidate` and `ops::update_login`: the password of the one login of a site with a given user name can be replaced, keeping the old one in its history. Refused as `item_changed` (`Status::ItemChanged`, 14) when it is no longer what was offered.

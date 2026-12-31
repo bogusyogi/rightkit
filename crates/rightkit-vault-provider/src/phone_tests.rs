@@ -1200,3 +1200,30 @@ fn a_system_registration_makes_one_passkey_and_respects_the_exclusions() -> R {
     assert_eq!(again.err().map(|f| f.code), Some("credential_excluded"));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn a_waiter_that_gets_the_lock_after_the_wipe_writes_nothing() -> R {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir()?;
+    let vault = dir.path().join("v.rkpv");
+    let lock = dir.path().join("v.rkpv.lock");
+    std::fs::write(&vault, b"synthetic")?;
+    let held = crate::filelock::hold(&vault)?;
+    let before = std::fs::metadata(&lock)?.ino();
+    let path = vault.clone();
+    let signal = r#"{"kind":"unknown","rp_id":"example.com","credential_id":"AA"}"#;
+    let waiter = std::thread::spawn(move || signals::queue(&path, signal));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::fs::remove_file(&vault)?;
+    drop(held);
+    assert!(waiter.join().map_err(|_| "the thread failed")?.is_ok());
+    assert!(!dir.path().join("v.rkpv.signals").exists());
+
+    std::fs::write(&vault, b"synthetic")?;
+    wipe(&vault, &dir.path().join("v.sync"))?;
+    assert!(!vault.exists());
+    assert_eq!(std::fs::metadata(&lock)?.ino(), before);
+    Ok(())
+}
