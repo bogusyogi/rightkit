@@ -1,4 +1,8 @@
 # Changelog
+## 0.9.7
+
+- Fixed (Windows, Linux): an open overlay or menu covered minimise, maximise and close, so a click on them did nothing or only closed the overlay. The corner of the window buttons is now left out of `.rk-overlay` and `.rk-menu-scrim`. An app that moved its overlay below the title bar for this can drop that.
+
 ## 0.9.6
 
 - Needs `@rightkit/theme` ^0.4.0 (was ^0.3.6). This package never used what 0.4.0 removed (`wordmark.css`, `fonts/`); an app that imports either must draw its wordmark itself.
