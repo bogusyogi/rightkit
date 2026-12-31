@@ -328,9 +328,11 @@ process for rk"). The author of the crate runs it; nobody waits for the Mac, the
    gh workflow run crate-loop.yml -R bogusyogi/rightkit --ref main -f commit=<full sha> -f system=linux -f crates="rightkit-a rightkit-b" -f lane=<your branch>
    ```
 
-   Give `lane` every time: when you push a fix and start again, the newer run replaces your older one on that system if it is still
-   going, and the older run ends as cancelled. Without `lane` nothing is replaced. A SHA the repository does not have is refused in the
-   first seconds.
+   Give `lane` every time, and make it the branch you pushed the commit to. When you push a fix and start again, the run of the later
+   commit replaces the run of the earlier one on that system if it is still going, and that run ends as cancelled. Which run is newer
+   is read from the commits, not from which was started first: a run of an earlier commit started late steps aside. A lane that is
+   not a branch holding the commit is refused. Without `lane` nothing is replaced. A SHA the repository does not have is refused in
+   the first seconds, before anything is replaced.
 
 2. Read the errors with `gh run view <id> -R bogusyogi/rightkit --log-failed`, fix all of them, push, start again.
 
