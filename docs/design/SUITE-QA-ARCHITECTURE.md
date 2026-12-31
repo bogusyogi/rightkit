@@ -110,6 +110,7 @@ right-ctl qa do --app <name> < orders.json
     agent drives the private process as a human tester (eyes & hands only)
 
 right-ctl qa restart --app <name>   (optional: same session, same data)
+right-ctl qa second --app <name>    (optional: a second start beside the running app, `--qa-session-second`)
     tells the app's restore guard first, then stops the app and starts it again;
     the guard follows the new process and restores the data if none comes within 60 s
 

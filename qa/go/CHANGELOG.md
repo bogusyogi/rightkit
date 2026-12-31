@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `rightctl`: `Session.SecondStart` starts the app once more beside the running one and returns its exit code. It needs a `right-ctl` of rightkit-agent-tools 0.5.5.
 - Fixed: `vaultscreen`: on Windows `ImportFile` never took the import format or collection, because the option in the open list needs Return.
 - `rightctl`: a hidden session shows nothing. On a Mac and on Windows it is watched from before the app starts: a program of the app's folder that comes to the front, or shows a window of any size on a display (a pill, a paste box, a menu bar item), is ended at once and the session fails. Only the program that shows is ended, never the guard that puts the owner's data back, and the undrawn message window of a tao app on Windows does not count. A screen that cannot be watched fails it too. An icon in the Windows tray has no window and is not seen: the app must leave it out of a hidden session. `Restart` outside a suite notes the new process.
 - `journeys`: on a Mac a `right-ctl` that was signed after the build qualifies as the app does: it is compared without its signature.
