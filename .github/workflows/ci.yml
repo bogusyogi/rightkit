@@ -218,6 +218,18 @@ jobs:
           "$installer" install --accept-licenses --default-answer --confirm-command
           test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
           test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
+      # Gate still checks the lock. Keep downloads independent of the selected crates
+      # and compiler store so a cold shard can reuse another shard's downloads.
+      - name: Cache locked Cargo downloads
+        if: ${{ matrix.rust }}
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            rk-cargo-downloads-v1-${{ runner.os }}-
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
       # earns its own verdict here, and an unsigned record from a cache could otherwise stand in for one. The folders are listed
@@ -244,9 +256,7 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
             rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
@@ -325,9 +335,7 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -393,6 +401,18 @@ jobs:
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
+      # Gate still checks the lock. Keep downloads independent of the selected crates
+      # and compiler store so a cold shard can reuse another shard's downloads.
+      - name: Cache locked Cargo downloads
+        if: ${{ matrix.rust }}
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            rk-cargo-downloads-v1-${{ runner.os }}-
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
       # earns its own verdict here, and an unsigned record from a cache could otherwise stand in for one. The folders are listed
@@ -419,9 +439,7 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
             rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
@@ -492,9 +510,7 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
