@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 409 (56 with fingerprints, 353 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 410 (56 with fingerprints, 354 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -111,6 +111,7 @@ Capabilities: 409 (56 with fingerprints, 353 declaration-only). Internal owners 
 | approvals | `rightkit-approvals` | none | declaration-only | 0 | rightkit-approvals: published 0.2.5 (crates.io) |
 | article-extraction | `rightkit-web-extract` | none | declaration-only | 0 | rightkit-web-extract: published 0.1.4 (crates.io) |
 | audio | `rightkit-audio` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-audio: published 0.4.11 (crates.io) |
+| audio-host | `rightkit-audio-host` | none | declaration-only | 0 | rightkit-audio-host: none recorded |
 | autostart | `rightkit-autostart` | none | declaration-only | 0 | rightkit-autostart: published 0.1.3 (crates.io) |
 | benchmark-harness | `rightkit-bench` | none | declaration-only | 0 | rightkit-bench: published 0.3.0 (crates.io) |
 | blender-render-worker | `@rightkit/blender-worker` | none | declaration-only | 0 | @rightkit/blender-worker: published 0.1.3 (npm) |
