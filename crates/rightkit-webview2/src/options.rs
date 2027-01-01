@@ -1,4 +1,3 @@
-#![allow(non_snake_case)]
 use std::{cell::UnsafeCell, default::Default, ffi::c_void, mem, ptr};
 
 use windows::{
@@ -218,7 +217,7 @@ impl CoreWebView2EnvironmentOptions {
         *self.is_custom_crash_reporting_enabled.get() = value;
     }
 
-    /// Equivalent to [`IFixedEnvironmentOptions4`]`::GetCustomSchemeRegistrations` without extra
+    /// Equivalent to [`IFixedEnvironmentOptions4`]`::get_custom_scheme_registrations` without extra
     /// memory copies or type conversions.
     ///
     /// # Safety
@@ -231,7 +230,7 @@ impl CoreWebView2EnvironmentOptions {
         (*self.scheme_registrations.get()).clone()
     }
 
-    /// Equivalent to [`IFixedEnvironmentOptions4`]`::SetCustomSchemeRegistrations` without extra
+    /// Equivalent to [`IFixedEnvironmentOptions4`]`::set_custom_scheme_registrations` without extra
     /// memory copies or type conversions.
     ///
     /// # Safety
@@ -465,23 +464,21 @@ impl ICoreWebView2EnvironmentOptions3_Impl for CoreWebView2EnvironmentOptions_Im
 /// and it converts that into a `Result<Option<ICoreWebView2CustomSchemeRegistration>>`.
 #[interface("AC52D13F-0D38-475A-9DCA-876580D6793E")]
 pub unsafe trait IFixedEnvironmentOptions4: IUnknown {
-    fn GetCustomSchemeRegistrations(
+    fn get_custom_scheme_registrations(
         &self,
         count: *mut u32,
         scheme_registrations: *mut *mut *mut c_void,
     ) -> HRESULT;
 
-    fn SetCustomSchemeRegistrations(
+    fn set_custom_scheme_registrations(
         &self,
         count: u32,
         scheme_registrations: *const *mut c_void,
     ) -> HRESULT;
 }
 
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
 impl IFixedEnvironmentOptions4_Impl for CoreWebView2EnvironmentOptions_Impl {
-    #[allow(clippy::crosspointer_transmute)]
-    unsafe fn GetCustomSchemeRegistrations(
+    unsafe fn get_custom_scheme_registrations(
         &self,
         count: *mut u32,
         results: *mut *mut *mut c_void,
@@ -513,7 +510,7 @@ impl IFixedEnvironmentOptions4_Impl for CoreWebView2EnvironmentOptions_Impl {
         }
     }
 
-    unsafe fn SetCustomSchemeRegistrations(
+    unsafe fn set_custom_scheme_registrations(
         &self,
         count: u32,
         values: *const *mut c_void,
@@ -975,7 +972,7 @@ mod test {
         let mut count = 1;
         let mut scheme_registrations = ptr::null_mut();
         assert!(unsafe {
-            options.GetCustomSchemeRegistrations(&mut count, &mut scheme_registrations)
+            options.get_custom_scheme_registrations(&mut count, &mut scheme_registrations)
         }
         .is_ok());
         assert_eq!(0, count);
@@ -987,14 +984,14 @@ mod test {
         let options: IFixedEnvironmentOptions4 = CoreWebView2EnvironmentOptions::default().into();
         let scheme: ICoreWebView2CustomSchemeRegistration =
             CoreWebView2CustomSchemeRegistration::new(String::new()).into();
-        assert!(
-            unsafe { options.SetCustomSchemeRegistrations(1, &[scheme.as_raw()] as *const _) }
-                .is_ok()
-        );
+        assert!(unsafe {
+            options.set_custom_scheme_registrations(1, &[scheme.as_raw()] as *const _)
+        }
+        .is_ok());
         let mut count = 0;
         let mut scheme_registrations = ptr::null_mut();
         assert!(unsafe {
-            options.GetCustomSchemeRegistrations(&mut count, &mut scheme_registrations)
+            options.get_custom_scheme_registrations(&mut count, &mut scheme_registrations)
         }
         .is_ok());
         assert_eq!(1, count);

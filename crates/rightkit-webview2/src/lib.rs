@@ -2,13 +2,7 @@
 //! bindings for the WebView2 COM APIs. Windows only; empty on other systems. See `UPSTREAM.md`.
 #![cfg(windows)]
 
-#[allow(
-    non_snake_case,
-    non_upper_case_globals,
-    non_camel_case_types,
-    dead_code,
-    clippy::all
-)]
+#[allow(non_snake_case, non_camel_case_types, clippy::all)]
 pub mod Microsoft {
     pub mod Web {
         pub mod WebView2 {

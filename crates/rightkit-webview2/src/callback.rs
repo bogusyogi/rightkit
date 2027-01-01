@@ -16,7 +16,6 @@ macro_rules! completed_callback {
 
         completed_callback!(@common $name, $closure, $interface, $interface_impl, (arg_1, arg_2));
 
-        #[allow(non_snake_case)]
         impl $interface_impl for $name_impl {
             fn Invoke<'a>(
                 &self,
@@ -42,7 +41,6 @@ macro_rules! completed_callback {
 
         completed_callback!(@common $name, $closure, $interface, $interface_impl, (arg_1));
 
-        #[allow(non_snake_case)]
         impl $interface_impl for $name_impl {
             fn Invoke<'a>(
                 &self,
@@ -103,7 +101,6 @@ macro_rules! event_callback {
             }
         }
 
-        #[allow(non_snake_case)]
         impl $interface_impl for $name_impl {
             fn Invoke<'a>(
                 &self,

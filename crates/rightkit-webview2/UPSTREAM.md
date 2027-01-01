@@ -42,8 +42,21 @@ All 88 handlers are kept.
   `_Impl` and `Closure` names the proc macro derived.
 - `declared_interfaces` was public in `webview2-com-sys` (never re-exported by `webview2-com`); it is now private and
   built for tests only.
+- `IFixedEnvironmentOptions4`'s methods are `get_custom_scheme_registrations` and `set_custom_scheme_registrations`
+  (upstream: `GetCustomSchemeRegistrations`, `SetCustomSchemeRegistrations`). Method order, and so the COM vtable, is
+  unchanged. None of `wry`, `tauri-runtime-wry` or the RightKit consumers above names them.
+- Lint waivers dropped: `non_snake_case` (three in `callback.rs`, one over `options.rs`), `not_unsafe_ptr_arg_deref` on
+  the `IFixedEnvironmentOptions4` impl (its methods are `unsafe`), `crosspointer_transmute` (no transmute there), and
+  `dead_code` and `non_upper_case_globals` over the bindings (all items are public and all constants upper case).
 - `#![cfg(windows)]`, Windows-only dependencies, and `build.rs` returns early for other targets.
 - `build.rs` declares `rerun-if-changed`.
+
+## Lint waivers kept from upstream
+
+| Where | Lint | Reason |
+| --- | --- | --- |
+| `src/lib.rs:5` | `non_snake_case`, `non_camel_case_types`, `clippy::all` | Generated bindings keep the COM names (`CompareBrowserVersions`, `COREWEBVIEW2_COLOR`) and generator code style. |
+| `src/options.rs` lines 362, 423, 442, 536, 554, 572, 594, 615, 724 | `clippy::not_unsafe_ptr_arg_deref` | COM out-parameters: the `_Impl` trait signatures in the generated bindings are safe functions taking raw pointers, and the implementations write through them. |
 
 ## Binary files
 
