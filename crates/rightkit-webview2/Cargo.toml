@@ -1,0 +1,58 @@
+[package]
+name = "rightkit-webview2"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.98.0"
+publish = true
+license = "MIT"
+description = "RightKit's copy of the webview2-com and webview2-com-sys bindings for the WebView2 COM APIs (Windows)"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+homepage = "https://github.com/bogusyogi/rightkit/tree/main/crates/rightkit-webview2"
+documentation = "https://docs.rs/rightkit-webview2"
+keywords = ["win32", "webview2"]
+categories = ["os::windows-apis"]
+build = "build.rs"
+include = [
+  "src/**",
+  "build.rs",
+  "arm64/**",
+  "x64/**",
+  "x86/**",
+  "Cargo.toml",
+  "README.md",
+  "UPSTREAM.md",
+  "LICENSE",
+  "LICENSE-WEBVIEW2-SDK.txt",
+  "NOTICE-WEBVIEW2-SDK.txt",
+]
+
+[lib]
+name = "rightkit_webview2"
+path = "src/lib.rs"
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = ["i686-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "event-loop: wait_with_pump (src/lib.rs) pumps the calling thread's Windows messages only while one WebView2 async operation is outstanding and returns when it completes; no thread, listener or cache of its own"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_System_WinRT",
+  "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+
+[target.'cfg(windows)'.dev-dependencies]
+regex = "1"
+
+[build-dependencies]
+thiserror = "2"

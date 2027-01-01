@@ -17882,6 +17882,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-webview2"
+version = "0.0.1"
+dependencies = [
+ "regex",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "rightkit-win-ui"
 version = "0.1.5"
 dependencies = [
