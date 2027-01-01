@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-remote-gateway-tools"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "The settings, local approvals, per-chat unlock, activity trail and computer-acting tools (files, terminals, processes, screen, app launch, media, clipboard) of rightkit-remote-gateway."
@@ -47,5 +47,4 @@ rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-trash = "=5.2.9"
 windows = { workspace = true }

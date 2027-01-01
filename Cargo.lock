@@ -14815,6 +14815,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
+ "trash",
  "zeroize",
 ]
 
@@ -16397,7 +16398,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway-tools"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc 0.2.191",
  "portable-pty",
@@ -16422,7 +16423,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
- "trash",
  "windows 0.62.2",
 ]
 

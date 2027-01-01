@@ -23,8 +23,9 @@
 //! Known limits: a swap of a folder component between the last check and the rename is narrowed,
 //! not excluded (the same limit the read tools state in `confine`); removal is the Trash on macOS
 //! (a rename into `~/.Trash`, so a file on a volume other than the home volume is refused instead
-//! of copied and deleted) and the Recycle Bin on Windows (`trash::delete`, which chooses where the
-//! item goes, so the answer has no `trashedAs`); other systems answer `unsupported_platform`.
+//! of copied and deleted) and the Recycle Bin on Windows (`rightkit_fs::move_to_trash`; the bin
+//! chooses where the item goes, so the answer has no `trashedAs`); other systems answer
+//! `unsupported_platform`.
 //! `files.patch` with `files` checks every file before it writes any, takes one approval for the
 //! set, and writes the files one at a time, each atomically: a failure part-way leaves the files
 //! already written as they are and says how many.
@@ -1089,11 +1090,11 @@ fn trash_op(roots: &[Root], origin: Origin, path: &str, approval: Option<&str>) 
     }
 }
 
-/// Windows: sends `path` to the Recycle Bin (the same `trash` crate call the cleanup commands use,
-/// `engine/src/cleanup.rs`); it recycles and never deletes outright.
+/// Windows: sends `path` to the Recycle Bin through `rightkit_fs::move_to_trash`; it recycles or fails,
+/// never deletes outright, and refuses network and removable drives before touching the item.
 #[cfg(windows)]
 fn recycle(path: &Path) -> Result<()> {
-    trash::delete(path).map_err(|e| {
+    rightkit_fs::move_to_trash(path).map(drop).map_err(|e| {
         Refusal::new(
             "trash_failed",
             format!("the item could not be sent to the Recycle Bin: {e}"),

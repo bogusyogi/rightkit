@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Windows: the Trash operation uses `rightkit_fs::move_to_trash`, not the `trash` crate. An item on a network or removable drive, or one the Recycle Bin cannot take, is now refused (`trash_failed`).
+
 ## 0.1.1
 
 - `audit::ActivityFile`, `record` and `record_args` return an error when the Activity line cannot be written; uses rightkit-owner-approvals 0.1.8 (bogusyogi/prana#654).

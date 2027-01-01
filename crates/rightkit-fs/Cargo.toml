@@ -76,6 +76,10 @@ path = "tests/state_durability.rs"
 required-features = ["fs"]
 
 [[test]]
+name = "trash_parity"
+required-features = ["fs"]
+
+[[test]]
 name = "transaction"
 path = "tests/transaction.rs"
 required-features = ["transaction"]
@@ -176,6 +180,8 @@ libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+# Only for tests/trash_parity.rs: the library `move_to_trash` is compared with.
+trash = "=5.2.9"
 
 [package.metadata.rightkit]
 continuous = "held-resource"
