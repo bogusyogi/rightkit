@@ -41,7 +41,7 @@ use crate::{
 
 use super::set_dock_visibility;
 
-static HANDLER: LazyLock<Handler> = LazyLock::new(|| Default::default());
+static HANDLER: LazyLock<Handler> = LazyLock::new(Default::default);
 
 impl<'a, Never> Event<'a, Never> {
   fn userify<T: 'static>(self) -> Event<'a, T> {
@@ -59,8 +59,11 @@ pub trait EventHandler: Debug {
   fn handle_user_events(&mut self, control_flow: &mut ControlFlow);
 }
 
+/// The event loop's user callback.
+pub type Callback<T> = RefCell<dyn FnMut(Event<'_, T>, &RootWindowTarget<T>, &mut ControlFlow)>;
+
 struct EventLoopHandler<T: 'static> {
-  callback: Weak<RefCell<dyn FnMut(Event<'_, T>, &RootWindowTarget<T>, &mut ControlFlow)>>,
+  callback: Weak<Callback<T>>,
   window_target: Rc<RootWindowTarget<T>>,
 }
 
@@ -258,10 +261,7 @@ impl Handler {
 pub enum AppState {}
 
 impl AppState {
-  pub fn set_callback<T>(
-    callback: Weak<RefCell<dyn FnMut(Event<'_, T>, &RootWindowTarget<T>, &mut ControlFlow)>>,
-    window_target: Rc<RootWindowTarget<T>>,
-  ) {
+  pub fn set_callback<T>(callback: Weak<Callback<T>>, window_target: Rc<RootWindowTarget<T>>) {
     *HANDLER.callback.lock().unwrap() = Some(Box::new(EventLoopHandler {
       callback,
       window_target,

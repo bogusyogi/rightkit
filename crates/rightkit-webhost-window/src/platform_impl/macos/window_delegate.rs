@@ -45,8 +45,8 @@ use objc2_app_kit::{
   self as appkit, NSApp, NSApplication, NSApplicationPresentationOptions, NSBackingStoreType,
   NSColor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent, NSEventSubtype,
   NSEventType, NSPasteboard, NSRequestUserAttentionType, NSScreen, NSView, NSWindow,
-  NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowFullScreenButton,
-  NSWindowOrderingMode, NSWindowSharingType, NSWindowStyleMask,
+  NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowOrderingMode,
+  NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGFloat, CGPoint};
 use objc2_core_graphics::{
@@ -250,7 +250,8 @@ fn create_window(
     }
     if pl_attrs.titlebar_buttons_hidden {
       for titlebar_button in &[
-        NSWindowFullScreenButton,
+        // AppKit's NSWindowFullScreenButton, which the bindings mark deprecated
+        NSWindowButton(7),
         NSWindowButton::MiniaturizeButton,
         NSWindowButton::CloseButton,
         NSWindowButton::ZoomButton,
@@ -451,7 +452,7 @@ impl WindowDelegate {
               a as f64 / 255.0,
             )
           })
-          .unwrap_or_else(|| NSColor::clearColor());
+          .unwrap_or_else(NSColor::clearColor);
         ns_window.setBackgroundColor(Some(&color));
       }
 
@@ -469,7 +470,9 @@ impl WindowDelegate {
       }
 
       // register for drag and drop operations.
-      ns_window.registerForDraggedTypes(&NSArray::arrayWithObject(appkit::NSFilenamesPboardType));
+      ns_window.registerForDraggedTypes(&NSArray::arrayWithObject(ns_string!(
+        "NSFilenamesPboardType"
+      )));
     }
 
     // Fullscreen state is set
@@ -1626,7 +1629,7 @@ impl WindowDelegate {
 /// Collects the file paths of a dragging pasteboard, empty if it carries none.
 unsafe fn collect_paths(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Vec<PathBuf> {
   let pb = sender.draggingPasteboard();
-  let Some(filenames) = NSPasteboard::propertyListForType(&pb, appkit::NSFilenamesPboardType)
+  let Some(filenames) = NSPasteboard::propertyListForType(&pb, ns_string!("NSFilenamesPboardType"))
   else {
     return Vec::new();
   };

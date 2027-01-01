@@ -17890,7 +17890,6 @@ dependencies = [
  "crossbeam-channel",
  "dispatch2",
  "dpi",
- "libc 0.2.191",
  "log",
  "objc2",
  "objc2-app-kit",

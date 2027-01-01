@@ -34,12 +34,12 @@ use crate::{
     platform::{
       app::TaoApp,
       app_delegate::AppDelegate,
-      app_state::AppState,
+      app_state::{AppState, Callback},
       monitor::{self, MonitorHandle},
       observer::setup_control_flow_observers,
       util,
     },
-    set_badge_label, set_progress_indicator,
+    set_progress_indicator,
   },
   window::{ProgressBarState, Theme},
 };
@@ -122,16 +122,6 @@ impl<T: 'static> EventLoopWindowTarget<T> {
   }
 
   #[inline]
-  pub fn set_badge_count(&self, count: Option<i64>, _desktop_filename: Option<String>) {
-    set_badge_label(count.map(|c| c.to_string()));
-  }
-
-  #[inline]
-  pub fn set_badge_label(&self, label: Option<String>) {
-    set_badge_label(label);
-  }
-
-  #[inline]
   pub fn set_theme(&self, theme: Option<Theme>) {
     set_ns_theme(theme)
   }
@@ -149,14 +139,14 @@ pub struct EventLoop<T: 'static> {
   /// Every other reference should be a Weak reference which is only upgraded
   /// into a strong reference in order to call the callback but then the
   /// strong reference should be dropped as soon as possible.
-  _callback: Option<Rc<RefCell<dyn FnMut(Event<'_, T>, &RootWindowTarget<T>, &mut ControlFlow)>>>,
+  _callback: Option<Rc<Callback<T>>>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default)]
 pub(crate) struct PlatformSpecificEventLoopAttributes {}
 
 impl<T> EventLoop<T> {
-  pub(crate) fn new(_: &PlatformSpecificEventLoopAttributes) -> Self {
+  pub(crate) fn new(_: &mut PlatformSpecificEventLoopAttributes) -> Self {
     let panic_info: Rc<PanicInfo> = Default::default();
     setup_control_flow_observers(Rc::downgrade(&panic_info));
 

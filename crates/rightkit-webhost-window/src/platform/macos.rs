@@ -338,21 +338,21 @@ impl<T> EventLoopExtMacOS for EventLoop<T> {
   #[inline]
   fn set_activation_policy(&mut self, activation_policy: ActivationPolicy) {
     unsafe {
-      get_aux_state_mut(&*self.event_loop.delegate).activation_policy = activation_policy;
+      get_aux_state_mut(&self.event_loop.delegate).activation_policy = activation_policy;
     }
   }
 
   #[inline]
   fn set_dock_visibility(&mut self, visible: bool) {
     unsafe {
-      get_aux_state_mut(&*self.event_loop.delegate).dock_visibility = visible;
+      get_aux_state_mut(&self.event_loop.delegate).dock_visibility = visible;
     }
   }
 
   #[inline]
   fn set_activate_ignoring_other_apps(&mut self, ignore: bool) {
     unsafe {
-      get_aux_state_mut(&*self.event_loop.delegate).activate_ignoring_other_apps = ignore;
+      get_aux_state_mut(&self.event_loop.delegate).activate_ignoring_other_apps = ignore;
     }
   }
 }

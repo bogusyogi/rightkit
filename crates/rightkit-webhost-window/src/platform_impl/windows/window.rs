@@ -657,7 +657,7 @@ impl Window {
           // string, so add it
           display_name.push(0);
 
-          let native_video_mode = video_mode.video_mode.native_video_mode;
+          let native_video_mode = *video_mode.video_mode.native_video_mode;
 
           let res = unsafe {
             ChangeDisplaySettingsExW(
@@ -1539,7 +1539,7 @@ pub(crate) unsafe fn set_skip_taskbar(hwnd: HWND, skip: bool) -> Result<(), Exte
 }
 
 impl ResizeDirection {
-  pub(crate) fn to_win32(&self) -> u32 {
+  pub(crate) fn to_win32(self) -> u32 {
     match self {
       ResizeDirection::East => HTRIGHT,
       ResizeDirection::North => HTTOP,

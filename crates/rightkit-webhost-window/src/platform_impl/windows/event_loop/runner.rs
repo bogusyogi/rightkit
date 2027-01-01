@@ -34,7 +34,7 @@ pub(crate) struct EventLoopRunner<T: 'static> {
   runner_state: Cell<RunnerState>,
   last_events_cleared: Cell<Instant>,
 
-  event_handler: Cell<Option<Box<dyn FnMut(Event<'_, T>, &mut ControlFlow)>>>,
+  event_handler: Cell<Option<EventHandler<T>>>,
   event_buffer: RefCell<VecDeque<BufferedEvent<T>>>,
 
   owned_windows: Cell<HashSet<isize>>,
@@ -43,6 +43,9 @@ pub(crate) struct EventLoopRunner<T: 'static> {
 }
 
 pub type PanicError = Box<dyn Any + Send + 'static>;
+
+/// The event loop's user callback.
+type EventHandler<T> = Box<dyn FnMut(Event<'_, T>, &mut ControlFlow)>;
 
 /// See `move_state_to` function for details on how the state loop works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -130,6 +130,8 @@ impl WinIcon {
     }
   }
 
+  // The `Arc` is not `Sync` on purpose: `WinIcon` is `Send` by the impl above and no more.
+  #[allow(clippy::arc_with_non_send_sync)]
   fn from_handle(handle: HICON) -> Self {
     Self {
       inner: Arc::new(unsafe { Owned::new(handle) }),

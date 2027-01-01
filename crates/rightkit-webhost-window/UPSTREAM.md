@@ -60,14 +60,20 @@ Names fixed by the OS (or public API), not renamed:
 | `platform_impl/windows/dpi.rs:5` | `non_snake_case` | bindings named as the Win32 DPI functions |
 | `platform_impl/windows/dark_mode.rs:4` | `non_snake_case` | Win32 and uxtheme names |
 | `platform_impl/windows/event_loop.rs:5` | `non_snake_case` | Win32 names |
-| `platform_impl/windows/drop_handler.rs:107` | `non_snake_case` | COM `IDropTarget` methods and parameters |
+| `platform_impl/windows/drop_handler.rs:113` | `non_snake_case` | COM `IDropTarget` methods and parameters |
+
+Kept so the public type stays as it is:
+
+| Where | Lint | Reason |
+|---|---|---|
+| `platform_impl/windows/icon.rs`, `WinIcon::from_handle` | `clippy::arc_with_non_send_sync` | `WinIcon` is `Send` and not `Sync`. Silencing this in code means `Rc` (unsound with that `Send`) or asserting `Sync`, which changes what the public `Icon` promises |
 
 Deprecated OS calls whose replacement is not a like-for-like change (newer macOS only, or a different signature):
 
 | Where | Call |
 |---|---|
-| `platform_impl/macos/app_state.rs:291` | `activateIgnoringOtherApps` (`activate` needs macOS 14) |
-| `platform_impl/macos/window_delegate.rs:611` | `activateIgnoringOtherApps` |
+| `platform_impl/macos/app_state.rs:294` | `activateIgnoringOtherApps` (`activate` needs macOS 14) |
+| `platform_impl/macos/window_delegate.rs:612` | `activateIgnoringOtherApps` |
 | `platform_impl/macos/window_delegate.rs:121` | `setWantsBestResolutionOpenGLSurface` |
 | `platform_impl/macos/monitor.rs:257` | `CVDisplayLink` |
 | `platform_impl/macos/util/cursor.rs:128` | `dictionaryWithContentsOfFile` |

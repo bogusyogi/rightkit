@@ -240,7 +240,7 @@ impl MonitorHandle {
   pub fn scale_factor(&self) -> f64 {
     run_on_main(|mtm| {
       match self.ns_screen(mtm) {
-        Some(screen) => screen.backingScaleFactor() as f64,
+        Some(screen) => screen.backingScaleFactor(),
         None => 1.0, // default to 1.0 when we can't find the screen
       }
     })

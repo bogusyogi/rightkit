@@ -28,7 +28,6 @@ rwh_06 = ["dep:rwh_06"]
 bitflags = "2"
 crossbeam-channel = "0.5"
 dpi = "0.1"
-libc = "0.2"
 log = "0.4"
 rwh_06 = { package = "raw-window-handle", version = "0.6", features = ["std"], optional = true }
 url = "2"

@@ -4,8 +4,15 @@
 
 use crate::icon::{BadIcon, RgbaIcon};
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PlatformIcon(RgbaIcon);
+
+// Written out because a derived `Debug` does not count as reading the field.
+impl std::fmt::Debug for PlatformIcon {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_tuple("PlatformIcon").field(&self.0).finish()
+  }
+}
 
 impl PlatformIcon {
   pub fn from_rgba(rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, BadIcon> {

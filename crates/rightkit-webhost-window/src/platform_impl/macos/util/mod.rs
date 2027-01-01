@@ -9,10 +9,7 @@ pub use self::{cursor::*, r#async::*};
 
 use std::ops::{BitAnd, Deref};
 
-use objc2::{
-  class,
-  runtime::{AnyObject as Object, Bool, Sel},
-};
+use objc2::{class, runtime::AnyObject as Object};
 use objc2_app_kit::{NSEvent, NSView, NSWindow, NSWindowStyleMask};
 use objc2_core_graphics::{
   CGDisplayPixelsHigh, CGDisplayRelease, CGError, CGMainDisplayID,
@@ -112,10 +109,6 @@ pub unsafe fn create_input_context(view: &NSView) -> IdRef {
   let input_context: *mut Object = msg_send![class!(NSTextInputContext), alloc];
   let input_context: *mut Object = msg_send![input_context, initWithClient: view];
   IdRef::new(input_context)
-}
-
-pub extern "C-unwind" fn yes(_: &Object, _: Sel) -> Bool {
-  Bool::new(true)
 }
 
 pub unsafe fn toggle_style_mask(
