@@ -100,6 +100,8 @@ async function main() {
     output[`${runner.key}_shards`] = JSON.stringify({ include: plan.shards });
     // One writer per host. Every Rust shard can read the same locked downloads.
     output[`${runner.key}_cargo_writer`] = plan.shards.find((job) => job.rust)?.id ?? "";
+    // Prefer a full frozen install over a filtered Rust-only store.
+    output[`${runner.key}_pnpm_writer`] = (plan.shards.find((job) => job.kind !== "rust") ?? plan.shards[0])?.id ?? "";
     output[`${runner.key}_shard_count`] = String(plan.shards.length);
     output[`${runner.key}_closure`] = JSON.stringify({ include: plan.closure });
     output[`${runner.key}_closure_count`] = String(plan.closure.length);

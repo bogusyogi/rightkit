@@ -83,10 +83,12 @@ jobs:
     timeout-minutes: 4
     outputs:
       windows_cargo_writer: ${{ steps.plan.outputs.windows_cargo_writer }}
+      windows_pnpm_writer: ${{ steps.plan.outputs.windows_pnpm_writer }}
       windows_shards: ${{ steps.plan.outputs.windows_shards }}
       windows_shard_count: ${{ steps.plan.outputs.windows_shard_count }}
       windows_base: ${{ steps.plan.outputs.windows_base }}
       macos_cargo_writer: ${{ steps.plan.outputs.macos_cargo_writer }}
+      macos_pnpm_writer: ${{ steps.plan.outputs.macos_pnpm_writer }}
       macos_shards: ${{ steps.plan.outputs.macos_shards }}
       macos_shard_count: ${{ steps.plan.outputs.macos_shard_count }}
       macos_base: ${{ steps.plan.outputs.macos_base }}
@@ -198,6 +200,7 @@ jobs:
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
           # A Rust shard runs no npm package: the shared install is enough, without lifecycle scripts.
+          pnpm-cache-role: ${{ matrix.id == needs.plan.outputs.windows_pnpm_writer && 'writer' || 'reader' }}
           install-filter: ${{ matrix.kind == 'rust' && '--filter rightkit-shared' || '' }}
           ignore-install-scripts: ${{ matrix.kind == 'rust' && 'true' || 'false' }}
           cache-key: ${{ matrix.cacheKey }}
@@ -406,6 +409,7 @@ jobs:
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
           # A Rust shard runs no npm package: the shared install is enough, without lifecycle scripts.
+          pnpm-cache-role: ${{ matrix.id == needs.plan.outputs.macos_pnpm_writer && 'writer' || 'reader' }}
           install-filter: ${{ matrix.kind == 'rust' && '--filter rightkit-shared' || '' }}
           ignore-install-scripts: ${{ matrix.kind == 'rust' && 'true' || 'false' }}
           cache-key: ${{ matrix.cacheKey }}

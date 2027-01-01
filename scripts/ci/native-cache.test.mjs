@@ -39,3 +39,28 @@ for (const host of ["windows", "macos"]) {
     assert.doesNotMatch(install.run, /cache-hit/);
   });
 }
+
+test("native pnpm readers never race the full install to reserve its store", () => {
+  const setup = parseYaml(readFileSync(new URL("../../.github/actions/rk-setup/action.yml", import.meta.url), "utf8"));
+  assert.equal(setup.inputs["pnpm-cache-role"].default, "");
+  for (const host of ["windows", "macos"]) {
+    const job = jobs["shards-" + host].steps.find((s) => s.uses === "./.github/actions/rk-setup");
+    assert.equal(job.with["pnpm-cache-role"], "${{ matrix.id == needs.plan.outputs." + host + "_pnpm_writer && 'writer' || 'reader' }}");
+    assert.equal(jobs.plan.outputs[host + "_pnpm_writer"], "${{ steps.plan.outputs." + host + "_pnpm_writer }}");
+  }
+  const steps = setup.runs.steps;
+  const legacy = steps.find((s) => s.name === "Cache pnpm store");
+  const read = steps.find((s) => s.id === "native-store");
+  const write = steps.find((s) => s.name === "Save native pnpm store");
+  assert.match(legacy.if, /inputs.pnpm-cache-role == ''/);
+  assert.match(read.if, /inputs.pnpm-cache-role != ''/);
+  assert.match(read.uses, /^actions\/cache\/restore@/);
+  assert.equal(read.with.key, legacy.with.key);
+  assert.equal(read.with["restore-keys"], legacy.with.key + "-");
+  assert.equal(read.with.path, legacy.with.path);
+  assert.equal(write.with.path, read.with.path);
+  assert.match(write.uses, /^actions\/cache\/save@/);
+  assert.match(write.if, /pnpm-cache-role == 'writer'.*cache-matched-key/);
+  assert.equal(write.with.key, read.with.key + "-${{ github.run_id }}-${{ github.run_attempt }}");
+  assert.ok(steps.indexOf(write) > steps.findIndex((s) => s.name === "Install frozen pnpm dependencies"));
+});
