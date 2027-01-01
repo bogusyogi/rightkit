@@ -13500,7 +13500,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "libc 0.2.191",
  "rightkit-child-process-core",
@@ -17075,7 +17075,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.12"
+version = "0.10.13"
 dependencies = [
  "block2",
  "image",

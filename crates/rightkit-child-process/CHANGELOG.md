@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.25
+
+- Added (Windows): `file_holders` names the processes that hold a file open, and ends those of one program.
+
 ## 0.5.24
 
 - The process-ownership core moved to the new crate `rightkit-child-process-core`; every public path here is unchanged.

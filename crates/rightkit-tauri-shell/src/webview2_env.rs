@@ -1,26 +1,25 @@
-//! WebView2 profile environment: the user-data folder and extra browser arguments an app gives its
-//! WebView2 engine (Orthic-Labs/rightkit#386).
+//! WebView2 profile environment: the user-data folder and extra browser arguments an app gives its WebView2 engine
+//! (Orthic-Labs/rightkit#386).
 //!
 //! WebView2 reads `WEBVIEW2_USER_DATA_FOLDER`, `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and
-//! `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` from the process environment, and they win over the API
-//! parameters the app passes. So [`apply`] must run during startup, before any window exists; a later
-//! call changes nothing for an environment that already exists. Everything here is pure except
-//! [`apply`], which sets the variables for this process only. On Windows it first scrubs an inherited
-//! value of those loader variables that the profile does not set (an inherited browser-arguments value
-//! could open a remote-debugging port, an inherited executable folder could load another browser), in
-//! every build; no Cargo feature keeps inherited values. A profile that calls
+//! `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` from the process environment, and they win over the API parameters the app
+//! passes. So [`apply`] must run during startup, before any window exists; a later call changes nothing for an
+//! environment that already exists. Everything here is pure except [`apply`], which sets the variables for this
+//! process only. On Windows it first scrubs an inherited value of those loader variables that the profile does not
+//! set (an inherited browser-arguments value could open a remote-debugging port, an inherited executable folder
+//! could load another browser), in every build; no Cargo feature keeps inherited values. A profile that calls
 //! [`ProfileEnv::keep_existing_user_data_folder`] keeps a launcher-chosen user data folder.
 //!
-//! Mechanism: host's profile environment (`lib.rs:178-208` at its HEAD). That source is not in this
-//! checkout, so the surface here is the shell's own: [`ProfileEnv`] with a validated, typed view of
-//! the two variables. Arguments are validated because WebView2 splits them on spaces: an argument
-//! with whitespace, a control character or no leading `--` is refused, and so is any argument that
-//! opens a debugging port, turns off the sandbox or lifts web security. Those are shell policy, not
-//! app choice.
+//! [`ProfileEnv`] is a validated, typed view of the variables. Arguments are validated because WebView2 splits them
+//! on spaces: an argument with whitespace, a control character or no leading `--` is refused, and so is any argument
+//! that opens a debugging port, turns off the sandbox or lifts web security. Those are shell policy, not app choice.
 
 use std::path::{Component, Path, PathBuf};
 #[cfg(any(windows, test))]
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use rightkit_child_process::file_holders::end_holders_of;
 
 use crate::ShellError;
 
@@ -256,9 +255,8 @@ fn check_argument(argument: &str) -> Result<(), ShellError> {
 #[cfg(windows)]
 const PROFILE_RELEASE_LIMIT: Duration = Duration::from_secs(10);
 
-/// Waits until no WebView2 process holds this app's profile: the folder in
-/// [`ENV_USER_DATA_FOLDER`], or else `default_folder`. Returns at once when it is free, and after
-/// ten seconds in any case, when WebView2 itself decides.
+/// Waits until no WebView2 process holds this app's profile: the folder in [`ENV_USER_DATA_FOLDER`], or else
+/// `default_folder`. One that stays is left over from the last run, as the caller is the only instance: it is ended.
 #[cfg(windows)]
 pub(crate) fn wait_for_released_profile(default_folder: &Path) {
     let folder = std::env::var_os(ENV_USER_DATA_FOLDER)
@@ -266,7 +264,10 @@ pub(crate) fn wait_for_released_profile(default_folder: &Path) {
         .map_or_else(|| default_folder.to_path_buf(), PathBuf::from);
     let lock = folder.join("EBWebView").join("lockfile");
     if !released_within(PROFILE_RELEASE_LIMIT, || profile_lock_is_held(&lock)) {
-        eprintln!("webview2: the profile is still in use after the wait; starting anyway");
+        let limit = Duration::from_secs(5);
+        let ended = end_holders_of(&lock, "msedgewebview2.exe", limit);
+        let free = released_within(limit, || profile_lock_is_held(&lock));
+        eprintln!("webview2: the last run still held the profile; ended {ended:?}, free: {free}");
     }
 }
 
