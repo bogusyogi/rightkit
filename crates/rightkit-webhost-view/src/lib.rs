@@ -16,7 +16,7 @@
 // #[macro_use]
 // extern crate objc;
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 mod custom_protocol_workaround;
 mod error;
 mod permissions;
@@ -175,7 +175,8 @@ struct WebViewAttributes<'a> {
   /// An id that will be passed when this webview makes requests in certain callbacks.
   pub id: Option<WebViewId<'a>>,
 
-  /// Web context to be shared with this webview.
+  /// Web context to be shared with this webview. Only WebView2 has one to share.
+  #[cfg(target_os = "windows")]
   pub context: Option<&'a mut WebContext>,
 
   /// Whether the WebView should have a custom user-agent.
@@ -495,6 +496,7 @@ impl Default for WebViewAttributes<'_> {
   fn default() -> Self {
     Self {
       id: Default::default(),
+      #[cfg(target_os = "windows")]
       context: None,
       user_agent: None,
       visible: true,
@@ -567,9 +569,16 @@ impl<'a> WebViewBuilder<'a> {
 
   /// Create a new [`WebViewBuilder`] with a web context that can be shared with multiple [`WebView`]s.
   pub fn new_with_web_context(web_context: &'a mut WebContext) -> Self {
+    #[cfg(target_os = "windows")]
     let attrs = WebViewAttributes {
       context: Some(web_context),
       ..Default::default()
+    };
+    // WKWebView has no context to share, so on macOS the builder is the plain one.
+    #[cfg(not(target_os = "windows"))]
+    let attrs = {
+      let _: &mut WebContext = web_context;
+      WebViewAttributes::default()
     };
 
     Self {
