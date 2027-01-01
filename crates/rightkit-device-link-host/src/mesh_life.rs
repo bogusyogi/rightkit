@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::replay::JournalReplay;
 use rightkit_agent_task_contract::engine_source::local_platform;
-use rightkit_agent_task_journal::replay::JournalReplay;
 use rightkit_fs::digest::hex;
 use rightkit_mesh::devicelink::host_support::{self, PathAggregate};
 use rightkit_mesh::devicelink::relay_repair::{self, Retried};

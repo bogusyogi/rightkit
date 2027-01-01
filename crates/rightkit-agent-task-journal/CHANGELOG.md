@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking**: the journal links no mesh and no device link. The host supplies who the paired devices are and carries the records: `PeerTrust`, `RecordStore`, `PeerInfo`, `Change` and `MeshError` are this crate's own neutral types (`host_link`), and `Carrier::new` and `JournalRecordStore::new` take the host's `PeerTrust`. The device-link replay store (`replay`: `JournalReplay`, `JournalLink`) left for the host that owns the device link. `check_ask` takes the host's owner-pairing check in place of a registry path; `verify_ask_origin` is gone. Features `mesh-sync` and `link-replay` pull nothing. Not compiled.
+
 ## 0.2.0 (unpublished)
 - Fixed: a failing change query is a store error, so a push no longer reports a failing store as reached. Not compiled.
 - Fixed: two processes on one run-start breaker file can no longer both admit past the burst or hourly limit; the admit takes an inter-process file lock. Not compiled.

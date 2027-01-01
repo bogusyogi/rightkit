@@ -2,7 +2,7 @@
 autotests = false
 autobins = false
 name = "rightkit-agent-server-contract"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state"
@@ -31,7 +31,7 @@ tracing = { version = "0.1" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-evidence = { version = "0.1.1", path = "../rightkit-evidence" }
 rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
-rightkit-agent-engine-attention = { version = "0.2.6", path = "../rightkit-agent-engine-attention", features = ["server"] }
+rightkit-agent-engine-attention = { version = "0.3.0", path = "../rightkit-agent-engine-attention", features = ["server"] }
 rightkit-agent-skills = { version = "0.3.0", path = "../rightkit-agent-skills" }
 
 [features]

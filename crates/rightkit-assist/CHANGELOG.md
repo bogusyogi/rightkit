@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Requires the task journal and attention releases that no longer link a product's device link (`rightkit-agent-task-journal` 0.3.0, `rightkit-agent-engine-attention` 0.3.0). Not compiled.
+
 ## 0.1.4
 
 - Fixed `calendar_poll::event_print` to include `event.cancelled`, and added `google::events_with_deleted` (requiring `rightkit-google-apis` 0.3.1) so cancelled calendar events retire their stored facts without retiring live events omitted by pagination.

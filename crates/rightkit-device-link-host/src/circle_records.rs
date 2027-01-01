@@ -137,8 +137,10 @@ mod sealed {
             id: &str,
             version: u64,
             plain: &[u8],
-        ) -> Result<Vec<u8>, MeshError> {
-            self.0.seal(collection, id, version, plain)
+        ) -> Result<Vec<u8>, rightkit_agent_task_journal::MeshError> {
+            self.0
+                .seal(collection, id, version, plain)
+                .map_err(crate::journal_link::error_out)
         }
 
         fn open(
@@ -147,8 +149,10 @@ mod sealed {
             id: &str,
             version: u64,
             sealed: &[u8],
-        ) -> Result<Vec<u8>, MeshError> {
-            self.0.open(collection, id, version, sealed)
+        ) -> Result<Vec<u8>, rightkit_agent_task_journal::MeshError> {
+            self.0
+                .open(collection, id, version, sealed)
+                .map_err(crate::journal_link::error_out)
         }
     }
 
@@ -165,7 +169,9 @@ mod sealed {
             version: u64,
             plain: &[u8],
         ) -> Result<Vec<u8>, MeshError> {
-            self.seal.seal(collection, id, version, plain)
+            self.seal
+                .seal(collection, id, version, plain)
+                .map_err(crate::journal_link::error_in)
         }
 
         fn open(
@@ -175,7 +181,9 @@ mod sealed {
             version: u64,
             sealed: &[u8],
         ) -> Result<Vec<u8>, MeshError> {
-            self.seal.open(collection, id, version, sealed)
+            self.seal
+                .open(collection, id, version, sealed)
+                .map_err(crate::journal_link::error_in)
         }
 
         fn local_device_id(&self) -> Option<String> {
@@ -199,7 +207,11 @@ mod sealed {
         let journal = p.journal.clone()?;
         let trust: Arc<dyn PeerTrust> = trust.clone();
         let store = RevocationStore::new(
-            JournalRecordStore::new(journal, trust.clone(), seal.clone()),
+            crate::journal_link::MeshRecords(JournalRecordStore::new(
+                journal,
+                Arc::new(crate::journal_link::JournalTrust(trust.clone())),
+                seal.clone(),
+            )),
             trust,
             Revocations { seal, p: p.clone() },
             ledger(&p.root),

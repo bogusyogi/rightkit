@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-automation"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Workflow scheduling, triggers, recipes, toolsets and notifications"
@@ -41,7 +41,7 @@ rightkit-agent-daemon = { version = "0.3.0", path = "../rightkit-agent-daemon" }
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", features = ["async", "gzip", "untrusted"] }
 rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
 rightkit-bot-messaging = { version = "0.4.0", path = "../rightkit-bot-messaging" }
-rightkit-agent-engine-attention = { version = "0.2.6", path = "../rightkit-agent-engine-attention", features = ["server"] }
+rightkit-agent-engine-attention = { version = "0.3.0", path = "../rightkit-agent-engine-attention", features = ["server"] }
 rightkit-agent-engine-api-workflows = { version = "0.3.0", path = "../rightkit-agent-engine-api-workflows" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

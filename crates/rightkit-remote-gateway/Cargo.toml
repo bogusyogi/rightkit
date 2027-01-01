@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-remote-gateway"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail."
@@ -39,9 +39,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1" }
 rightkit-remote-gateway-tools = { version = "0.1.1", path = "../rightkit-remote-gateway-tools" }
 sysinfo = { version = "0.40" }
-rightkit-agent-engine-attention = { version = "0.2.7", path = "../rightkit-agent-engine-attention", default-features = false, optional = true }
+rightkit-agent-engine-attention = { version = "0.3.0", path = "../rightkit-agent-engine-attention", default-features = false, optional = true }
 rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract", optional = true }
-rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", default-features = false, optional = true }
+rightkit-agent-task-journal = { version = "0.3.0", path = "../rightkit-agent-task-journal", default-features = false, optional = true }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
 rightkit-owner-approvals = { version = "0.1.7", path = "../rightkit-owner-approvals" }
 rightkit-agent-gateway = { version = "0.5.0", default-features = false, path = "../rightkit-agent-gateway" }

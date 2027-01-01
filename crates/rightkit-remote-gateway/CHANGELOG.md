@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Requires the task journal and attention releases that no longer link a product's device link (`rightkit-agent-task-journal` 0.3.0, `rightkit-agent-engine-attention` 0.3.0). Not compiled.
+
 ## 0.4.2
 
 - A call whose Activity record cannot be written answers `audit_failed` instead of its result; uses rightkit-remote-gateway-tools 0.1.1 (bogusyogi/prana#654).

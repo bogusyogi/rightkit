@@ -1,4 +1,8 @@
 # Changelog
+## 0.2.3
+
+- Requires the task journal and attention releases that no longer link a product's device link (`rightkit-agent-task-journal` 0.3.0, `rightkit-agent-engine-attention` 0.3.0). Not compiled.
+
 ## 0.2.2
 
 - The signed access list has the same byte order whether or not the build turns on serde_json's `preserve_order`. Relays accept both orders.
