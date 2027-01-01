@@ -10,6 +10,7 @@ const PLANNER_INPUTS = new Set([
   "scripts/ci/ci-plan-command-coverage.test.mjs", "scripts/ci/ci-plan-selection.test.mjs",
 ]);
 const CI_HARNESS_PATTERNS = [
+  /^\.github\/workflows\/(crate-loop|lost-runner)\.yml$/, /^\.github\/scripts\/install-gate-release\.sh$/, /^scripts\/ci\/crate-loop\.mjs$/,
   /^\.github\/workflows\/ci(-closure)?\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/,
   /^scripts\/ci\/(gate|gate-preflight|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort|provision-zig)\.mjs$/,
   /^ci\/shards\.json$/,

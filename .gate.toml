@@ -109,7 +109,7 @@ reads = ["scripts/ci/chrome-update-stage.test.mjs", "scripts/ci/chrome-update.mj
 [[check]]
 id = "ci-gate-start"
 kind = "node"
-cmd = "node --test scripts/ci/ci-gate-start.test.mjs"
+cmd = "node --test scripts/ci/ci-gate-start.test.mjs scripts/ci/native-cache.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json"]
 
 # The tests of the CI scripts and of preflight itself that no step started (27 December 2026). They run a file at a time side by side, so a slow file holds up the whole check: split it.
