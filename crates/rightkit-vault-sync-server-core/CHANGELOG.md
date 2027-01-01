@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 (unreleased)
+
+- Needs `rightkit-vault-sync` 0.4.0.
+
 ## 0.2.2
 
 - `POST /v2/sync/batch`: the calls of one sync pass in one request. Each is admitted and answered by its own route.

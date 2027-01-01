@@ -21,9 +21,10 @@
 //! * [`bridge`]: the one table between the vault's revision ids and the sync log's revisions and operation ids.
 //! * [`client`]: [`SyncClient`], the offline queue, the sync pass and the snapshot a host persists.
 //!
-//! * `driver` (feature `driver`): the host an engine process runs between its vault and the sync worker.
+//! The vault is the host's. This crate reaches one only through [`header_sync::HeaderVault`], [`BrowserVault`] and
+//! [`recovery_wraps::RecoveryWrapForm`].
 //!
-//! Without `driver` the crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its
+//! The crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its
 //! own tick. It has not had an independent cryptographic review; see the README before storing anything real.
 
 pub mod account_device;
@@ -32,12 +33,9 @@ pub mod bridge;
 pub mod checkpoint;
 pub mod client;
 mod codec;
-#[cfg(feature = "driver")]
-pub mod driver;
 pub mod enroll;
 pub mod error;
 pub mod header;
-#[cfg(feature = "worker-auth")]
 pub mod header_sync;
 #[cfg(feature = "http")]
 pub mod http;
@@ -46,15 +44,15 @@ pub mod identity;
 /// Deterministic cross-target Known-Answer Test (KAT) vectors (native and `wasm32`).
 pub mod kat;
 pub mod keydist;
-#[cfg(feature = "mirror")]
-pub mod mirror;
+#[cfg(test)]
+#[path = "../tests/private/memory_vault.rs"]
+mod memory_vault;
 #[cfg(feature = "native-authority")]
 pub mod native_authority;
 pub mod ops;
 pub mod pairing;
 pub mod recovery;
 pub mod recovery_device;
-#[cfg(feature = "worker-auth")]
 pub mod recovery_wraps;
 pub mod roster;
 pub mod session;
@@ -63,13 +61,10 @@ pub mod state;
 pub mod sync_store;
 pub mod transport;
 pub mod wire;
-#[cfg(feature = "worker-auth")]
-pub mod worker_auth;
 
-#[cfg(feature = "worker-auth")]
-pub use account_device::sign_in_browser;
 pub use account_device::{
-    enroll_body, enroll_with_sign_in, header_body, sign_in_device_keys, SignInState,
+    enroll_body, enroll_with_sign_in, header_body, sign_in_browser, sign_in_device_keys,
+    BrowserVault, SignInState,
 };
 pub use bridge::{RevisionLink, RevisionMap};
 pub use checkpoint::SignedCheckpoint;

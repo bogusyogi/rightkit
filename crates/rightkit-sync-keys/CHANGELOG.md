@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 (unreleased)
+
+- Needs `rightkit-vault-sync` 0.4.0.
+
 ## 0.1.6 (2026-12-30)
 
 - Requires `rightkit-vault-sync` 0.3.0.
