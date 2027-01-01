@@ -104,7 +104,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Qualify each named package through `gate` before publish; never hand-format.
 - Publish a new crate name the moment it reaches the merger, as `0.0.1`, in any state: no green, no tests, no Gate pass, never wait for the crate to be ready; crates.io takes one new name per 10 minutes, updates go at once (OD-52, `docs/CI.md` "New names go out first").
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
-- Publish each named package locally with `right-release publish-local` after its own gate build passes; CI only when Adrian asks (`docs/CI.md` "Publishing"); a green `main` is never required.
+- Publish each named package locally with `right-publish crates|npm --commit <sha> <name>` from the repository root (`--check` first; `right-publish/README.md`) after its own gate build passes; CI only when Adrian asks (`docs/CI.md` "Publishing"); a green `main` is never required.
 
 ## Locked invariants
 - Keep shared source only under `rightkit/`.
