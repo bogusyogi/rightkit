@@ -17882,6 +17882,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-webhost-view"
+version = "0.0.1"
+dependencies = [
+ "block2",
+ "cookie",
+ "dirs",
+ "dispatch2",
+ "dpi",
+ "dunce",
+ "http",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "raw-window-handle",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+ "webview2-com 0.39.1",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-version",
+]
+
+[[package]]
 name = "rightkit-win-ui"
 version = "0.1.5"
 dependencies = [
