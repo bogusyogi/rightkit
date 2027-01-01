@@ -380,6 +380,7 @@ impl DeviceDescriptionBuilder {
 }
 
 /// Determines device direction from input/output capabilities.
+#[cfg(target_os = "macos")]
 pub(crate) fn direction_from_caps(has_input: bool, has_output: bool) -> DeviceDirection {
     match (has_input, has_output) {
         (true, true) => DeviceDirection::Duplex,
