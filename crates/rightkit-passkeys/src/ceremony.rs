@@ -448,7 +448,7 @@ pub fn der_signature_from_raw(raw: &[u8; 64]) -> Vec<u8> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use rightkit_password_vault::{MatchPolicy, PublicSuffixList};
+    use crate::matcher::{MatchPolicy, PublicSuffixList};
 
     use super::*;
     use crate::context::{Caller, ClientData};

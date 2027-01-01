@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-engine"
-version = "0.8.5"
+version = "0.8.6"
 edition = "2021"
 rust-version = "1.98.0"
 description = "What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent."
@@ -59,7 +59,7 @@ rightkit-vault-workload = { version = "0.3.0", path = "../rightkit-vault-workloa
 rightkit-password-vault = { version = "0.4.6", path = "../rightkit-password-vault", features = ["engine", "broker", "root-key"] }
 rightkit-vault-import = { version = "0.2.4", path = "../rightkit-vault-import" }
 rightkit-vault-health = { version = "0.2.1", path = "../rightkit-vault-health", features = ["pwned-http"] }
-rightkit-passkeys = { version = "0.2.7", path = "../rightkit-passkeys" }
+rightkit-passkeys = { version = "0.3.0", path = "../rightkit-passkeys" }
 # `agent_ssh` hosts the agent module and `session` locks the vault on sleep. Direction: engine -> agent; no cycle.
 rightkit-vault-agent = { version = "0.4.0", path = "../rightkit-vault-agent" }
 rightkit-power = { version = "0.2.0", path = "../rightkit-power" }

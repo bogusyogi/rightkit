@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use rightkit_password_vault::Refusal;
+use crate::matcher::Refusal;
 
 /// Why a ceremony or a record was refused. Stable names through [`PasskeyError::as_str`].
 #[derive(Debug, Clone, PartialEq, Eq)]

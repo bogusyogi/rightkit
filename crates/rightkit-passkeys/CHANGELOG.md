@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** `rightkit-password-vault` is no longer a dependency. The credential matcher moved here from that crate unchanged, as the public module `matcher` (every rule, refusal and test corpus). `AppId`, `MatchPolicy`, `PublicSuffixList`, `Refusal` and `WebOrigin` are still at the crate root but are now this crate's own types, so a vault that shares them re-exports them from here.
+
 ## 0.2.7
 
 - `refresh_backup_state`: a sign-in reports the credential's current backup state.

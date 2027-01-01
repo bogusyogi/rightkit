@@ -15932,7 +15932,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -15940,7 +15940,6 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "p256",
  "rightkit-daemon",
- "rightkit-password-vault",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -15951,7 +15950,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -15964,6 +15963,7 @@ dependencies = [
  "rightkit-db",
  "rightkit-fs",
  "rightkit-job-queue",
+ "rightkit-passkeys",
  "rightkit-password-vault",
  "serde",
  "serde_json",
@@ -17418,7 +17418,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -17504,7 +17504,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-import"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "aes 0.9.4",
  "argon2",
@@ -17563,7 +17563,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "base64ct",
  "ed25519-dalek",

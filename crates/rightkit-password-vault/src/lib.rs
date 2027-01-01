@@ -49,7 +49,6 @@ pub mod hotp;
 /// Deterministic cross-target Known-Answer Test (KAT) vectors (native and `wasm32`).
 pub mod kat;
 mod keys;
-mod matcher;
 pub mod names;
 mod origin;
 pub mod passphrase;
@@ -85,13 +84,13 @@ pub fn chooser_index_path(vault_path: &std::path::Path) -> std::path::PathBuf {
     name.push(".chooser");
     name.into()
 }
-pub use matcher::{
+pub use origin::{fills_on, Origin};
+pub use pin::generate_pin;
+pub use rightkit_passkeys::matcher::{
     corpus_check, decide_app, fills_on_web, validate_rp_id, AppCase, AppId, AppSpec, Decision,
     MatchPolicy, PublicSuffixList, Refusal, RpCase, RpId, Scheme, WebBinding, WebCase, WebOrigin,
     APP_CORPUS, MAX_ALIASES, RP_CORPUS, WEB_CORPUS,
 };
-pub use origin::{fills_on, Origin};
-pub use pin::generate_pin;
 #[cfg(feature = "root-key")]
 pub use secret::RootKey;
 pub use secret::SecretString;

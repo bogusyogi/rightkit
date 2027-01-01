@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
-use base64ct::{Base64UrlUnpadded, Encoding};
-use rightkit_password_vault::{
+use crate::matcher::{
     decide_app, validate_rp_id, AppId, MatchPolicy, PublicSuffixList, RpId, WebOrigin,
 };
+use base64ct::{Base64UrlUnpadded, Encoding};
 use sha2::{Digest, Sha256};
 
 use crate::error::PasskeyError;
