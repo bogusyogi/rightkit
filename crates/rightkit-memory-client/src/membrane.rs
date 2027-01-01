@@ -1994,7 +1994,7 @@ fn signature_check(path: &Path) -> Result<PathBuf, String> {
 /// orthic#27 P5). `binary` is canonical and has passed the owner check. It is trusted only when
 /// all of these hold:
 /// - it is the expected file in the selected install directory. Standalone discovery
-///   always derives that directory from the product root, never from the candidate;
+///   and verification use the same configured product root. A changed root fails closed;
 /// - that folder belongs to this user (or root) and no other user can write it, so the file
 ///   cannot be swapped between the check and the run;
 /// - the host's [`SignedManifest`] check accepts the envelope stored in the folder;
@@ -2071,7 +2071,7 @@ fn artifact_digest(binary: &Path, source: PayloadSource) -> Result<Option<String
             .to_owned()
     })?;
     let directory = match source {
-        PayloadSource::Standalone => LocatorRoots::installed().product_bin(),
+        PayloadSource::Standalone => crate::backend::native::locator_roots().product_bin(),
         _ => checks.shared_runtime_dir.clone(),
     };
     signed_manifest_digest(
