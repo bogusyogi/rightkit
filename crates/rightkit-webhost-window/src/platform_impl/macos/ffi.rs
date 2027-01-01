@@ -40,9 +40,7 @@ pub type UniCharCount = std::os::raw::c_ulong;
 pub type UniChar = u16;
 pub type OSStatus = i32;
 
-#[allow(non_upper_case_globals)]
 pub const kUCKeyActionDisplay: u16 = 3;
-#[allow(non_upper_case_globals)]
 pub const kUCKeyTranslateNoDeadKeysMask: OptionBits = 1;
 
 #[link(name = "Carbon", kind = "framework")]

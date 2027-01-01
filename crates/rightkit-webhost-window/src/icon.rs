@@ -87,11 +87,6 @@ pub(crate) struct RgbaIcon {
   pub(crate) height: u32,
 }
 
-/// For platforms which don't have window icons (e.g. web)
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NoIcon;
-
-#[allow(dead_code)] // These are not used on every platform
 mod constructors {
   use super::*;
 
@@ -132,14 +127,6 @@ mod constructors {
           height,
         })
       }
-    }
-  }
-
-  impl NoIcon {
-    pub fn from_rgba(rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, BadIcon> {
-      // Create the rgba icon anyway to validate the input
-      let _ = RgbaIcon::from_rgba(rgba, width, height)?;
-      Ok(NoIcon)
     }
   }
 }

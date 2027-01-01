@@ -540,13 +540,11 @@ impl WindowBuilder {
   /// ## Platform-specific:
   ///
   /// - **Windows**: It is recommended to always use the same theme used
-  ///   in [`EventLoopBuilderExtWindows::with_theme`] for this method also
-  ///   or use `None` so it automatically uses the theme used in [`EventLoopBuilderExtWindows::with_theme`]
-  ///   or falls back to the system preference, because [`EventLoopBuilderExtWindows::with_theme`] changes
+  ///   in `EventLoopBuilderExtWindows::with_theme` for this method also
+  ///   or use `None` so it automatically uses the theme used in `EventLoopBuilderExtWindows::with_theme`
+  ///   or falls back to the system preference, because `EventLoopBuilderExtWindows::with_theme` changes
   ///   the theme for some controls like context menus which is app-wide and can't be changed by this method.
   ///
-  /// [`EventLoopBuilderExtWindows::with_theme`]: crate::platform::windows::EventLoopBuilderExtWindows::with_theme
-  #[allow(rustdoc::broken_intra_doc_links)]
   #[inline]
   pub fn with_theme(mut self, theme: Option<Theme>) -> WindowBuilder {
     self.window.preferred_theme = theme;
@@ -1205,7 +1203,7 @@ impl Window {
   /// - **Linux / macOS**: Theme is app-wide and not specific to this window.
   /// - **iOS / Android:** Unsupported.
   #[inline]
-  pub fn set_theme(&self, #[allow(unused)] theme: Option<Theme>) {
+  pub fn set_theme(&self, theme: Option<Theme>) {
     #[cfg(any(
       windows,
       target_os = "linux",
@@ -1223,7 +1221,7 @@ impl Window {
   /// ## Platform-specific
   ///
   /// - **iOS / Android / Linux:** Unsupported.
-  pub fn set_content_protection(&self, #[allow(unused)] enabled: bool) {
+  pub fn set_content_protection(&self, enabled: bool) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     self.window.set_content_protection(enabled);
   }
@@ -1233,9 +1231,11 @@ impl Window {
   /// ## Platform-specific
   ///
   /// - **iOS / Android / Windows:** Unsupported.
-  pub fn set_visible_on_all_workspaces(&self, #[allow(unused)] visible: bool) {
+  pub fn set_visible_on_all_workspaces(&self, visible: bool) {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    self.window.set_visible_on_all_workspaces(visible)
+    self.window.set_visible_on_all_workspaces(visible);
+    #[cfg(target_os = "windows")]
+    let _ = visible;
   }
 
   /// Sets the window background color.
@@ -1427,8 +1427,7 @@ impl rwh_06::HasDisplayHandle for Window {
 
 /// Describes the appearance of the mouse cursor.
 #[non_exhaustive]
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-#[derive(Default)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default)]
 pub enum CursorIcon {
   /// The platform-dependent default cursor.
   #[default]
@@ -1488,7 +1487,6 @@ pub enum CursorIcon {
 
 /// Fullscreen modes.
 #[non_exhaustive]
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fullscreen {
   Exclusive(VideoMode),

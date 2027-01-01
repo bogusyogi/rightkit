@@ -5,8 +5,6 @@
 // Windows and macOS only; elsewhere this crate is empty. Keep these first: rustc keeps whatever stands above a false
 // crate-level cfg, and the crate docs (with their examples) must go with the code.
 #![cfg(any(target_os = "windows", target_os = "macos"))]
-// Upstream code is kept as written.
-#![allow(clippy::all)]
 
 //! Tao is a cross-platform application window creation and event loop management library.
 //!
@@ -140,24 +138,12 @@
 //! [`platform`]: platform
 //! [`raw_window_handle`]: ./window/struct.Window.html#method.raw_window_handle
 //! [`raw_display_handle`]: ./window/struct.Window.html#method.raw_display_handle
-#![allow(
-  clippy::match_str_case_mismatch,
-  clippy::upper_case_acronyms,
-  clippy::from_over_into,
-  clippy::option_map_unit_fn,
-  clippy::needless_lifetimes,
-  clippy::type_complexity,
-  clippy::identity_op,
-  clippy::wrong_self_convention,
-  clippy::non_send_fields_in_send_ty
-)]
 #![deny(rustdoc::broken_intra_doc_links)]
 
 use dpi::PixelUnit;
 #[cfg(feature = "rwh_06")]
 pub use rwh_06;
 
-#[allow(unused_imports)]
 #[macro_use]
 extern crate log;
 #[macro_use]

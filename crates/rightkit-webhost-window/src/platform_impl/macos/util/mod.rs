@@ -13,7 +13,7 @@ use objc2::{
   class,
   runtime::{AnyObject as Object, Bool, Sel},
 };
-use objc2_app_kit::{NSApp, NSEvent, NSView, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{NSEvent, NSView, NSWindow, NSWindowStyleMask};
 use objc2_core_graphics::{
   CGDisplayPixelsHigh, CGDisplayRelease, CGError, CGMainDisplayID,
   CGRestorePermanentDisplayConfiguration,
@@ -52,7 +52,6 @@ impl IdRef {
     IdRef(inner)
   }
 
-  #[allow(dead_code)]
   pub fn retain(inner: *mut Object) -> IdRef {
     if !inner.is_null() {
       let _: *mut Object = unsafe { msg_send![inner, retain] };
@@ -74,8 +73,7 @@ impl Drop for IdRef {
 
 impl Deref for IdRef {
   type Target = *mut Object;
-  #[allow(clippy::needless_lifetimes)]
-  fn deref<'a>(&'a self) -> &'a *mut Object {
+  fn deref(&self) -> &*mut Object {
     &self.0
   }
 }
@@ -114,13 +112,6 @@ pub unsafe fn create_input_context(view: &NSView) -> IdRef {
   let input_context: *mut Object = msg_send![class!(NSTextInputContext), alloc];
   let input_context: *mut Object = msg_send![input_context, initWithClient: view];
   IdRef::new(input_context)
-}
-
-#[allow(dead_code)]
-pub unsafe fn open_emoji_picker() {
-  // SAFETY: TODO
-  let mtm = unsafe { MainThreadMarker::new_unchecked() };
-  NSApp(mtm).orderFrontCharacterPalette(None);
 }
 
 pub extern "C-unwind" fn yes(_: &Object, _: Sel) -> Bool {

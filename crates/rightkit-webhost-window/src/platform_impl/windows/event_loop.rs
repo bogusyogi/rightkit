@@ -342,7 +342,6 @@ impl<T> EventLoopWindowTarget<T> {
 fn main_thread_id() -> u32 {
   static mut MAIN_THREAD_ID: u32 = 0;
   #[used]
-  #[allow(non_upper_case_globals)]
   #[link_section = ".CRT$XCU"]
   static INIT_MAIN_THREAD_ID: unsafe extern "C" fn() = {
     unsafe extern "C" fn initer() {
@@ -1265,13 +1264,12 @@ unsafe fn public_window_callback_inner<T: 'static>(
         w.mouse.last_position = Some(position);
       }
       if cursor_moved {
-        let modifiers = update_modifiers(window, userdata);
+        update_modifiers(window, userdata);
         userdata.send_event(Event::WindowEvent {
           window_id: RootWindowId(WindowId(window.0 as _)),
           event: CursorMoved {
             device_id: DEVICE_ID,
             position,
-            modifiers,
           },
         });
       }
@@ -1304,7 +1302,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
       let value = f32::from(util::GET_WHEEL_DELTA_WPARAM(wparam));
       let value = value / WHEEL_DELTA as f32;
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       let mut scroll_lines = DEFAULT_SCROLL_LINES_PER_WHEEL_DELTA;
 
@@ -1326,7 +1324,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           delta: LineDelta(0.0, value * scroll_lines as f32),
           phase: TouchPhase::Moved,
-          modifiers,
         },
       });
 
@@ -1339,7 +1336,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
       let value = f32::from(util::GET_WHEEL_DELTA_WPARAM(wparam));
       let value = value / WHEEL_DELTA as f32;
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       let mut scroll_characters = DEFAULT_SCROLL_CHARACTERS_PER_WHEEL_DELTA;
 
@@ -1356,7 +1353,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           delta: LineDelta(value * scroll_characters as f32, 0.0),
           phase: TouchPhase::Moved,
-          modifiers,
         },
       });
 
@@ -1374,7 +1370,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       capture_mouse(window, &mut userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1382,7 +1378,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Pressed,
           button: Left,
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));
@@ -1393,7 +1388,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       release_mouse(userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1401,7 +1396,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Released,
           button: Left,
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));
@@ -1412,7 +1406,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       capture_mouse(window, &mut userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1420,7 +1414,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Pressed,
           button: Right,
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));
@@ -1431,7 +1424,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       release_mouse(userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1439,7 +1432,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Released,
           button: Right,
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));
@@ -1450,7 +1442,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       capture_mouse(window, &mut userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1458,7 +1450,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Pressed,
           button: Middle,
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));
@@ -1469,7 +1460,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       release_mouse(userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1477,7 +1468,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Released,
           button: Middle,
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));
@@ -1489,7 +1479,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       capture_mouse(window, &mut userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1497,7 +1487,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Pressed,
           button: Other(xbutton),
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));
@@ -1509,7 +1498,7 @@ unsafe fn public_window_callback_inner<T: 'static>(
 
       release_mouse(userdata.window_state.lock());
 
-      let modifiers = update_modifiers(window, userdata);
+      update_modifiers(window, userdata);
 
       userdata.send_event(Event::WindowEvent {
         window_id: RootWindowId(WindowId(window.0 as _)),
@@ -1517,7 +1506,6 @@ unsafe fn public_window_callback_inner<T: 'static>(
           device_id: DEVICE_ID,
           state: Released,
           button: Other(xbutton),
-          modifiers,
         },
       });
       result = ProcResult::Value(LRESULT(0));

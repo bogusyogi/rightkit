@@ -16,7 +16,7 @@ use windows_core::Owned;
 use crate::{dpi::PhysicalSize, icon::*, platform_impl::platform::util};
 
 impl Pixel {
-  fn to_bgra(&mut self) {
+  fn convert_to_bgra(&mut self) {
     mem::swap(&mut self.r, &mut self.b);
   }
 }
@@ -37,7 +37,7 @@ impl RgbaIcon {
         let (x, y) = (i % width, i / width);
         and_mask[y * mask_stride + x / 8] |= 0x80 >> (x % 8);
       }
-      pixel.to_bgra();
+      pixel.convert_to_bgra();
     }
     let handle = unsafe {
       CreateIcon(

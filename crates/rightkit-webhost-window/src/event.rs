@@ -425,8 +425,6 @@ pub enum WindowEvent<'a> {
     /// limited by the display area and it may have been transformed by the OS to implement effects such as cursor
     /// acceleration, it should not be used to implement non-cursor-like interactions such as 3D camera control.
     position: PhysicalPosition<f64>,
-    #[deprecated = "Deprecated in favor of WindowEvent::ModifiersChanged"]
-    modifiers: ModifiersState,
   },
 
   /// The cursor has entered the window.
@@ -440,8 +438,6 @@ pub enum WindowEvent<'a> {
     device_id: DeviceId,
     delta: MouseScrollDelta,
     phase: TouchPhase,
-    #[deprecated = "Deprecated in favor of WindowEvent::ModifiersChanged"]
-    modifiers: ModifiersState,
   },
 
   /// An mouse button press has been received.
@@ -449,8 +445,6 @@ pub enum WindowEvent<'a> {
     device_id: DeviceId,
     state: ElementState,
     button: MouseButton,
-    #[deprecated = "Deprecated in favor of WindowEvent::ModifiersChanged"]
-    modifiers: ModifiersState,
   },
 
   /// Touchpad pressure event.
@@ -538,15 +532,12 @@ impl Clone for WindowEvent<'static> {
       },
 
       ModifiersChanged(modifiers) => ModifiersChanged(*modifiers),
-      #[allow(deprecated)]
       CursorMoved {
         device_id,
         position,
-        modifiers,
       } => CursorMoved {
         device_id: *device_id,
         position: *position,
-        modifiers: *modifiers,
       },
       CursorEntered { device_id } => CursorEntered {
         device_id: *device_id,
@@ -554,29 +545,23 @@ impl Clone for WindowEvent<'static> {
       CursorLeft { device_id } => CursorLeft {
         device_id: *device_id,
       },
-      #[allow(deprecated)]
       MouseWheel {
         device_id,
         delta,
         phase,
-        modifiers,
       } => MouseWheel {
         device_id: *device_id,
         delta: *delta,
         phase: *phase,
-        modifiers: *modifiers,
       },
-      #[allow(deprecated)]
       MouseInput {
         device_id,
         state,
         button,
-        modifiers,
       } => MouseInput {
         device_id: *device_id,
         state: *state,
         button: *button,
-        modifiers: *modifiers,
       },
       TouchpadPressure {
         device_id,
@@ -633,41 +618,32 @@ impl<'a> WindowEvent<'a> {
         is_synthetic,
       }),
       ModifiersChanged(modifiers) => Some(ModifiersChanged(modifiers)),
-      #[allow(deprecated)]
       CursorMoved {
         device_id,
         position,
-        modifiers,
       } => Some(CursorMoved {
         device_id,
         position,
-        modifiers,
       }),
       CursorEntered { device_id } => Some(CursorEntered { device_id }),
       CursorLeft { device_id } => Some(CursorLeft { device_id }),
-      #[allow(deprecated)]
       MouseWheel {
         device_id,
         delta,
         phase,
-        modifiers,
       } => Some(MouseWheel {
         device_id,
         delta,
         phase,
-        modifiers,
       }),
-      #[allow(deprecated)]
       MouseInput {
         device_id,
         state,
         button,
-        modifiers,
       } => Some(MouseInput {
         device_id,
         state,
         button,
-        modifiers,
       }),
       TouchpadPressure {
         device_id,

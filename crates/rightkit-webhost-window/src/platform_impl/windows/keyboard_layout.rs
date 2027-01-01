@@ -238,7 +238,7 @@ impl LayoutCache {
   /// Checks whether the current layout is already known and
   /// prepares the layout if it isn't known.
   /// The current layout is then returned.
-  pub fn get_current_layout<'a>(&'a mut self) -> (HKL, &'a Layout) {
+  pub fn get_current_layout(&mut self) -> (HKL, &Layout) {
     let locale_id = unsafe { GetKeyboardLayout(0) };
     match self.layouts.entry(locale_id.0 as _) {
       Entry::Occupied(entry) => (locale_id, entry.into_mut()),

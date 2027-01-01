@@ -116,7 +116,6 @@ fn get_logical_key_char(ns_event: &NSEvent, modifierless_chars: &str) -> Key<'st
   Key::Character(insert_or_get_key_str(string))
 }
 
-#[allow(clippy::unnecessary_unwrap)]
 pub fn create_key_event(
   ns_event: &NSEvent,
   is_press: bool,
@@ -160,14 +159,15 @@ pub fn create_key_event(
     let modifiers = NSEvent::modifierFlags(ns_event);
     let has_alt = modifiers.contains(NSEventModifierFlags::Option);
     let has_ctrl = modifiers.contains(NSEventModifierFlags::Control);
-    if has_alt || has_ctrl || text_with_all_modifiers.is_none() || !is_press {
-      let modifierless_chars = match key_without_modifiers.clone() {
-        Key::Character(ch) => ch,
-        _ => "",
-      };
-      logical_key = get_logical_key_char(ns_event, modifierless_chars);
-    } else {
-      logical_key = Key::Character(text_with_all_modifiers.unwrap());
+    match text_with_all_modifiers {
+      Some(text) if !has_alt && !has_ctrl && is_press => logical_key = Key::Character(text),
+      _ => {
+        let modifierless_chars = match key_without_modifiers.clone() {
+          Key::Character(ch) => ch,
+          _ => "",
+        };
+        logical_key = get_logical_key_char(ns_event, modifierless_chars);
+      }
     }
   }
   let text = if in_ime || !is_press {

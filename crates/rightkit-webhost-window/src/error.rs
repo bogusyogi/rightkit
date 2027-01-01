@@ -33,20 +33,18 @@ pub struct OsError {
 
 impl NotSupportedError {
   #[inline]
-  #[allow(dead_code)]
+  #[cfg(target_os = "macos")]
   pub(crate) fn new() -> NotSupportedError {
     NotSupportedError { _marker: () }
   }
 }
 
 impl OsError {
-  #[allow(dead_code)]
   pub(crate) fn new(line: u32, file: &'static str, error: platform_impl::OsError) -> OsError {
     OsError { line, file, error }
   }
 }
 
-#[allow(unused_macros)]
 macro_rules! os_error {
   ($error:expr) => {{
     crate::error::OsError::new(line!(), file!(), $error)

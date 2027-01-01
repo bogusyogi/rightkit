@@ -7,87 +7,10 @@ use std::mem::{self, size_of};
 use windows::Win32::{
   Devices::HumanInterfaceDevice::*,
   Foundation::{HANDLE, HWND},
-  UI::{
-    Input::{self as win32i, *},
-    WindowsAndMessaging::*,
-  },
+  UI::{Input::*, WindowsAndMessaging::*},
 };
 
 use crate::{event::ElementState, event_loop::DeviceEventFilter, platform_impl::platform::util};
-
-#[allow(dead_code)]
-pub fn get_raw_input_device_list() -> Option<Vec<RAWINPUTDEVICELIST>> {
-  let list_size = size_of::<RAWINPUTDEVICELIST>() as u32;
-
-  let mut num_devices = 0;
-  let status = unsafe { GetRawInputDeviceList(None, &mut num_devices, list_size) };
-
-  if status == u32::MAX {
-    return None;
-  }
-
-  let mut buffer = Vec::with_capacity(num_devices as _);
-
-  let num_stored =
-    unsafe { GetRawInputDeviceList(Some(buffer.as_ptr() as _), &mut num_devices, list_size) };
-
-  if num_stored == u32::MAX {
-    return None;
-  }
-
-  debug_assert_eq!(num_devices, num_stored);
-
-  unsafe { buffer.set_len(num_devices as _) };
-
-  Some(buffer)
-}
-
-#[non_exhaustive]
-#[allow(dead_code)]
-pub enum RawDeviceInfo {
-  Mouse(RID_DEVICE_INFO_MOUSE),
-  Keyboard(RID_DEVICE_INFO_KEYBOARD),
-  Hid(RID_DEVICE_INFO_HID),
-}
-
-impl From<RID_DEVICE_INFO> for RawDeviceInfo {
-  fn from(info: RID_DEVICE_INFO) -> Self {
-    unsafe {
-      match info.dwType {
-        win32i::RIM_TYPEMOUSE => RawDeviceInfo::Mouse(info.Anonymous.mouse),
-        win32i::RIM_TYPEKEYBOARD => RawDeviceInfo::Keyboard(info.Anonymous.keyboard),
-        win32i::RIM_TYPEHID => RawDeviceInfo::Hid(info.Anonymous.hid),
-        _ => unreachable!(),
-      }
-    }
-  }
-}
-
-#[allow(dead_code)]
-pub fn get_raw_input_device_info(handle: HANDLE) -> Option<RawDeviceInfo> {
-  let mut info: RID_DEVICE_INFO = unsafe { mem::zeroed() };
-  let info_size = size_of::<RID_DEVICE_INFO>() as u32;
-
-  info.cbSize = info_size;
-
-  let mut minimum_size = 0;
-  let status = unsafe {
-    GetRawInputDeviceInfoW(
-      Some(handle),
-      RIDI_DEVICEINFO,
-      Some(&mut info as *mut _ as _),
-      &mut minimum_size,
-    )
-  };
-
-  if status == u32::MAX || status == 0 {
-    return None;
-  }
-
-  debug_assert_eq!(info_size, status);
-
-  Some(info.into())
-}
 
 pub fn get_raw_input_device_name(handle: HANDLE) -> Option<String> {
   let mut minimum_size = 0;

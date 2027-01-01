@@ -625,7 +625,6 @@ define_class!(
           device_id: DEVICE_ID,
           delta,
           phase,
-          modifiers: event_mods(event),
         },
       };
 
@@ -905,18 +904,17 @@ impl TaoView {
 
 // As defined in: https://www.unicode.org/Public/MAPPINGS/VENDORS/APPLE/CORPCHAR.TXT
 fn is_corporate_character(c: char) -> bool {
-  #[allow(clippy::match_like_matches_macro)]
-  match c {
+  matches!(
+    c,
     '\u{F700}'..='\u{F747}'
-    | '\u{F802}'..='\u{F84F}'
-    | '\u{F850}'
-    | '\u{F85C}'
-    | '\u{F85D}'
-    | '\u{F85F}'
-    | '\u{F860}'..='\u{F86B}'
-    | '\u{F870}'..='\u{F8FF}' => true,
-    _ => false,
-  }
+      | '\u{F802}'..='\u{F84F}'
+      | '\u{F850}'
+      | '\u{F85C}'
+      | '\u{F85D}'
+      | '\u{F85F}'
+      | '\u{F860}'..='\u{F86B}'
+      | '\u{F870}'..='\u{F8FF}'
+  )
 }
 
 // // Retrieves a layout-independent keycode given an event.
@@ -976,7 +974,6 @@ fn mouse_click(this: &TaoView, event: &NSEvent, button: MouseButton, button_stat
       device_id: DEVICE_ID,
       state: button_state,
       button,
-      modifiers: event_mods(event),
     },
   };
 
@@ -1013,7 +1010,6 @@ fn mouse_motion(this: &TaoView, event: &NSEvent) {
     event: WindowEvent::CursorMoved {
       device_id: DEVICE_ID,
       position: logical_position.to_physical(state.get_scale_factor()),
-      modifiers: event_mods(event),
     },
   };
 

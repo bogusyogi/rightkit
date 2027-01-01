@@ -2,7 +2,7 @@
 // Copyright 2021-2023 Tauri Programme within The Commons Conservancy
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(non_snake_case, unused_unsafe)]
+#![allow(non_snake_case)]
 
 use std::sync::Once;
 

@@ -140,7 +140,7 @@ impl Handler {
     self.pending_events.lock().unwrap()
   }
 
-  fn redraw<'a>(&'a self) -> MutexGuard<'a, Vec<WindowId>> {
+  fn redraw(&self) -> MutexGuard<'_, Vec<WindowId>> {
     self.pending_redraw.lock().unwrap()
   }
 
