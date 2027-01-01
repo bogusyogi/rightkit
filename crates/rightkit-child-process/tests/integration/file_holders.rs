@@ -1,5 +1,4 @@
 //! Who holds a file, and ending only the holder that is meant.
-#![cfg(windows)]
 
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
