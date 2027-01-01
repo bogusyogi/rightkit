@@ -14,8 +14,8 @@ import { parseYaml } from "./workflow-yaml.mjs";
 
 const GATE_ON_RUNNER_STEP_NAME = "Install the published RustRight gate and name its home";
 
-const GATE_RELEASE_VERSION = "0.6.45";
-const GATE_RELEASE_COMMIT = "ff5401043fcacee0b5b898db087531a71f8eb11b";
+const GATE_RELEASE_VERSION = "0.6.46";
+const GATE_RELEASE_COMMIT = "cfd3ef9950da620c30eb4f90e506aaf897c67b54";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_TEXT = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
 // ci.yml plus the two closure jobs of ci-closure.yml, as ci-plan reads them: every rule below holds for both.
@@ -558,7 +558,7 @@ test("#2341 isolates the measured Mac server checks without evicting the success
   assertGateStartFits({ workflow: CI, key: "macos", plan: current });
 });
 
-test("ci gate jobs install the published v0.6.45 release and bind cache identity to its exact commit", () => {
+test("ci gate jobs install the published v0.6.46 release and bind cache identity to its exact commit", () => {
   for (const job of ["shards-windows", "shards-macos"]) {
     const steps = CI.jobs[job].steps;
     const install = steps.find((step) => step.name === GATE_ON_RUNNER_STEP_NAME);
