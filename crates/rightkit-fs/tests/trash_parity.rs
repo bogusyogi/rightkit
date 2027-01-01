@@ -154,7 +154,10 @@ fn observe(shape: Shape, delete: &dyn Fn(&Path)) -> Option<Observed> {
         _ => true,
     };
     let (in_trash, content) = witness(&dir, &path);
-    assert_eq!(content, before, "{shape:?}: the trash does not hold what was there");
+    assert_eq!(
+        content, before,
+        "{shape:?}: the trash does not hold what was there"
+    );
     Some(Observed {
         left_its_folder,
         link_target_kept,
