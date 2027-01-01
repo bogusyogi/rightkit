@@ -11,8 +11,6 @@ use objc2_web_kit::{
   WKNavigationResponse, WKNavigationResponsePolicy,
 };
 
-#[cfg(target_os = "ios")]
-use crate::wkwebview::ios::WKWebView::WKWebView;
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
 
@@ -105,13 +103,11 @@ define_class!(
 );
 
 impl WryNavigationDelegate {
-  #[allow(clippy::too_many_arguments)]
   pub fn new(
     webview: Retained<WryWebView>,
     pending_scripts: Arc<Mutex<Option<Vec<String>>>>,
-    has_download_handler: bool,
+    (has_download_handler, download_delegate): (bool, Option<Retained<WryDownloadDelegate>>),
     navigation_handler: Option<Box<dyn Fn(String) -> bool>>,
-    download_delegate: Option<Retained<WryDownloadDelegate>>,
     on_page_load_handler: Option<Box<dyn Fn(PageLoadEvent, String)>>,
     on_web_content_process_terminate_handler: Option<Box<dyn Fn()>>,
     mtm: MainThreadMarker,

@@ -5,21 +5,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[non_exhaustive]
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
-  #[cfg(gtk)]
-  #[error(transparent)]
-  GlibError(#[from] gtk::glib::Error),
-  #[cfg(gtk)]
-  #[error(transparent)]
-  GlibBoolError(#[from] gtk::glib::BoolError),
-  #[cfg(gtk)]
-  #[error("Fail to fetch security manager")]
-  MissingManager,
-  #[cfg(gtk)]
-  #[error("Couldn't find X11 Display")]
-  X11DisplayNotFound,
-  #[cfg(all(gtk, feature = "x11"))]
-  #[error(transparent)]
-  XlibError(#[from] x11_dl::error::OpenError),
   #[error("Failed to initialize the script")]
   InitScriptError,
   #[error("Bad RPC request: {0} ((1))")]
@@ -28,9 +13,6 @@ pub enum Error {
   NulError(#[from] std::ffi::NulError),
   #[error(transparent)]
   ReceiverError(#[from] std::sync::mpsc::RecvError),
-  #[cfg(target_os = "android")]
-  #[error(transparent)]
-  ReceiverTimeoutError(#[from] crossbeam_channel::RecvTimeoutError),
   #[error(transparent)]
   SenderError(#[from] std::sync::mpsc::SendError<String>),
   #[error("Failed to send the message")]
@@ -44,9 +26,6 @@ pub enum Error {
   HttpError(#[from] http::Error),
   #[error("Infallible error, something went really wrong: {0}")]
   Infallible(#[from] std::convert::Infallible),
-  #[cfg(target_os = "android")]
-  #[error(transparent)]
-  JniError(#[from] jni::errors::Error),
   #[error("Failed to create proxy endpoint")]
   ProxyEndpointCreationFailed,
   #[error(transparent)]
@@ -55,9 +34,6 @@ pub enum Error {
   UnsupportedWindowHandle,
   #[error(transparent)]
   Utf8Error(#[from] std::str::Utf8Error),
-  #[cfg(target_os = "android")]
-  #[error(transparent)]
-  CrossBeamRecvError(#[from] crossbeam_channel::RecvError),
   #[error("not on the main thread")]
   NotMainThread,
   #[deprecated = "wry no longer returns this error"]
@@ -72,15 +48,9 @@ pub enum Error {
   #[error("Duplicate custom protocol '{0}' registered on the same web context on Linux")]
   ContextDuplicateCustomProtocol(String),
   #[error(transparent)]
-  #[cfg(any(target_os = "macos", target_os = "ios"))]
+  #[cfg(target_os = "macos")]
   UrlParse(#[from] url::ParseError),
-  #[cfg(any(target_os = "macos", target_os = "ios"))]
+  #[cfg(target_os = "macos")]
   #[error("data store is currently opened")]
   DataStoreInUse,
-  #[cfg(target_os = "android")]
-  #[error("Activity not found")]
-  ActivityNotFound,
-  #[cfg(target_os = "android")]
-  #[error("Invalid custom protocol host: {0}")]
-  InvalidCustomProtocolHost(String),
 }

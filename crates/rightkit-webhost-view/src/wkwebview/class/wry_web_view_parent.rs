@@ -10,8 +10,6 @@ use objc2_app_kit::{NSApplication, NSEvent, NSView, NSWindow, NSWindowButton};
 use objc2_foundation::MainThreadMarker;
 #[cfg(target_os = "macos")]
 use objc2_foundation::NSRect;
-#[cfg(target_os = "ios")]
-use objc2_ui_kit::UIView as NSView;
 
 pub struct WryWebViewParentIvars {
   #[cfg(target_os = "macos")]
@@ -46,7 +44,6 @@ define_class!(
 );
 
 impl WryWebViewParent {
-  #[allow(dead_code)]
   pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
     let delegate = WryWebViewParent::alloc(mtm).set_ivars(WryWebViewParentIvars {
       #[cfg(target_os = "macos")]

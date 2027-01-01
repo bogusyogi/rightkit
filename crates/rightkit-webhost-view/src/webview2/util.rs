@@ -69,17 +69,15 @@ pub fn dpi_to_scale_factor(dpi: u32) -> f64 {
   dpi as f64 / BASE_DPI as f64
 }
 
-#[allow(non_snake_case)]
 pub unsafe fn hwnd_dpi(hwnd: HWND) -> u32 {
   unsafe {
-    if let Some(GetDpiForWindow) = *GET_DPI_FOR_WINDOW {
+    if let Some(get_dpi_for_window) = *GET_DPI_FOR_WINDOW {
       // We are on Windows 10 Anniversary Update (1607) or later.
-      match GetDpiForWindow(hwnd) {
+      match get_dpi_for_window(hwnd) {
         0 => BASE_DPI, // 0 is returned if hwnd is invalid
-        #[allow(clippy::unnecessary_cast)]
-        dpi => dpi as u32,
+        dpi => dpi,
       }
-    } else if let Some(GetDpiForMonitor) = *GET_DPI_FOR_MONITOR {
+    } else if let Some(get_dpi_for_monitor) = *GET_DPI_FOR_MONITOR {
       // We are on Windows 8.1 or later.
       let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
       if monitor.is_invalid() {
@@ -88,9 +86,8 @@ pub unsafe fn hwnd_dpi(hwnd: HWND) -> u32 {
 
       let mut dpi_x = 0;
       let mut dpi_y = 0;
-      #[allow(clippy::unnecessary_cast)]
-      if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == S_OK {
-        dpi_x as u32
+      if get_dpi_for_monitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == S_OK {
+        dpi_x
       } else {
         BASE_DPI
       }

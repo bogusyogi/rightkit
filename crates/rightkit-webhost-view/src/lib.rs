@@ -2,391 +2,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
-//! <p align="center"><img height="100" src="https://raw.githubusercontent.com/tauri-apps/wry/refs/heads/dev/.github/splash.png" alt="WRY Webview Rendering library" /></p>
+//! RightKit's own copy of the `wry` 0.58.3 web view, for Windows (WebView2) and macOS (WKWebView).
 //!
-//! [![](https://img.shields.io/crates/v/wry?style=flat-square)](https://crates.io/crates/wry) [![](https://img.shields.io/docsrs/wry?style=flat-square)](https://docs.rs/wry/)
-//! [![License](https://img.shields.io/badge/License-MIT%20or%20Apache%202-green.svg)](https://opencollective.com/tauri)
-//! [![Chat Server](https://img.shields.io/badge/chat-discord-7289da.svg)](https://discord.gg/SpmNs4S)
-//! [![website](https://img.shields.io/badge/website-tauri.app-purple.svg)](https://tauri.app)
-//! [![https://good-labs.github.io/greater-good-affirmation/assets/images/badge.svg](https://good-labs.github.io/greater-good-affirmation/assets/images/badge.svg)](https://good-labs.github.io/greater-good-affirmation)
-//! [![support](https://img.shields.io/badge/sponsor-Open%20Collective-blue.svg)](https://opencollective.com/tauri)
+//! Early, in development. The public API is that of `wry` for these two systems. On every other
+//! target the crate is empty. `UPSTREAM.md` records the source, the licence and each change.
 //!
-//! Wry is a cross-platform WebView rendering library.
-//!
-//! The webview requires a running event loop and a window type that implements [`HasWindowHandle`],
-//! or a gtk container widget if you need to support X11 and Wayland.
-//! You can use a windowing library like [`tao`] or [`winit`].
-//!
-//! ## Examples
-//!
-//! This example leverages the [`HasWindowHandle`] and supports Windows, macOS, iOS, Android and Linux (X11 Only).
-//! See the following example using [`winit`]:
-//!
-//! ```no_run
-//! # use wry::{WebViewBuilder, raw_window_handle};
-//! # use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::{ActiveEventLoop, EventLoop}, window::{Window, WindowId}};
-//! #[derive(Default)]
-//! struct App {
-//!   window: Option<Window>,
-//!   webview: Option<wry::WebView>,
-//! }
-//!
-//! impl ApplicationHandler for App {
-//!   fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-//!     let window = event_loop.create_window(Window::default_attributes()).unwrap();
-//!     let webview = WebViewBuilder::new()
-//!       .with_url("https://tauri.app")
-//!       .build(&window)
-//!       .unwrap();
-//!
-//!     self.window = Some(window);
-//!     self.webview = Some(webview);
-//!   }
-//!
-//!   fn window_event(&mut self, _event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {}
-//! }
-//!
-//! let event_loop = EventLoop::new().unwrap();
-//! let mut app = App::default();
-//! event_loop.run_app(&mut app).unwrap();
-//! ```
-//!
-//! If you also want to support Wayland too, then we recommend you use [`WebViewBuilderExtUnix::build_gtk`] on Linux.
-//! See the following example using [`tao`]:
-//!
-//! ```no_run
-//! # use wry::WebViewBuilder;
-//! # use tao::{window::WindowBuilder, event_loop::EventLoop};
-//! # #[cfg(target_os = "linux")]
-//! # use tao::platform::unix::WindowExtUnix;
-//! # #[cfg(target_os = "linux")]
-//! # use wry::WebViewBuilderExtUnix;
-//! let event_loop = EventLoop::new();
-//! let window = WindowBuilder::new().build(&event_loop).unwrap();
-//!
-//! let builder = WebViewBuilder::new().with_url("https://tauri.app");
-//!
-//! #[cfg(not(target_os = "linux"))]
-//! let webview = builder.build(&window).unwrap();
-//! #[cfg(target_os = "linux")]
-//! let webview = builder.build_gtk(window.gtk_window()).unwrap();
-//! ```
-//!
-//! ## Child webviews
-//!
-//! You can use [`WebViewBuilder::build_as_child`] to create the webview as a child inside another window. This is supported on
-//! macOS, Windows and Linux (X11 Only).
-//!
-//! ```no_run
-//! # use wry::{WebViewBuilder, raw_window_handle, Rect, dpi::*};
-//! # use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::{ActiveEventLoop, EventLoop}, window::{Window, WindowId}};
-//! #[derive(Default)]
-//! struct App {
-//!   window: Option<Window>,
-//!   webview: Option<wry::WebView>,
-//! }
-//!
-//! impl ApplicationHandler for App {
-//!   fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-//!     let window = event_loop.create_window(Window::default_attributes()).unwrap();
-//!     let webview = WebViewBuilder::new()
-//!       .with_url("https://tauri.app")
-//!       .with_bounds(Rect {
-//!         position: LogicalPosition::new(100, 100).into(),
-//!         size: LogicalSize::new(200, 200).into(),
-//!       })
-//!       .build_as_child(&window)
-//!       .unwrap();
-//!
-//!     self.window = Some(window);
-//!     self.webview = Some(webview);
-//!   }
-//!
-//!   fn window_event(&mut self, _event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {}
-//! }
-//!
-//! let event_loop = EventLoop::new().unwrap();
-//! let mut app = App::default();
-//! event_loop.run_app(&mut app).unwrap();
-//! ```
-//!
-//! If you want to support X11 and Wayland at the same time, we recommend using
-//! [`WebViewExtUnix::new_gtk`] or [`WebViewBuilderExtUnix::build_gtk`] with [`gtk::Fixed`].
-//!
-//! ```no_run
-//! # use wry::{WebViewBuilder, raw_window_handle, Rect, dpi::*};
-//! # use tao::{window::WindowBuilder, event_loop::EventLoop};
-//! # #[cfg(target_os = "linux")]
-//! # use wry::WebViewBuilderExtUnix;
-//! # #[cfg(target_os = "linux")]
-//! # use tao::platform::unix::WindowExtUnix;
-//! let event_loop = EventLoop::new();
-//! let window = WindowBuilder::new().build(&event_loop).unwrap();
-//!
-//! let builder = WebViewBuilder::new()
-//!   .with_url("https://tauri.app")
-//!   .with_bounds(Rect {
-//!     position: LogicalPosition::new(100, 100).into(),
-//!     size: LogicalSize::new(200, 200).into(),
-//!   });
-//!
-//! #[cfg(not(target_os = "linux"))]
-//! let webview = builder.build_as_child(&window).unwrap();
-//! #[cfg(target_os = "linux")]
-//! let webview = {
-//!   # use gtk::prelude::*;
-//!   let vbox = window.default_vbox().unwrap(); // tao adds a gtk::Box by default
-//!   let fixed = gtk::Fixed::new();
-//!   fixed.show_all();
-//!   vbox.pack_start(&fixed, true, true, 0);
-//!   builder.build_gtk(&fixed).unwrap()
-//! };
-//! ```
-//!
-//! ## Platform Considerations
-//!
-//! Here is the underlying web engine each platform uses, and some dependencies you might need to install.
-//!
-//! ### Linux
-//!
-//! [WebKitGTK](https://webkitgtk.org/) is used to provide webviews on Linux which requires GTK,
-//! so if the windowing library doesn't support GTK (as in [`winit`])
-//! you'll need to call [`gtk::init`] before creating the webview and then call [`gtk::main_iteration_do`] alongside
-//! your windowing library event loop.
-//!
-//! ```no_run
-//! # use wry::{WebView, WebViewBuilder};
-//! # use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::{ActiveEventLoop, EventLoop}, window::{Window, WindowId}};
-//! #[derive(Default)]
-//! struct App {
-//!   webview_window: Option<(Window, WebView)>,
-//! }
-//!
-//! impl ApplicationHandler for App {
-//!   fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-//!     let window = event_loop.create_window(Window::default_attributes()).unwrap();
-//!     let webview = WebViewBuilder::new()
-//!       .with_url("https://tauri.app")
-//!       .build(&window)
-//!       .unwrap();
-//!
-//!     self.webview_window = Some((window, webview));
-//!   }
-//!
-//!   fn window_event(&mut self, _event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {}
-//!
-//!   // Advance GTK event loop <!----- IMPORTANT
-//!   fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-//!     #[cfg(target_os = "linux")]
-//!     while gtk::events_pending() {
-//!       gtk::main_iteration_do(false);
-//!     }
-//!   }
-//! }
-//!
-//! let event_loop = EventLoop::new().unwrap();
-//! let mut app = App::default();
-//! event_loop.run_app(&mut app).unwrap();
-//! ```
-//!
-//! #### Linux Dependencies
-//!
-//! ##### Arch Linux / Manjaro:
-//!
-//! ```bash
-//! sudo pacman -S webkit2gtk-4.1
-//! ```
-//!
-//! ##### Debian / Ubuntu:
-//!
-//! ```bash
-//! sudo apt install libwebkit2gtk-4.1-dev
-//! ```
-//!
-//! ##### Fedora
-//!
-//! ```bash
-//! sudo dnf install gtk3-devel webkit2gtk4.1-devel
-//! ```
-//!
-//! ##### Nix & NixOS
-//!
-//! ```nix
-//! # shell.nix
-//!
-//! let
-//!    # Unstable Channel | Rolling Release
-//!    pkgs = import (fetchTarball("channel:nixpkgs-unstable")) { };
-//!    packages = with pkgs; [
-//!      pkg-config
-//!      webkitgtk_4_1
-//!    ];
-//!  in
-//!  pkgs.mkShell {
-//!    buildInputs = packages;
-//!  }
-//! ```
-//!
-//! ```sh
-//! nix-shell shell.nix
-//! ```
-//!
-//! ##### GUIX
-//!
-//! ```scheme
-//! ;; manifest.scm
-//!
-//! (specifications->manifest
-//!   '("pkg-config"                ; Helper tool used when compiling
-//!     "webkitgtk"                 ; Web content engine fot GTK+
-//!  ))
-//! ```
-//!
-//! ```bash
-//! guix shell -m manifest.scm
-//! ```
-//!
-//! ### macOS
-//!
-//! WebKit is native on macOS so everything should be fine.
-//!
-//! If you are cross-compiling for macOS using [osxcross](https://github.com/tpoechtrager/osxcross) and encounter a runtime panic like `Class with name WKWebViewConfiguration could not be found` it's possible that `WebKit.framework` has not been linked correctly, to fix this set the `RUSTFLAGS` environment variable:
-//!
-//! ```bash
-//! RUSTFLAGS="-l framework=WebKit" cargo build --target=x86_64-apple-darwin --release
-//! ```
-//!
-//! ### Windows
-//!
-//! WebView2 provided by Microsoft Edge Chromium is used. So wry supports Windows 7, 8, 10 and 11.
-//!
-//! ### Android
-//!
-//! In order for `wry` to be able to create webviews on Android, there are a few requirements that your application needs to uphold:
-//!
-//! 1. You need to set a few environment variables that will be used to generate the necessary kotlin
-//!    files that you need to include in your Android application for wry to function properly.
-//!    - `WRY_ANDROID_PACKAGE`: which is the reversed domain name of your android project and the app name in snake_case, for example, `com.wry.example.wry_app`
-//!    - `WRY_ANDROID_LIBRARY`: for example, if your cargo project has a lib name `wry_app`, it will generate `libwry_app.so` so you set this env var to `wry_app`
-//!    - `WRY_ANDROID_KOTLIN_FILES_OUT_DIR`: for example, `path/to/app/src/main/kotlin/com/wry/example`
-//! 2. Your main Android Activity needs to inherit `AppCompatActivity`, preferably it should use the generated `WryActivity` or inherit it.
-//! 3. Your Rust app needs to call `wry::android_setup` function to setup the necessary logic to be able to create webviews later on.
-//! 4. Your Rust app needs to call `wry::android_binding!` macro to setup the JNI functions that will be called by `WryActivity` and various other places.
-//!
-//! It is recommended to use the [`tao`](https://docs.rs/tao/latest/tao/) crate as it provides maximum compatibility with `wry`.
-//!
-//! ```
-//! #[cfg(target_os = "android")]
-//! {
-//!   tao::android_binding!(
-//!       com_example,
-//!       wry_app,
-//!       WryActivity,
-//!       wry::android_setup, // pass the wry::android_setup function to tao which will be invoked when the event loop is created
-//!       _start_app
-//!   );
-//!   wry::android_binding!(com_example, ttt);
-//! }
-//! ```
-//!
-//! If this feels overwhelming, you can just use the preconfigured template from [`cargo-mobile2`](https://github.com/tauri-apps/cargo-mobile2).
-//!
-//! For more information, check out [MOBILE.md](https://github.com/tauri-apps/wry/blob/dev/MOBILE.md).
-//!
-//! ## Feature flags
-//!
-//! Wry uses a set of feature flags to toggle several advanced features.
-//!
-//! - `os-webview` (default): Enables the default WebView framework on the platform. This must be enabled
-//!   for the crate to work. This feature was added in preparation of other ports like cef and servo.
-//! - `x11` (default): Enables x11 support and dependencies on Linux.
-//! - `serde`: Enables `dpi`'s `serde` feature.
-//! - `devtools`: Enables devtools on release builds. Devtools are always enabled in debug builds.
-//!   On **macOS**, enabling devtools, requires calling private APIs so you should not enable this flag in release
-//!   build if your app needs to publish to App Store.
-//! - `mac-proxy`: Enables `WebViewBuilder::with_proxy_config` on macOS.
-//! - `linux-body`: Enables body support of custom protocol request on Linux. Requires
-//!   WebKit2GTK v2.40 or above.
-//! - `tracing`: enables [`tracing`] for `evaluate_script`, `ipc_handler`, and `custom_protocols`.
-//!
-//! ## Partners
-//!
-//! <table>
-//!   <tbody>
-//!     <tr>
-//!       <td align="center" valign="middle">
-//!         <a href="https://crabnebula.dev" target="_blank">
-//!           <img src=".github/sponsors/crabnebula.svg" alt="CrabNebula" width="283">
-//!         </a>
-//!       </td>
-//!     </tr>
-//!   </tbody>
-//! </table>
-//!
-//! For the complete list of sponsors please visit our [website](https://tauri.app#sponsors) and [Open Collective](https://opencollective.com/tauri).
-//!
-//! ## License
-//!
-//! Apache-2.0/MIT
-//!
-//! [`tao`]: https://docs.rs/tao
-//! [`winit`]: https://docs.rs/winit
-//! [`tracing`]: https://docs.rs/tracing
+//! The web view needs a running event loop and a window type that implements `HasWindowHandle`.
 
-#![allow(clippy::new_without_default)]
-#![allow(clippy::default_constructed_unit_structs)]
-#![allow(clippy::type_complexity)]
+#![cfg(any(target_os = "windows", target_os = "macos"))]
+
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 // #[cfg(any(target_os = "macos", target_os = "ios"))]
 // #[macro_use]
 // extern crate objc;
 
-#[cfg(any(target_os = "windows", target_os = "android", test))]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg(any(target_os = "windows", test))]
 mod custom_protocol_workaround;
 mod error;
-#[cfg(any(target_os = "android", test))]
-mod inject_initialization_scripts;
 mod permissions;
 mod proxy;
-#[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 mod util;
 mod web_context;
 
-#[cfg(target_os = "android")]
-pub(crate) mod android;
-#[cfg(target_os = "android")]
-pub use crate::android::android_setup;
-#[cfg(target_os = "android")]
-pub mod prelude {
-  pub use crate::android::{Context, binding::*, dispatch, find_class};
-  pub use tao_macros::{android_fn, generate_package_name};
-}
-#[cfg(target_os = "android")]
-pub use android::JniHandle;
-#[cfg(target_os = "android")]
-use android::*;
 
-#[cfg(gtk)]
-pub(crate) mod webkitgtk;
 /// Re-exported [raw-window-handle](https://docs.rs/raw-window-handle/latest/raw_window_handle/) crate.
 pub use raw_window_handle;
 use raw_window_handle::HasWindowHandle;
-#[cfg(gtk)]
-use webkitgtk::*;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 use objc2::rc::Retained;
 #[cfg(target_os = "macos")]
 use objc2_app_kit::NSWindow;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 use objc2_web_kit::WKUserContentController;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 pub(crate) mod wkwebview;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 use wkwebview::*;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 pub use wkwebview::{PrintMargin, PrintOptions, WryWebView};
 
 #[cfg(target_os = "windows")]
@@ -412,9 +67,6 @@ pub use permissions::{PermissionKind, PermissionResponse};
 pub use proxy::{ProxyConfig, ProxyEndpoint};
 pub use web_context::WebContext;
 
-#[cfg(target_os = "ios")]
-pub type InputAccessoryViewBuilder =
-  dyn Fn(&objc2_ui_kit::UIView) -> Option<Retained<objc2_ui_kit::UIView>>;
 
 /// A rectangular region.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -467,16 +119,7 @@ pub enum NewWindowResponse {
   /// **Linux**: The webview must be related to the caller webview. See [`WebViewBuilderExtUnix::with_related_view`].
   /// **Windows**: The webview must use the same environment as the caller webview. See [`WebViewBuilderExtWindows::with_environment`].
   /// **macOS**: The webview must use the same configuration as the caller webview. See [`WebViewBuilderExtMacos::with_webview_configuration`].
-  #[cfg(not(any(target_os = "android", target_os = "ios")))]
   Create {
-    #[cfg(any(
-      target_os = "linux",
-      target_os = "dragonfly",
-      target_os = "freebsd",
-      target_os = "netbsd",
-      target_os = "openbsd",
-    ))]
-    webview: webkit2gtk::WebView,
     #[cfg(windows)]
     webview: ICoreWebView2,
     #[cfg(target_os = "macos")]
@@ -489,17 +132,6 @@ pub enum NewWindowResponse {
 /// Information about the webview that initiated a new window request.
 #[derive(Debug)]
 pub struct NewWindowOpener {
-  /// The instance of the webview that initiated the new window request.
-  ///
-  /// This must be set as the related view of the new webview. See [`WebViewBuilderExtUnix::with_related_view`].
-  #[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-  ))]
-  pub webview: webkit2gtk::WebView,
   /// The instance of the webview that initiated the new window request.
   #[cfg(windows)]
   pub webview: ICoreWebView2,
@@ -541,7 +173,6 @@ struct WebViewAttributes<'a> {
   pub id: Option<WebViewId<'a>>,
 
   /// Web context to be shared with this webview.
-  #[allow(unused)]
   pub context: Option<&'a mut WebContext>,
 
   /// Whether the WebView should have a custom user-agent.
@@ -828,7 +459,7 @@ struct WebViewAttributes<'a> {
   /// ## Example
   ///
   /// ```no_run
-  /// # use wry::{WebViewBuilder, PermissionKind, PermissionResponse};
+  /// # use rightkit_webhost_view::{WebViewBuilder, PermissionKind, PermissionResponse};
   /// let webview = WebViewBuilder::new()
   ///     .with_permission_handler(|kind| {
   ///         match kind {
@@ -921,7 +552,6 @@ impl<'a> WebViewBuilder<'a> {
   pub fn new() -> Self {
     Self {
       attrs: WebViewAttributes::default(),
-      #[allow(clippy::default_constructed_unit_structs)]
       platform_specific: PlatformSpecificWebViewAttributes::default(),
       error: Ok(()),
     }
@@ -936,7 +566,6 @@ impl<'a> WebViewBuilder<'a> {
 
     Self {
       attrs,
-      #[allow(clippy::default_constructed_unit_structs)]
       platform_specific: PlatformSpecificWebViewAttributes::default(),
       error: Ok(()),
     }
@@ -1087,20 +716,6 @@ impl<'a> WebViewBuilder<'a> {
   where
     F: Fn(WebViewId, Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> + Send + Sync + 'static,
   {
-    #[cfg(any(
-      target_os = "linux",
-      target_os = "dragonfly",
-      target_os = "freebsd",
-      target_os = "netbsd",
-      target_os = "openbsd",
-    ))]
-    if let Some(context) = &mut self.attrs.context {
-      if context.is_custom_protocol_registered(&name) {
-        let err = Err(crate::Error::DuplicateCustomProtocol(name));
-        self.error = self.error.and(err);
-        return self;
-      }
-    }
 
     if self.attrs.custom_protocols.contains_key(&name) {
       let err = Err(crate::Error::DuplicateCustomProtocol(name));
@@ -1135,7 +750,7 @@ impl<'a> WebViewBuilder<'a> {
   /// # Examples
   ///
   /// ```no_run
-  /// use wry::{WebViewBuilder, raw_window_handle};
+  /// use rightkit_webhost_view::{WebViewBuilder, raw_window_handle};
   /// WebViewBuilder::new()
   ///   .with_asynchronous_custom_protocol("wry".into(), |_webview_id, request, responder| {
   ///     // here you can use a tokio task, thread pool or anything
@@ -1151,20 +766,6 @@ impl<'a> WebViewBuilder<'a> {
   where
     F: Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync + 'static,
   {
-    #[cfg(any(
-      target_os = "linux",
-      target_os = "dragonfly",
-      target_os = "freebsd",
-      target_os = "netbsd",
-      target_os = "openbsd",
-    ))]
-    if let Some(context) = &mut self.attrs.context {
-      if context.is_custom_protocol_registered(&name) {
-        let err = Err(crate::Error::DuplicateCustomProtocol(name));
-        self.error = self.error.and(err);
-        return self;
-      }
-    }
 
     if self.attrs.custom_protocols.contains_key(&name) {
       let err = Err(crate::Error::DuplicateCustomProtocol(name));
@@ -1347,7 +948,7 @@ impl<'a> WebViewBuilder<'a> {
   /// ## Example
   ///
   /// ```no_run
-  /// # use wry::{WebViewBuilder, PermissionKind, PermissionResponse};
+  /// # use rightkit_webhost_view::{WebViewBuilder, PermissionKind, PermissionResponse};
   /// let webview = WebViewBuilder::new()
   ///     .with_permission_handler(|kind| {
   ///         match kind {
@@ -1604,21 +1205,17 @@ impl<'a> WebViewBuilder<'a> {
   }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 pub(crate) struct PlatformSpecificWebViewAttributes {
   data_store_identifier: Option<[u8; 16]>,
   traffic_light_inset: Option<dpi::Position>,
   allow_link_preview: bool,
   on_web_content_process_terminate_handler: Option<Box<dyn Fn()>>,
-  #[cfg(target_os = "ios")]
-  input_accessory_view_builder: Option<Box<InputAccessoryViewBuilder>>,
-  #[cfg(target_os = "ios")]
-  limit_navigations_to_app_bound_domains: bool,
   #[cfg(target_os = "macos")]
   webview_configuration: Option<Retained<objc2_web_kit::WKWebViewConfiguration>>,
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 impl Default for PlatformSpecificWebViewAttributes {
   fn default() -> Self {
     Self {
@@ -1627,17 +1224,13 @@ impl Default for PlatformSpecificWebViewAttributes {
       // platform default for this is true
       allow_link_preview: true,
       on_web_content_process_terminate_handler: None,
-      #[cfg(target_os = "ios")]
-      input_accessory_view_builder: None,
-      #[cfg(target_os = "ios")]
-      limit_navigations_to_app_bound_domains: false,
       #[cfg(target_os = "macos")]
       webview_configuration: None,
     }
   }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 pub trait WebViewBuilderExtDarwin {
   /// Initialize the WebView with a custom data store identifier.
   /// Can be used as a replacement for data_directory not being available in WKWebView.
@@ -1662,7 +1255,7 @@ pub trait WebViewBuilderExtDarwin {
   fn with_on_web_content_process_terminate_handler(self, handler: impl Fn() + 'static) -> Self;
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 impl WebViewBuilderExtDarwin for WebViewBuilder<'_> {
   fn with_data_store_identifier(mut self, identifier: [u8; 16]) -> Self {
     self.platform_specific.data_store_identifier = Some(identifier);
@@ -1710,68 +1303,7 @@ impl WebViewBuilderExtMacos for WebViewBuilder<'_> {
   }
 }
 
-#[cfg(target_os = "ios")]
-pub trait WebViewBuilderExtIos {
-  /// Allows overriding the the keyboard accessory view on iOS.
-  /// Returning `None` effectively removes the view.
-  ///
-  /// The closure parameter is the webview instance.
-  ///
-  /// The accessory view is the view that appears above the keyboard when a text input element is focused.
-  /// It usually displays a view with "Done", "Next" buttons.
-  fn with_input_accessory_view_builder<
-    F: Fn(&objc2_ui_kit::UIView) -> Option<Retained<objc2_ui_kit::UIView>> + 'static,
-  >(
-    self,
-    builder: F,
-  ) -> Self;
-  /// Whether to limit navigations to App-Bound Domains. This is necessary
-  /// to enable Service Workers on iOS.
-  ///
-  /// Note: If you set limit_navigations to true
-  /// make sure to add the following to Info.plist in the iOS project:
-  /// ```xml
-  /// <plist>
-  /// <dict>
-  /// 	<key>WKAppBoundDomains</key>
-  /// 	<array>
-  /// 		<string>localhost</string>
-  /// 	</array>
-  /// </dict>
-  /// </plist>
-  /// ```
-  /// You should also add any additional domains which your app requests assets from.
-  /// Assets served through custom protocols like Tauri's IPC are added to the
-  /// list automatically. Available on iOS only.
-  ///
-  /// Default is false.
-  ///
-  /// See https://webkit.org/blog/10882/app-bound-domains/ and
-  /// https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/limitsnavigationstoappbounddomains
-  fn with_limit_navigations_to_app_bound_domains(self, limit_navigations: bool) -> Self;
-}
 
-#[cfg(target_os = "ios")]
-impl WebViewBuilderExtIos for WebViewBuilder<'_> {
-  fn with_input_accessory_view_builder<
-    F: Fn(&objc2_ui_kit::UIView) -> Option<Retained<objc2_ui_kit::UIView>> + 'static,
-  >(
-    mut self,
-    builder: F,
-  ) -> Self {
-    self
-      .platform_specific
-      .input_accessory_view_builder
-      .replace(Box::new(builder));
-    self
-  }
-  fn with_limit_navigations_to_app_bound_domains(mut self, limit_navigations: bool) -> Self {
-    self
-      .platform_specific
-      .limit_navigations_to_app_bound_domains = limit_navigations;
-    self
-  }
-}
 
 #[cfg(windows)]
 #[derive(Clone)]
@@ -1954,185 +1486,11 @@ impl WebViewBuilderExtWindows for WebViewBuilder<'_> {
   }
 }
 
-#[cfg(target_os = "android")]
-#[derive(Default)]
-pub(crate) struct PlatformSpecificWebViewAttributes {
-  on_webview_created: Option<
-    std::sync::Arc<
-      dyn Fn(prelude::Context) -> std::result::Result<(), jni::errors::Error>
-        + Send
-        + Sync
-        + 'static,
-    >,
-  >,
-  asset_loader_domain: Option<String>,
-  https_scheme: bool,
-  custom_protocol_hosts: Vec<(String, String)>,
-}
 
-#[cfg(target_os = "android")]
-pub trait WebViewBuilderExtAndroid {
-  fn on_webview_created<
-    F: Fn(prelude::Context<'_, '_>) -> std::result::Result<(), jni::errors::Error>
-      + Send
-      + Sync
-      + 'static,
-  >(
-    self,
-    f: F,
-  ) -> Self;
 
-  /// Use [WebViewAssetLoader](https://developer.android.com/reference/kotlin/androidx/webkit/WebViewAssetLoader)
-  /// to load assets from Android's `asset` folder when using `with_url` as `<protocol>://assets/` (e.g.:
-  /// `wry://assets/index.html`). Note that this registers a custom protocol with the provided
-  /// String, similar to [`with_custom_protocol`], but also sets the WebViewAssetLoader with the
-  /// necessary domain (which is fixed as `<protocol>.assets`). This cannot be used in conjunction
-  /// to `with_custom_protocol` for Android, as it changes the way in which requests are handled.
-  fn with_asset_loader(self, protocol: String) -> Self;
 
-  /// Determines whether the custom protocols should use `https://<scheme>.localhost` instead of the default `http://<scheme>.localhost`.
-  ///
-  /// Using a `http` scheme will allow mixed content when trying to fetch `http` endpoints
-  /// and is therefore less secure but will match the behavior of the `<scheme>://localhost` protocols used on macOS and Linux.
-  ///
-  /// The default value is `false`.
-  fn with_https_scheme(self, enabled: bool) -> Self;
 
-  /// Serves the custom `protocol` from `https://<host>` instead of `http(s)://<protocol>.localhost`,
-  /// for example to link the host to the app with [Digital Asset Links](https://developers.google.com/digital-asset-links).
-  /// The handler still receives `<protocol>://localhost/<path>` URIs. Requests to the host over `http`, on another port
-  /// or from a service worker get `403 Forbidden`, and setting this replaces the process-wide service worker client.
-  /// Only the initial URL is rewritten, so pass `https://<host>/<path>` to [`WebView::load_url`].
-  ///
-  /// Building fails with [`Error::InvalidCustomProtocolHost`] if `host` isn't a lowercase domain name such as
-  /// `app.example.com`, `protocol` isn't registered, either is already mapped, or [`Self::with_asset_loader`] is set.
-  ///
-  /// ## Warning
-  ///
-  /// Requests redirected to the host and WebSocket connections to it can reach the real server, including the
-  /// body of a form POST redirected to the host with `307` or `308`. The real server's response to that POST is
-  /// rendered at the app's origin, where its scripts can use the app's storage and IPC, before wry replaces it
-  /// with the local page. If the local response isn't a page, such as a download, the real server's page stays.
-  /// So the host's server must answer every request except `GET /.well-known/assetlinks.json` with an empty-body
-  /// error status such as `404` (error pages with a body are rendered too), optionally with
-  /// `Content-Security-Policy: sandbox`.
-  fn with_custom_protocol_host(self, protocol: String, host: String) -> Self;
-}
 
-#[cfg(target_os = "android")]
-impl WebViewBuilderExtAndroid for WebViewBuilder<'_> {
-  fn on_webview_created<
-    F: Fn(prelude::Context<'_, '_>) -> std::result::Result<(), jni::errors::Error>
-      + Send
-      + Sync
-      + 'static,
-  >(
-    mut self,
-    f: F,
-  ) -> Self {
-    self.platform_specific.on_webview_created = Some(std::sync::Arc::new(f));
-    self
-  }
-
-  fn with_asset_loader(mut self, protocol: String) -> Self {
-    // register custom protocol with empty Response return,
-    // this is necessary due to the need of fixing a domain
-    // in WebViewAssetLoader.
-    self.attrs.custom_protocols.insert(
-      protocol.clone(),
-      Box::new(|_, _, api| {
-        api.respond(Response::builder().body(Vec::new()).unwrap());
-      }),
-    );
-    self.platform_specific.asset_loader_domain = Some(format!("{protocol}.assets"));
-    self
-  }
-
-  fn with_https_scheme(mut self, enabled: bool) -> Self {
-    self.platform_specific.https_scheme = enabled;
-    self
-  }
-
-  fn with_custom_protocol_host(mut self, protocol: String, host: String) -> Self {
-    self
-      .platform_specific
-      .custom_protocol_hosts
-      .push((protocol, host));
-    self
-  }
-}
-
-#[cfg(any(
-  target_os = "linux",
-  target_os = "dragonfly",
-  target_os = "freebsd",
-  target_os = "netbsd",
-  target_os = "openbsd",
-))]
-#[derive(Default)]
-pub(crate) struct PlatformSpecificWebViewAttributes {
-  extension_path: Option<PathBuf>,
-  related_view: Option<webkit2gtk::WebView>,
-}
-
-#[cfg(any(
-  target_os = "linux",
-  target_os = "dragonfly",
-  target_os = "freebsd",
-  target_os = "netbsd",
-  target_os = "openbsd",
-))]
-pub trait WebViewBuilderExtUnix<'a> {
-  /// Consume the builder and create the webview inside a GTK container widget, such as GTK window.
-  ///
-  /// - If the container is [`gtk::Box`], or a type derived from it, it is added using [`Box::pack_start(webview, true, true, 0)`](gtk::prelude::BoxExt::pack_start).
-  /// - If the container is [`gtk::Fixed`], or a type derived from it, its [size request](gtk::prelude::WidgetExt::set_size_request) will be set using the (width, height) bounds passed in
-  ///   and will be added to the container using [`Fixed::put`](gtk::prelude::FixedExt::put) using the (x, y) bounds passed in.
-  /// - For all other containers, it will be added using [`gtk::prelude::ContainerExt::add`]
-  ///
-  /// # Panics:
-  ///
-  /// - Panics if [`gtk::init`] was not called in this thread.
-  fn build_gtk<W>(self, widget: &'a W) -> Result<WebView>
-  where
-    W: gtk::prelude::IsA<gtk::Container>;
-
-  /// Set the path from which to load extensions from.
-  fn with_extensions_path(self, path: impl Into<PathBuf>) -> Self;
-
-  /// Creates a new webview sharing the same web process with the provided webview.
-  /// Useful if you need to link a webview to another, for instance when using the [`WebViewBuilder::with_new_window_req_handler`].
-  fn with_related_view(self, webview: webkit2gtk::WebView) -> Self;
-}
-
-#[cfg(any(
-  target_os = "linux",
-  target_os = "dragonfly",
-  target_os = "freebsd",
-  target_os = "netbsd",
-  target_os = "openbsd",
-))]
-impl<'a> WebViewBuilderExtUnix<'a> for WebViewBuilder<'a> {
-  fn build_gtk<W>(self, widget: &'a W) -> Result<WebView>
-  where
-    W: gtk::prelude::IsA<gtk::Container>,
-  {
-    self.error?;
-
-    InnerWebView::new_gtk(widget, self.attrs, self.platform_specific)
-      .map(|webview| WebView { webview })
-  }
-
-  fn with_extensions_path(mut self, path: impl Into<PathBuf>) -> Self {
-    self.platform_specific.extension_path = Some(path.into());
-    self
-  }
-
-  fn with_related_view(mut self, webview: webkit2gtk::WebView) -> Self {
-    self.platform_specific.related_view.replace(webview);
-    self
-  }
-}
 
 /// The fundamental type to present a [`WebView`].
 ///
@@ -2484,57 +1842,10 @@ impl WebViewExtWindows for WebView {
   }
 }
 
-/// Additional methods on `WebView` that are specific to Linux.
-#[cfg(gtk)]
-pub trait WebViewExtUnix: Sized {
-  /// Create the webview inside a GTK container widget, such as GTK window.
-  ///
-  /// - If the container is [`gtk::Box`], or a type derived from it, it is added using [`Box::pack_start(webview, true, true, 0)`](gtk::prelude::BoxExt::pack_start).
-  /// - If the container is [`gtk::Fixed`], or a type derived from it, its [size request](gtk::prelude::WidgetExt::set_size_request) will be set using the (width, height) bounds passed in
-  ///   and will be added to the container using [`Fixed::put`](gtk::prelude::FixedExt::put) using the (x, y) bounds passed in.
-  /// - For all other containers, it will be added using [`gtk::prelude::ContainerExt::add`]
-  ///
-  /// # Panics:
-  ///
-  /// - Panics if [`gtk::init`] was not called in this thread.
-  fn new_gtk<W>(widget: &W) -> Result<Self>
-  where
-    W: gtk::prelude::IsA<gtk::Container>;
 
-  /// Returns Webkit2gtk Webview handle
-  fn webview(&self) -> webkit2gtk::WebView;
-
-  /// Attaches this webview to the given Widget and removes it from the current one.
-  ///
-  /// A webview that moves from one [`gtk::Fixed`] to another keeps its position.
-  fn reparent<W>(&self, widget: &W) -> Result<()>
-  where
-    W: gtk::prelude::IsA<gtk::Container>;
-}
-
-#[cfg(gtk)]
-impl WebViewExtUnix for WebView {
-  fn new_gtk<W>(widget: &W) -> Result<Self>
-  where
-    W: gtk::prelude::IsA<gtk::Container>,
-  {
-    WebViewBuilder::new().build_gtk(widget)
-  }
-
-  fn webview(&self) -> webkit2gtk::WebView {
-    self.webview.webview.clone()
-  }
-
-  fn reparent<W>(&self, widget: &W) -> Result<()>
-  where
-    W: gtk::prelude::IsA<gtk::Container>,
-  {
-    self.webview.reparent(widget)
-  }
-}
 
 /// Additional methods on `WebView` that are specific to macOS or iOS.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 pub trait WebViewExtDarwin {
   /// Prints with extra options
   fn print_with_options(&self, options: &PrintOptions) -> Result<()>;
@@ -2550,7 +1861,7 @@ pub trait WebViewExtDarwin {
   fn remove_data_store<F: FnOnce(Result<()>) + Send + 'static>(uuid: &[u8; 16], cb: F);
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 impl WebViewExtDarwin for WebView {
   fn print_with_options(&self, options: &PrintOptions) -> Result<()> {
     self.webview.print_with_options(options)
@@ -2613,40 +1924,9 @@ impl WebViewExtMacOS for WebView {
   }
 }
 
-/// Additional methods on `WebView` that are specific to iOS.
-#[cfg(target_os = "ios")]
-pub trait WebViewExtIOS {
-  /// Returns WKWebView handle
-  fn webview(&self) -> Retained<WryWebView>;
-  /// Returns WKWebView manager [(userContentController)](https://developer.apple.com/documentation/webkit/wkscriptmessagehandler/1396222-usercontentcontroller) handle
-  fn manager(&self) -> Retained<WKUserContentController>;
-}
 
-#[cfg(target_os = "ios")]
-impl WebViewExtIOS for WebView {
-  fn webview(&self) -> Retained<WryWebView> {
-    self.webview.webview.clone()
-  }
 
-  fn manager(&self) -> Retained<WKUserContentController> {
-    self.webview.manager.clone()
-  }
-}
 
-#[cfg(target_os = "android")]
-/// Additional methods on `WebView` that are specific to Android
-pub trait WebViewExtAndroid {
-  fn handle(&self) -> JniHandle;
-}
-
-#[cfg(target_os = "android")]
-impl WebViewExtAndroid for WebView {
-  fn handle(&self) -> JniHandle {
-    JniHandle {
-      activity_id: self.webview.activity_id,
-    }
-  }
-}
 
 /// WebView theme.
 #[derive(Debug, Clone, Copy)]

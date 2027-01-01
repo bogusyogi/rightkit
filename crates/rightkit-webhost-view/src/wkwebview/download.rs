@@ -4,8 +4,6 @@ use objc2::{DeclaredClass, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSData, NSError, NSString, NSURL, NSURLResponse};
 use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationResponse};
 
-#[cfg(target_os = "ios")]
-use crate::wkwebview::ios::WKWebView::WKWebView;
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
 

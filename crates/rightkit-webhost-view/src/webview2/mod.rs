@@ -158,8 +158,7 @@ impl InnerWebView {
       hwnd,
       id.clone(),
       attributes,
-      &env,
-      &controller,
+      (&env, &controller),
       pl_attrs,
       is_child,
     )?;
@@ -469,15 +468,13 @@ impl InnerWebView {
     webview2_com::wait_with_pump(rx)?
   }
 
-  #[allow(clippy::too_many_arguments)]
   #[inline]
   fn init_webview(
     parent: HWND,
     hwnd: HWND,
     webview_id: String,
     mut attributes: WebViewAttributes,
-    env: &ICoreWebView2Environment,
-    controller: &ICoreWebView2Controller,
+    (env, controller): (&ICoreWebView2Environment, &ICoreWebView2Controller),
     pl_attrs: super::PlatformSpecificWebViewAttributes,
     is_child: bool,
   ) -> Result<ICoreWebView2> {

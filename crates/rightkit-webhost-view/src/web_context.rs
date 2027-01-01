@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
-#[cfg(gtk)]
-use crate::webkitgtk::WebContextImpl;
 
 use std::{
   collections::HashSet,
@@ -25,9 +23,7 @@ use std::{
 #[derive(Debug)]
 pub struct WebContext {
   data_directory: Option<PathBuf>,
-  #[allow(dead_code)] // It's not needed on Windows and macOS.
   pub(crate) os: WebContextImpl,
-  #[allow(dead_code)] // It's not needed on Windows and macOS.
   pub(crate) custom_protocols: HashSet<String>,
 }
 
@@ -50,34 +46,12 @@ impl WebContext {
     }
   }
 
-  #[cfg(gtk)]
-  pub(crate) fn new_ephemeral() -> Self {
-    Self {
-      os: WebContextImpl::new_ephemeral(),
-      data_directory: None,
-      custom_protocols: Default::default(),
-    }
-  }
 
   /// A reference to the data directory the context was created with.
   pub fn data_directory(&self) -> Option<&Path> {
     self.data_directory.as_deref()
   }
 
-  #[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-  ))]
-  pub(crate) fn register_custom_protocol(&mut self, name: String) -> Result<(), crate::Error> {
-    if self.is_custom_protocol_registered(&name) {
-      return Err(crate::Error::ContextDuplicateCustomProtocol(name));
-    }
-    self.custom_protocols.insert(name);
-    Ok(())
-  }
 
   /// Check if a custom protocol has been registered on this context.
   pub fn is_custom_protocol_registered(&self, name: &str) -> bool {
@@ -99,11 +73,9 @@ impl Default for WebContext {
   }
 }
 
-#[cfg(not(gtk))]
 #[derive(Debug)]
 pub(crate) struct WebContextImpl;
 
-#[cfg(not(gtk))]
 impl WebContextImpl {
   fn new(_: Option<&Path>) -> Self {
     Self

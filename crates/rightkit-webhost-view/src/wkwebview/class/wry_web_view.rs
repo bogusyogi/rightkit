@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
-#[cfg(target_os = "ios")]
-use objc2::rc::Retained;
 #[cfg(target_os = "macos")]
 use objc2::runtime::ProtocolObject;
 use objc2::{DeclaredClass, define_class, runtime::Bool};
@@ -11,15 +9,11 @@ use objc2::{DeclaredClass, define_class, runtime::Bool};
 use objc2_app_kit::{NSDraggingDestination, NSEvent};
 use objc2_foundation::NSObjectProtocol;
 
-#[cfg(target_os = "ios")]
-use crate::wkwebview::ios::WKWebView::WKWebView;
 #[cfg(target_os = "macos")]
 use crate::{
   DragDropEvent,
   wkwebview::{drag_drop, synthetic_mouse_events},
 };
-#[cfg(target_os = "ios")]
-use objc2_ui_kit::UIEvent as NSEvent;
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
 
@@ -29,8 +23,6 @@ pub struct WryWebViewIvars {
   pub(crate) drag_drop_handler: Box<dyn Fn(DragDropEvent) -> bool>,
   #[cfg(target_os = "macos")]
   pub(crate) accept_first_mouse: objc2::runtime::Bool,
-  #[cfg(target_os = "ios")]
-  pub(crate) input_accessory_view_builder: Option<Box<crate::InputAccessoryViewBuilder>>,
 }
 
 define_class!(
@@ -60,15 +52,6 @@ define_class!(
       self.ivars().accept_first_mouse
     }
 
-    #[cfg(target_os = "ios")]
-    #[unsafe(method_id(inputAccessoryView))]
-    fn input_accessory_view(&self) -> Option<Retained<objc2_ui_kit::UIView>> {
-      if let Some(builder) = &self.ivars().input_accessory_view_builder {
-        builder(self)
-      } else {
-        unsafe { objc2::msg_send![super(self), inputAccessoryView] }
-      }
-    }
   }
   unsafe impl NSObjectProtocol for WryWebView {}
 

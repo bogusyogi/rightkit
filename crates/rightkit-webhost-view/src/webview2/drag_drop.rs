@@ -251,14 +251,13 @@ impl DragDropTarget {
   }
 }
 
-#[allow(non_snake_case)]
 impl IDropTarget_Impl for DragDropTarget_Impl {
   fn DragEnter(
     &self,
-    pDataObj: windows_core::Ref<'_, IDataObject>,
+    data_obj: windows_core::Ref<'_, IDataObject>,
     _grfKeyState: MODIFIERKEYS_FLAGS,
     pt: &POINTL,
-    pdwEffect: *mut DROPEFFECT,
+    effect: *mut DROPEFFECT,
   ) -> windows::core::Result<()> {
     let mut pt = POINT { x: pt.x, y: pt.y };
     let _ = unsafe { ScreenToClient(self.hwnd, &mut pt) };
@@ -272,12 +271,12 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
     }
 
     let mut paths = Vec::new();
-    let source = unsafe { DragDropTarget::iterate_filenames(pDataObj, |path| paths.push(path)) };
+    let source = unsafe { DragDropTarget::iterate_filenames(data_obj, |path| paths.push(path)) };
 
     let enter_is_valid = source.is_some();
 
     if !enter_is_valid {
-      unsafe { *pdwEffect = DROPEFFECT_NONE };
+      unsafe { *effect = DROPEFFECT_NONE };
       return Ok(());
     };
 
@@ -297,7 +296,7 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
     };
 
     unsafe {
-      *pdwEffect = cursor_effect;
+      *effect = cursor_effect;
       *self.cursor_effect.get() = cursor_effect;
     }
 
@@ -308,7 +307,7 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
     &self,
     _grfKeyState: MODIFIERKEYS_FLAGS,
     pt: &POINTL,
-    pdwEffect: *mut DROPEFFECT,
+    effect: *mut DROPEFFECT,
   ) -> windows::core::Result<()> {
     if unsafe { *self.enter_is_valid.get() } {
       let mut pt = POINT { x: pt.x, y: pt.y };
@@ -318,7 +317,7 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
       });
     }
 
-    unsafe { *pdwEffect = *self.cursor_effect.get() };
+    unsafe { *effect = *self.cursor_effect.get() };
     Ok(())
   }
 
@@ -331,17 +330,17 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
 
   fn Drop(
     &self,
-    pDataObj: windows_core::Ref<'_, IDataObject>,
+    data_obj: windows_core::Ref<'_, IDataObject>,
     _grfKeyState: MODIFIERKEYS_FLAGS,
     pt: &POINTL,
-    _pdwEffect: *mut DROPEFFECT,
+    _effect: *mut DROPEFFECT,
   ) -> windows::core::Result<()> {
     if unsafe { *self.enter_is_valid.get() } {
       let mut pt = POINT { x: pt.x, y: pt.y };
       let _ = unsafe { ScreenToClient(self.hwnd, &mut pt) };
 
       let mut paths = Vec::new();
-      let source = unsafe { DragDropTarget::iterate_filenames(pDataObj, |path| paths.push(path)) };
+      let source = unsafe { DragDropTarget::iterate_filenames(data_obj, |path| paths.push(path)) };
       self.emit(DragDropEvent::Drop {
         paths,
         position: (pt.x as _, pt.y as _),

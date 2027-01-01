@@ -7,24 +7,21 @@ use std::ffi::{CString, c_char};
 
 use crate::{Error, proxy::ProxyEndpoint};
 
-#[allow(non_camel_case_types)]
-pub type nw_endpoint_t = *mut NSObject;
-#[allow(non_camel_case_types)]
-pub type nw_protocol_options_t = *mut NSObject;
-#[allow(non_camel_case_types)]
-pub type nw_proxy_config_t = *mut NSObject;
+pub type NwEndpoint = *mut NSObject;
+pub type NwProtocolOptions = *mut NSObject;
+pub type NwProxyConfig = *mut NSObject;
 
 #[link(name = "Network", kind = "framework")]
 unsafe extern "C" {
-  fn nw_endpoint_create_host(host: *const c_char, port: *const c_char) -> nw_endpoint_t;
-  pub fn nw_proxy_config_create_socksv5(proxy_endpoint: nw_endpoint_t) -> nw_proxy_config_t;
+  fn nw_endpoint_create_host(host: *const c_char, port: *const c_char) -> NwEndpoint;
+  pub fn nw_proxy_config_create_socksv5(proxy_endpoint: NwEndpoint) -> NwProxyConfig;
   pub fn nw_proxy_config_create_http_connect(
-    proxy_endpoint: nw_endpoint_t,
-    proxy_tls_options: nw_protocol_options_t,
-  ) -> nw_proxy_config_t;
+    proxy_endpoint: NwEndpoint,
+    proxy_tls_options: NwProtocolOptions,
+  ) -> NwProxyConfig;
 }
 
-impl TryFrom<ProxyEndpoint> for nw_endpoint_t {
+impl TryFrom<ProxyEndpoint> for NwEndpoint {
   type Error = Error;
   fn try_from(endpoint: ProxyEndpoint) -> Result<Self, Error> {
     unsafe {

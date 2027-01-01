@@ -27,12 +27,9 @@ use crate::{NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResp
 
 #[cfg(target_os = "macos")]
 struct NewWindow {
-  #[allow(dead_code)]
-  ns_window: Retained<objc2_app_kit::NSWindow>,
-  #[allow(dead_code)]
+  _ns_window: Retained<objc2_app_kit::NSWindow>,
   webview: Retained<objc2_web_kit::WKWebView>,
-  #[allow(dead_code)]
-  delegate: Retained<WryNSWindowDelegate>,
+  _delegate: Retained<WryNSWindowDelegate>,
 }
 
 // SAFETY: we are not using the new window at all, just dropping it on another thread
@@ -285,9 +282,9 @@ define_class!(
             window.makeKeyAndOrderFront(None);
 
             self.ivars().new_windows.borrow_mut().push(NewWindow {
-              ns_window: window,
+              _ns_window: window,
               webview: webview.clone(),
-              delegate,
+              _delegate: delegate,
             });
 
             Some(webview)
@@ -308,8 +305,6 @@ impl WryWebViewUIDelegate {
     new_window_req_handler: Option<Box<dyn Fn(String, NewWindowFeatures) -> NewWindowResponse>>,
     permission_handler: Option<Box<dyn Fn(PermissionKind) -> PermissionResponse + Send + Sync>>,
   ) -> Retained<Self> {
-    #[cfg(target_os = "ios")]
-    let _new_window_req_handler = new_window_req_handler;
 
     let delegate = mtm
       .alloc::<WryWebViewUIDelegate>()

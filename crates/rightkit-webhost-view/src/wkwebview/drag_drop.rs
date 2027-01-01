@@ -8,10 +8,8 @@ use objc2::{
   ClassType, DeclaredClass,
   runtime::{Bool, ProtocolObject},
 };
-#[allow(deprecated)]
-use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{NSDragOperation, NSDraggingInfo};
-use objc2_foundation::{NSArray, NSRect, NSString, NSURL};
+use objc2_foundation::{NSArray, NSRect, NSString, NSURL, ns_string};
 
 use crate::DragDropEvent;
 
@@ -46,11 +44,12 @@ pub(crate) unsafe fn collect_paths(drag_info: &ProtocolObject<dyn NSDraggingInfo
       }
     }
 
-    #[allow(deprecated)]
     {
-      let types = NSArray::arrayWithObject(NSFilenamesPboardType);
+      // The value of AppKit's deprecated `NSFilenamesPboardType` constant.
+      let filenames_type = ns_string!("NSFilenamesPboardType");
+      let types = NSArray::arrayWithObject(filenames_type);
       if pb.availableTypeFromArray(&types).is_some() {
-        if let Some(paths) = pb.propertyListForType(NSFilenamesPboardType) {
+        if let Some(paths) = pb.propertyListForType(filenames_type) {
           if let Ok(paths) = paths.downcast::<NSArray>() {
             for path in paths {
               if let Ok(path) = path.downcast::<NSString>() {

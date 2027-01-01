@@ -5,8 +5,6 @@ use objc2_web_kit::{
   WKNavigationResponsePolicy,
 };
 
-#[cfg(target_os = "ios")]
-use crate::wkwebview::ios::WKWebView::WKWebView;
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
 

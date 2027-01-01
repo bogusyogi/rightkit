@@ -12,8 +12,6 @@ mod proxy;
 mod synthetic_mouse_events;
 mod util;
 
-#[cfg(target_os = "ios")]
-mod ios;
 
 mod class;
 pub use class::wry_web_view::WryWebView;
@@ -50,20 +48,12 @@ use objc2_foundation::{
   NSObjectNSKeyValueCoding, NSObjectProtocol, NSString, NSURL, NSUTF8StringEncoding, NSUUID,
   ns_string,
 };
-#[cfg(target_os = "ios")]
-use objc2_ui_kit::{UIScrollView, UIViewAutoresizing};
 
 #[cfg(target_os = "macos")]
 use objc2_app_kit::NSWindow;
-#[cfg(target_os = "ios")]
-use objc2_ui_kit::UIView as NSView;
 // #[cfg(target_os = "ios")]
 // use objc2_ui_kit::UIWindow as NSWindow;
 
-#[cfg(target_os = "ios")]
-use crate::wkwebview::ios::WKWebView::WKWebView;
-#[cfg(target_os = "ios")]
-use crate::wkwebview::util::operating_system_version;
 
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
@@ -92,7 +82,7 @@ use std::{
 use crate::{
   proxy::ProxyConfig,
   wkwebview::proxy::{
-    nw_endpoint_t, nw_proxy_config_create_http_connect, nw_proxy_config_create_socksv5,
+    NwEndpoint, nw_proxy_config_create_http_connect, nw_proxy_config_create_socksv5,
   },
 };
 
@@ -201,24 +191,19 @@ pub(crate) struct InnerWebView {
   pub manager: Retained<WKUserContentController>,
   data_store: Retained<WKWebsiteDataStore>,
   ns_view: Retained<NSView>,
-  #[allow(dead_code)]
   is_child: bool,
   pending_scripts: Arc<Mutex<Option<Vec<String>>>>,
   // Note that if following functions signatures are changed in the future,
   // all functions pointer declarations in objc callbacks below all need to get updated.
   ipc_handler_delegate: Option<Retained<WryWebViewDelegate>>,
-  #[allow(dead_code)]
   // We need this the keep the reference count
-  document_title_changed_observer: Option<Retained<DocumentTitleChangedObserver>>,
-  #[allow(dead_code)]
+  _document_title_changed_observer: Option<Retained<DocumentTitleChangedObserver>>,
   // We need this the keep the reference count
-  navigation_policy_delegate: Retained<WryNavigationDelegate>,
-  #[allow(dead_code)]
+  _navigation_policy_delegate: Retained<WryNavigationDelegate>,
   // We need this the keep the reference count
-  download_delegate: Option<Retained<WryDownloadDelegate>>,
-  #[allow(dead_code)]
+  _download_delegate: Option<Retained<WryDownloadDelegate>>,
   // We need this the keep the reference count
-  ui_delegate: Retained<WryWebViewUIDelegate>,
+  _ui_delegate: Retained<WryWebViewUIDelegate>,
   #[cfg(target_os = "macos")]
   // We need this to update the traffic light inset
   parent_view: Option<Retained<WryWebViewParent>>,
@@ -233,8 +218,6 @@ impl InnerWebView {
     let ns_view = match window.window_handle()?.as_raw() {
       #[cfg(target_os = "macos")]
       RawWindowHandle::AppKit(w) => w.ns_view.as_ptr(),
-      #[cfg(target_os = "ios")]
-      RawWindowHandle::UiKit(w) => w.ui_view.as_ptr(),
       _ => return Err(Error::UnsupportedWindowHandle),
     };
 
@@ -249,8 +232,6 @@ impl InnerWebView {
     let ns_view = match window.window_handle()?.as_raw() {
       #[cfg(target_os = "macos")]
       RawWindowHandle::AppKit(w) => w.ns_view.as_ptr(),
-      #[cfg(target_os = "ios")]
-      RawWindowHandle::UiKit(w) => w.ui_view.as_ptr(),
       _ => return Err(Error::UnsupportedWindowHandle),
     };
 
@@ -274,21 +255,15 @@ impl InnerWebView {
     unsafe {
       #[cfg(target_os = "macos")]
       let using_existing_config = pl_attrs.webview_configuration.is_some();
-      #[cfg(target_os = "ios")]
-      let using_existing_config = false;
       #[cfg(target_os = "macos")]
       let config = pl_attrs
         .webview_configuration
         .unwrap_or_else(|| WKWebViewConfiguration::new(mtm));
-      #[cfg(target_os = "ios")]
-      let config = WKWebViewConfiguration::new(mtm);
 
       // Incognito mode
       let (os_major_version, _, _) = util::operating_system_version();
       #[cfg(target_os = "macos")]
       let custom_data_store_available = os_major_version >= 14;
-      #[cfg(target_os = "ios")]
-      let custom_data_store_available = os_major_version >= 17;
 
       let data_store = if using_existing_config {
         config.websiteDataStore()
@@ -372,33 +347,23 @@ impl InnerWebView {
         },
         #[cfg(target_os = "macos")]
         accept_first_mouse: Bool::new(attributes.accept_first_mouse),
-        #[cfg(target_os = "ios")]
-        input_accessory_view_builder: pl_attrs.input_accessory_view_builder,
       });
 
       let _preference = config.preferences();
       let _yes = NSNumber::numberWithBool(true);
 
-      #[cfg(target_os = "ios")]
-      {
-        // <https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/limitsnavigationstoappbounddomains>
-        // Available: macOS 11+, iOS 14+
-        if pl_attrs.limit_navigations_to_app_bound_domains && operating_system_version().0 >= 14 {
-          config.setLimitsNavigationsToAppBoundDomains(true);
-        }
-      }
       #[cfg(feature = "mac-proxy")]
       if let Some(proxy_config) = attributes.proxy_config {
         let proxy_config = match proxy_config {
           ProxyConfig::Http(endpoint) => {
             // `nw_*_create_*` return +1 objects, own them so they are released.
-            let nw_endpoint = nw_endpoint_t::try_from(endpoint).unwrap();
+            let nw_endpoint = NwEndpoint::try_from(endpoint).unwrap();
             let config = nw_proxy_config_create_http_connect(nw_endpoint, std::ptr::null_mut());
             drop(Retained::from_raw(nw_endpoint));
             config
           }
           ProxyConfig::Socks5(endpoint) => {
-            let nw_endpoint = nw_endpoint_t::try_from(endpoint).unwrap();
+            let nw_endpoint = NwEndpoint::try_from(endpoint).unwrap();
             let config = nw_proxy_config_create_socksv5(nw_endpoint);
             drop(Retained::from_raw(nw_endpoint));
             config
@@ -427,8 +392,6 @@ impl InnerWebView {
         web_page_preferences.setAllowsContentJavaScript(false);
       }
 
-      #[cfg(target_os = "ios")]
-      config.setValue_forKey(Some(&_yes), ns_string!("allowsInlineMediaPlayback"));
 
       if attributes.autoplay {
         // <https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/mediatypesrequiringuseractionforplayback>
@@ -514,35 +477,10 @@ impl InnerWebView {
 
         webview
       };
-      #[cfg(target_os = "ios")]
-      let webview = {
-        let frame = ns_view.frame();
-        let webview: Retained<WryWebView> =
-          objc2::msg_send![super(webview), initWithFrame: frame, configuration: &**config];
-        // Without a background color the webview stays opaque and white, flashing before the
-        // page paints, so fall back to the system background to follow the current appearance.
-        let color = if let Some((red, green, blue, alpha)) = attributes.background_color {
-          objc2_ui_kit::UIColor::colorWithRed_green_blue_alpha(
-            red as f64 / 255.0,
-            green as f64 / 255.0,
-            blue as f64 / 255.0,
-            alpha as f64 / 255.0,
-          )
-        } else {
-          objc2_ui_kit::UIColor::systemBackgroundColor()
-        };
-        // setOpaque must come first since the color is applied too late on its own.
-        webview.setOpaque(false);
-        if !is_child {
-          ns_view.setBackgroundColor(Some(&color));
-        }
-        webview.setBackgroundColor(Some(&color));
-        webview
-      };
 
       // change background throttling policy if attributes.background_throttling is set
       // which works for iOS 17.0+,iPadOS 17.0+,Mac Catalyst 17.0+, macOS 14.0+, visionOS 1.0+
-      #[cfg(any(target_os = "ios", target_os = "macos"))]
+      #[cfg(target_os = "macos")]
       {
         let is_supported_os = (cfg!(target_os = "ios") && os_major_version >= 17)
           || (cfg!(target_os = "macos") && os_major_version >= 14);
@@ -585,19 +523,6 @@ impl InnerWebView {
         // <https://developer.apple.com/documentation/webkit/wkpreferences/tabfocuseslinks>
         // Available: macOS 12+
         _preference.setValue_forKey(Some(&_yes), ns_string!("tabFocusesLinks"));
-      }
-      #[cfg(target_os = "ios")]
-      {
-        webview.setAutoresizingMask(
-          UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
-        );
-
-        // disable scroll bounce by default
-        // https://developer.apple.com/documentation/webkit/wkwebview/1614784-scrollview?language=objc
-        // But not exist in objc2-web-kit
-        let scroll_view: Retained<UIScrollView> = objc2::msg_send![&webview, scrollView];
-        // let scroll_view: Retained<UIScrollView> = webview.ivars().scrollView; // FIXME: not test yet
-        scroll_view.setBounces(false)
       }
 
       if !attributes.visible {
@@ -667,9 +592,8 @@ impl InnerWebView {
       let navigation_policy_delegate = WryNavigationDelegate::new(
         webview.clone(),
         pending_scripts.clone(),
-        has_download_handler,
+        (has_download_handler, download_delegate.clone()),
         attributes.navigation_handler,
-        download_delegate.clone(),
         attributes.on_page_load_handler,
         pl_attrs.on_web_content_process_terminate_handler,
         mtm,
@@ -699,7 +623,6 @@ impl InnerWebView {
         }
       }
 
-      #[cfg_attr(target_os = "ios", allow(unused_mut))]
       let mut w = Self {
         id: webview_id,
         mtm,
@@ -709,10 +632,10 @@ impl InnerWebView {
         data_store,
         pending_scripts,
         ipc_handler_delegate,
-        document_title_changed_observer,
-        navigation_policy_delegate,
-        download_delegate,
-        ui_delegate,
+        _document_title_changed_observer: document_title_changed_observer,
+        _navigation_policy_delegate: navigation_policy_delegate,
+        _download_delegate: download_delegate,
+        _ui_delegate: ui_delegate,
         is_child,
         #[cfg(target_os = "macos")]
         parent_view: None,
@@ -785,16 +708,12 @@ impl InnerWebView {
             // Available: macOS 14+
             NSApplication::activate(&app);
           } else {
-            #[allow(deprecated)]
-            NSApplication::activateIgnoringOtherApps(&app, true);
+            // Deprecated in macOS 14, and the only way before it. Sent as a message to the same selector.
+            let _: () = objc2::msg_send![&*app, activateIgnoringOtherApps: true];
           }
         }
       }
 
-      #[cfg(target_os = "ios")]
-      {
-        ns_view.addSubview(&webview);
-      }
 
       Ok(w)
     }
@@ -1061,24 +980,6 @@ impl InnerWebView {
   }
 
   pub fn set_background_color(&self, _background_color: RGBA) -> Result<()> {
-    #[cfg(target_os = "ios")]
-    unsafe {
-      let (red, green, blue, alpha) = _background_color;
-
-      let color = objc2_ui_kit::UIColor::colorWithRed_green_blue_alpha(
-        red as f64 / 255.0,
-        green as f64 / 255.0,
-        blue as f64 / 255.0,
-        alpha as f64 / 255.0,
-      );
-
-      if !self.is_child {
-        self.ns_view.setBackgroundColor(Some(&color));
-      }
-      // This has to be monitored as it may clash with isOpaque = true.
-      // The webview background color may also applied too late so actually not that useful.
-      self.webview.setBackgroundColor(Some(&color));
-    }
 
     #[cfg(target_os = "macos")]
     unsafe {
@@ -1110,7 +1011,6 @@ impl InnerWebView {
   }
 
   pub fn bounds(&self) -> crate::Result<Rect> {
-    #[allow(unused_unsafe)]
     unsafe {
       let parent = self.webview.superview().unwrap();
       let parent_frame = parent.frame();
@@ -1135,7 +1035,7 @@ impl InnerWebView {
     }
   }
 
-  pub fn set_bounds(&self, #[allow(unused)] bounds: Rect) -> crate::Result<()> {
+  pub fn set_bounds(&self, bounds: Rect) -> crate::Result<()> {
     #[cfg(target_os = "macos")]
     if self.is_child {
       let window = self.webview.window().unwrap();
@@ -1174,10 +1074,6 @@ impl InnerWebView {
     if let Some(window) = self.webview.window() {
       #[cfg(target_os = "macos")]
       window.makeFirstResponder(Some(&self.ns_view));
-      #[cfg(target_os = "ios")]
-      unsafe {
-        window.becomeFirstResponder()
-      };
     }
 
     Ok(())
@@ -1560,7 +1456,6 @@ impl Drop for InnerWebView {
 /// macOS:
 ///   Default coordinate system: a bottom-left is (0, 0) and y increasing upwards.
 ///   Flipped coordinate system: a top-left is (0, 0) and y increasing downwards.
-#[allow(dead_code)]
 unsafe fn window_position(view: &NSView, x: i32, y: i32, height: f64) -> CGPoint {
   let is_flipped = {
     #[cfg(target_os = "macos")]
