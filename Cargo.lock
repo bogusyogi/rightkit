@@ -11313,7 +11313,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-mobile-runtime"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "git2",
@@ -12020,7 +12020,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-context"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
@@ -12499,7 +12499,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-tools"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
@@ -12522,7 +12522,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-tui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-agent-coding-tools",
@@ -13721,7 +13721,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-ledger"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "comrak",
  "flate2",
@@ -13813,7 +13813,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "comrak",
@@ -15626,7 +15626,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-client"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -15635,7 +15635,6 @@ dependencies = [
  "rightkit-agent-engine-runtime-resources",
  "rightkit-agent-policy",
  "rightkit-agent-transcript",
- "rightkit-chat-bridge",
  "rightkit-child-process",
  "rightkit-context-client",
  "rightkit-context-protocol",
@@ -15643,7 +15642,6 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-fs",
  "rightkit-logs",
- "rightkit-memory-core",
  "rightkit-time",
  "serde",
  "serde_json",

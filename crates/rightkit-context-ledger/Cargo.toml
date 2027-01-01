@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-context-ledger"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Ledger layer of the context runtime: document navigation, provenance, authorization, catalog and checkpoints."
@@ -20,7 +20,7 @@ llmlingua-onnx = ["dep:tokenizers"]
 [dependencies]
 rightkit-context-store = { version = "0.1.0", path = "../rightkit-context-store" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
-rightkit-memory-client = { version = "0.5.0", path = "../rightkit-memory-client" }
+rightkit-memory-client = { version = "0.6.0", path = "../rightkit-memory-client" }
 rightkit-search = { version = "0.4.6", path = "../rightkit-search", default-features = false }
 rightkit-memory-store = { version = "0.4.0", path = "../rightkit-memory-store" }
 rightkit-memory-core = { version = "0.4.0", path = "../rightkit-memory-core", features = ["embed"] }

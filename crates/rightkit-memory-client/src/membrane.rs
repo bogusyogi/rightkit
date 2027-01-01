@@ -36,7 +36,7 @@
 //! or Linux payload is untrusted. A macOS payload from Pulse verifies without them.
 
 use crate::backend::types::normalize_scope;
-use rightkit_memory_core::MemoryTier;
+use crate::backend::types::MemoryTier;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

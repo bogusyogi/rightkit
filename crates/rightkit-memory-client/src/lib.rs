@@ -1,8 +1,9 @@
 //! `rightkit-memory-client` — the client of the RightKit memory engine (`rightkit-memory`, which
 //! is `rightkit-memory-core` and `rightkit-memory-store`): a typed backend ([`backend`]) over the
 //! external membrane CLI ([`membrane`]), durable-write screening, the consolidation-status
-//! projection and a small in-memory `MemoryStore`. Tiers and memory rows are the engine's own
-//! types (`rightkit_memory_core::{MemoryTier, MemoryEntry}`). The engine owns ranking, tiering and
+//! projection and a small in-memory `MemoryStore`. Tiers and memory rows
+//! ([`backend::types::MemoryTier`], [`backend::types::MemoryEntry`]) are declared here and match the
+//! engine's JSON. The engine owns ranking, tiering and
 //! retrieval; this crate ships no embedder and no retrieval router.
 
 #[cfg(feature = "host")]

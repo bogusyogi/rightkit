@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Needs `rightkit-memory-client` 0.6, which declares the memory tier and row itself and no longer depends on `rightkit-memory-core` or `rightkit-chat-bridge`.
+
 ## 0.4.0
 
 - Split into `rightkit-context-store`, `-ledger`, `-pipeline` and `-signals`; this crate re-exports them under the same paths.

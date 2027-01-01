@@ -5,7 +5,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rightkit_agent_transcript::peer_mirror;
-use rightkit_chat_bridge::chat::{deliver_claude, deliver_codex};
 use serde_json::{Map, Value};
 
 use crate::transcript_sources::{
@@ -40,19 +39,9 @@ pub struct ProtectedSync<'a> {
     pub peer_mirrors: PathBuf,
 }
 
-/// The Codex sessions folder and every Claude `sessions` folder of one account.
-type AccountFolders = (PathBuf, Vec<PathBuf>);
-
-/// Those of the account on this computer.
-fn account_folders() -> AccountFolders {
-    (
-        deliver_codex::codex_home().join("sessions"),
-        deliver_claude::sessions_dirs()
-            .into_iter()
-            .map(|(sessions, _)| sessions)
-            .collect(),
-    )
-}
+/// The Codex sessions folder and every Claude `sessions` folder of one account. The host finds
+/// them; this crate does not look for a chat program.
+pub type AccountFolders = (PathBuf, Vec<PathBuf>);
 
 /// How a mirror label stands: ended when its pairing was revoked and no paired computer goes by it.
 fn pairing_of(label: &str, (peers, ended): &Registry) -> Pairing {
@@ -67,19 +56,9 @@ fn pairing_of(label: &str, (peers, ended): &Registry) -> Pairing {
 impl TranscriptSources {
     /// [`TranscriptSources::sync_local`] under the host's protected settings, failing closed. With
     /// no settings to read nothing is asked and nothing changes; with them, the lane is on only
-    /// where `switch` holds `true`.
+    /// where `switch` holds `true`. `account` is asked only then, so a host whose settings cannot be
+    /// read, or whose lane is off, looks for no chat program.
     pub fn sync_protected(
-        &self,
-        state: &Path,
-        input: ProtectedSync<'_>,
-        registry: impl FnOnce() -> Option<Registry>,
-        pending: impl FnOnce() -> Option<Vec<String>>,
-        gone: impl FnOnce(io::Result<()>),
-    ) -> ManifestChange {
-        self.protected_in(state, input, registry, account_folders, pending, gone)
-    }
-
-    fn protected_in(
         &self,
         state: &Path,
         input: ProtectedSync<'_>,
@@ -92,7 +71,7 @@ impl TranscriptSources {
             return ManifestChange::None;
         };
         let registry = registry();
-        self.local_in(
+        self.sync_local(
             state,
             LocalSync {
                 on: protected
@@ -110,18 +89,9 @@ impl TranscriptSources {
     }
 
     /// [`TranscriptSources::sync`] at the present time, with the Codex and Claude folders of the
-    /// account on this computer. `pending` and `gone` are as there.
+    /// account on this computer, which `account` names when the lane is on. `pending` and `gone` are
+    /// as there.
     pub fn sync_local(
-        &self,
-        state: &Path,
-        input: LocalSync<'_>,
-        pending: impl FnOnce() -> Option<Vec<String>>,
-        gone: impl FnOnce(io::Result<()>),
-    ) -> ManifestChange {
-        self.local_in(state, input, account_folders, pending, gone)
-    }
-
-    fn local_in(
         &self,
         state: &Path,
         input: LocalSync<'_>,
@@ -173,6 +143,7 @@ mod protected_tests {
                 peer_mirrors: PathBuf::new(),
             },
             || unreachable!("the registry is not read"),
+            || unreachable!("the account's folders are not looked for"),
             || unreachable!("the engine is not asked"),
             |_| unreachable!("nothing is made"),
         );
@@ -196,7 +167,8 @@ mod protected_tests {
             std::fs::create_dir_all(&state).unwrap();
             let mut protected = Map::new();
             protected.insert("lane".to_string(), value);
-            TranscriptSources::new().protected_in(
+            let asked = std::cell::Cell::new(false);
+            TranscriptSources::new().sync_protected(
                 &state,
                 ProtectedSync {
                     protected: Some(&protected),
@@ -205,7 +177,10 @@ mod protected_tests {
                     peer_mirrors: dir.join("mirrors"),
                 },
                 || None,
-                || (dir.join("codex"), vec![dir.join("claude")]),
+                || {
+                    asked.set(true);
+                    (dir.join("codex"), vec![dir.join("claude")])
+                },
                 || None,
                 |_| {},
             );
@@ -213,6 +188,11 @@ mod protected_tests {
                 std::fs::read_to_string(state.join(crate::transcript_sources::MANIFEST_FILE))
                     .unwrap_or_default();
             assert_eq!(manifest.contains("chatgpt-export"), on, "case {index}");
+            assert_eq!(
+                asked.get(),
+                on,
+                "the folders are looked for only when on, case {index}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
