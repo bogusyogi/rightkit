@@ -64,3 +64,13 @@ test("native pnpm readers never race the full install to reserve its store", () 
   assert.equal(write.with.key, read.with.key + "-${{ github.run_id }}-${{ github.run_attempt }}");
   assert.ok(steps.indexOf(write) > steps.findIndex((s) => s.name === "Install frozen pnpm dependencies"));
 });
+
+test("filtered dependent checks restore the native store without competing to save it", () => {
+  const closure = parseYaml(readFileSync(new URL("../../.github/workflows/ci-closure.yml", import.meta.url), "utf8"));
+  for (const host of ["windows", "macos"]) {
+    const setup = closure.jobs["closure-" + host].steps.find((s) => s.uses === "./.github/actions/rk-setup");
+    assert.equal(setup.with["pnpm-cache-role"], "reader");
+    assert.equal(setup.with["install-filter"], "--filter rightkit-shared");
+    assert.equal(setup.with["ignore-install-scripts"], "true");
+  }
+});

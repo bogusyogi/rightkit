@@ -172,6 +172,7 @@ jobs:
           # gate build's preflight runs the repository's node checks, which parse TOML with the root package's smol-toml.
           install-dependencies: "true"
           rust: "true"
+          pnpm-cache-role: reader
           # Closure jobs run cargo check only: no npm package is installed or built, so no lifecycle script runs.
           install-filter: --filter rightkit-shared
           ignore-install-scripts: "true"
@@ -265,6 +266,7 @@ jobs:
           # gate build's preflight runs the repository's node checks, which parse TOML with the root package's smol-toml.
           install-dependencies: "true"
           rust: "true"
+          pnpm-cache-role: reader
           # Closure jobs run cargo check only: no npm package is installed or built, so no lifecycle script runs.
           install-filter: --filter rightkit-shared
           ignore-install-scripts: "true"
