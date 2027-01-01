@@ -175,3 +175,32 @@ test("a changed third-party version in Cargo.lock tests its direct users and che
   const rows = ["near", "far", "apart"].map((name) => ({ name, dir: `crates/${name}` }));
   assert.deepEqual(selectRust({ changedPaths: ["Cargo.lock"], members: rows, configChanged: new Set(["near"]), lockChecked: new Set(["far", "near"]) }), { all: false, test: ["near"], check: ["far"] });
 });
+
+// Cargo.lock dependency strings disambiguate versions and sources when more than one package shares a name.
+const exactLock = (rows) => select.parseLock(rows.map(([name, version, source, deps = [], checksum]) => `[[package]]\nname = "${name}"\nversion = "${version}"\n${source ? `source = "${source}"\n` : ""}${checksum ? `checksum = "${checksum}"\n` : ""}dependencies = [\n${deps.map((d) => ` "${d}",\n`).join("")}\n]\n`).join("\n"));
+const exactSelection = (before, after, members) => { const r = select.lockChange(exactLock(before), exactLock(after), members); return [[...r.test].sort(), [...r.check].sort(), r.unreached]; };
+
+test("Cargo.lock selection follows versioned package identities, not unrelated generations of the same name", () => {
+  const rows = (version) => [["modern", "1", "", [`wire ${version}`]], ["legacy", "1", "", ["wire 1"]], ["far-modern", "1", "", ["modern"]], ["far-legacy", "1", "", ["legacy"]], ["wire", "1", "registry"], ["wire", version, "registry"]];
+  assert.deepEqual(exactSelection(rows("2"), rows("3"), ["modern", "legacy", "far-modern", "far-legacy"]), [["modern"], ["far-modern"], []]);
+});
+
+test("Cargo.lock selection follows source identities and recognizes a removed dependency", () => {
+  const lock = (checksum) => [["first", "1", "", ["wire 1 (registry-a)"]], ["second", "1", "", ["wire 1 (registry-b)"]], ["wire", "1", "registry-a", [], checksum], ["wire", "1", "registry-b"]];
+  assert.deepEqual(exactSelection(lock("old"), lock("new"), ["first", "second"]), [["first"], [], []]);
+  assert.deepEqual(exactSelection([["near", "1", "", ["wire"]], ["far", "1", "", ["near"]], ["wire", "1", "registry"]], [["near", "1", ""], ["far", "1", "", ["near"]]], ["near", "far"]), [["near"], ["far"], []]);
+});
+
+test("Cargo.lock selection ignores a changed spelling of an unchanged edge, but refuses unresolved or ambiguous package identities", () => {
+  const before = [["near", "1", "", ["wire"]], ["wire", "1", "registry"]];
+  const after = [["near", "1", "", ["wire 1"]], ["wire", "1", "registry"], ["wire", "2", "registry"]];
+  assert.deepEqual(exactSelection(before, after, ["near"]), [[], [], ["wire"]]);
+  assert.throws(() => exactSelection(before, [["near", "1", "", ["wire"]], ["wire", "1", "registry"], ["wire", "2", "registry"]], ["near"]), /ambiguous|unresolved/);
+  assert.throws(() => exactSelection(before, [["near", "1", "", ["missing"]], ["wire", "1", "registry"]], ["near"]), /ambiguous|unresolved/);
+});
+
+test("Cargo.lock selection checks a repointed transitive edge and tests a repointed direct edge even when both versions already existed", () => {
+  const rows = (version) => [["near", "1", "", ["outer"]], ["direct", "1", "", [`wire ${version}`]], ["far", "1", "", ["near"]], ["outer", "1", "registry", [`wire ${version}`]], ["wire", "1", "registry"], ["wire", "2", "registry"]];
+  assert.deepEqual(exactSelection(rows("1"), rows("2"), ["near", "direct", "far"]), [["direct"], ["far", "near"], []]);
+  assert.throws(() => select.lockChange(exactLock([]), exactLock(rows("1")), ["near"]), /no package identities/);
+});
