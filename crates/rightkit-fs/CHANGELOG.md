@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.11
+
+- Added: `private::open_read_owned` opens a file for reading when the current user owns it and nobody else can change it, and lets others read it. It is for a file whose content is trusted but not secret, in a profile that other local accounts may read. `verify_owner_only` is unchanged.
+
 ## 0.5.10
 
 - `PinnedFolder` holds a checked folder by handle and names its entries through it, and `open_exact` reads a resolved path only if the opened file is really there.
