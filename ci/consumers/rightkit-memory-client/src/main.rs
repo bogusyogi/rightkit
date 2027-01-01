@@ -22,9 +22,10 @@ fn check(ok: bool, what: &str) {
 
 fn roots_of(dir: &Path) -> LocatorRoots {
     LocatorRoots {
-        membrane_state: None,
+        membrane_state: Some(dir.join("state")),
         pulse_helpers: Vec::new(),
-        shared_runtime: Some(dir.to_path_buf()),
+        // The pinned 0.5 consumer and 0.6 candidate exercise the same on-disk fixture.
+        shared_runtime: Some(dir.join("current/bin")),
     }
 }
 
@@ -76,10 +77,13 @@ fn rebind_race() {
     };
     let with = base.join("with");
     let without = base.join("without");
-    std::fs::create_dir(&with).expect("create the root that holds a payload");
+    std::fs::create_dir_all(with.join("current/bin"))
+        .expect("create the root that holds a payload");
     std::fs::create_dir(&without).expect("create the empty root");
-    std::fs::write(with.join(BINARY_NAME), b"x").expect("write the stand-in payload");
+    std::fs::write(with.join("current/bin").join(BINARY_NAME), b"x")
+        .expect("write the stand-in payload");
     let expected = with
+        .join("current/bin")
         .join(BINARY_NAME)
         .canonicalize()
         .expect("resolve the stand-in payload");

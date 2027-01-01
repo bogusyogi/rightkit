@@ -21,8 +21,8 @@
 //! handle apply the trust checks.
 //!
 //! A platform with no OS code signature (Linux) has its own artifact rule, with the same owner
-//! check before it and the same protocol check after it: the payload must be the shared
-//! runtime's copy, and its SHA-256 and size must be the ones the signed runtime-artifact
+//! check before it and the same protocol check after it. The CLI in current/bin must
+//! match the SHA-256 and size recorded in the signed runtime-artifact
 //! manifest stored beside it records ([`SIGNED_MANIFEST_FILE`], verified against the suite's
 //! pinned key by the host's [`HostChecks::signed_manifest`]). Nothing else is trusted there: not
 //! a resident's word, not an unsigned `manifest.json`, and no environment variable, argument or
@@ -30,8 +30,7 @@
 //!
 //! Four checks need crates this one does not link (the suite root, SHA-256, Authenticode, the
 //! runtime-artifact signature), so the host supplies them once with [`install_host_checks`].
-//! Until it does, this crate fails closed: the shared runtime is not a candidate, and a Windows
-//! or Linux payload is untrusted. macOS verifies the CLI without them.
+//! Until then, Windows and Linux reject the CLI. macOS verifies it without host checks.
 
 use crate::backend::types::normalize_scope;
 use crate::backend::types::MemoryTier;
@@ -75,7 +74,7 @@ pub struct SignedPayloadRecord {
     pub size: u64,
 }
 
-/// A host's signed-manifest check. Given the shared runtime's folder, `Ok` only when the
+/// A host's signed-manifest check. Given the expected payload folder, `Ok` only when the
 /// envelope in [`SIGNED_MANIFEST_FILE`] there carries a valid signature by the suite's pinned
 /// runtime-artifact key and names the kind [`SHARED_RUNTIME_KIND`], this machine's OS and
 /// architecture, and the file [`BINARY_NAME`]. The key is compiled into the host; nothing on
@@ -1740,6 +1739,12 @@ pub struct LocatorRoots {
 }
 
 impl LocatorRoots {
+    /// The only directory eligible for standalone CLI discovery and signed manifests.
+    pub fn product_bin(&self) -> Option<PathBuf> {
+        let root = self.membrane_state.as_deref()?.parent()?;
+        root.is_absolute().then(|| root.join("current/bin"))
+    }
+
     /// Use the same per-user product root as Membrane. No variable supplies a binary.
     pub fn installed() -> Self {
         Self::installed_with(&|name| std::env::var_os(name))
@@ -1759,10 +1764,9 @@ impl LocatorRoots {
                 PathBuf::from(home).join("Library/Application Support/Orthic Labs/Membrane/state")
             })
         } else {
-            // Follow Membrane’s XDG data root on Linux.
+            // Use the XDG data root on Linux.
             profile("XDG_DATA_HOME")
                 .map(PathBuf::from)
-                .filter(|base| base.is_absolute())
                 .or_else(|| {
                     home.as_ref()
                         .map(|home| PathBuf::from(home).join(".local/share"))
@@ -1779,10 +1783,10 @@ impl LocatorRoots {
 /// Discover only the sibling of Membrane's state directory identified by the product
 /// install contract. Keep invalid entries for verification so a refusal differs from absence.
 pub fn candidates(roots: &LocatorRoots) -> Vec<PayloadCandidate> {
-    let Some(root) = roots.membrane_state.as_deref().and_then(Path::parent) else {
+    let Some(bin) = roots.product_bin() else {
         return Vec::new();
     };
-    let binary = root.join("current/bin").join(BINARY_NAME);
+    let binary = bin.join(BINARY_NAME);
     if matches!(std::fs::symlink_metadata(&binary), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     {
         return Vec::new();
@@ -1989,8 +1993,8 @@ fn signature_check(path: &Path) -> Result<PathBuf, String> {
 /// The artifact rule of a platform with no OS code signature (Adrian, 9 December 2026,
 /// orthic#27 P5). `binary` is canonical and has passed the owner check. It is trusted only when
 /// all of these hold:
-/// - it is the shared runtime's copy, `<suite>/tools/membrane-runtime/current/membrane`,
-///   whoever named it (a resident that runs that copy is the same file);
+/// - it is the expected file in the selected install directory. Standalone discovery
+///   always derives that directory from the product root, never from the candidate;
 /// - that folder belongs to this user (or root) and no other user can write it, so the file
 ///   cannot be swapped between the check and the run;
 /// - the host's [`SignedManifest`] check accepts the envelope stored in the folder;
@@ -2066,9 +2070,13 @@ fn artifact_digest(binary: &Path, source: PayloadSource) -> Result<Option<String
         "the host installed no signed-manifest check, and this platform has no OS code signature"
             .to_owned()
     })?;
+    let directory = match source {
+        PayloadSource::Standalone => LocatorRoots::installed().product_bin(),
+        _ => checks.shared_runtime_dir.clone(),
+    };
     signed_manifest_digest(
         binary,
-        checks.shared_runtime_dir.as_deref(),
+        directory.as_deref(),
         checks.sha256_file,
         checks.signed_manifest,
     )
@@ -2475,6 +2483,43 @@ mod locator_tests {
             TrustCheck::default().refusal(),
             Some(MembraneOutcome::Untrusted)
         );
+    }
+
+    #[test]
+    fn the_product_root_is_the_only_source_for_discovery_and_manifest_checks() {
+        let home = temp_dir("product-root").canonicalize().expect("profile");
+        let roots = LocatorRoots::installed_with(&|name| match name {
+            "LOCALAPPDATA" | "HOME" | "XDG_DATA_HOME" => Some(home.clone().into_os_string()),
+            _ => None,
+        });
+        let base = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support")
+        } else {
+            home.clone()
+        };
+        let bin = base.join("Orthic Labs/Membrane/current/bin");
+        assert_eq!(roots.product_bin(), Some(bin.clone()));
+        assert!(roots.pulse_helpers.is_empty());
+        assert!(roots.shared_runtime.is_none());
+        std::fs::create_dir_all(&bin).expect("install");
+        let binary = bin.join(BINARY_NAME);
+        std::fs::write(&binary, b"cli").expect("binary");
+        assert_eq!(candidates(&roots)[0].binary, binary);
+        #[cfg(unix)]
+        {
+            let check = || {
+                signed_manifest_digest(
+                    &binary,
+                    roots.product_bin().as_deref(),
+                    length_sha256,
+                    record_from_folder,
+                )
+            };
+            assert!(check().is_err());
+            std::fs::write(bin.join("record.txt"), format!("{:064x} 3", 3)).expect("record");
+            assert_eq!(check(), Ok(format!("sha256:{:064x}", 3)));
+        }
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
