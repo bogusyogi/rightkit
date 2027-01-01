@@ -221,10 +221,66 @@ function movedCode(repo, anchor, commit) {
   };
   return { from, allowed };
 }
+// A crate copied from an outside library keeps the waivers it came with that cannot be removed (Adrian, 1 January 2027: "waivers that can't be
+// removed can be recorded per crate"). The record is crates/<crate>/upstream-waivers.json: the library and release the code came from, and per file
+// and lint set how many waivers stay and why. Only what is recorded is excused: another lint, one more than recorded or a crate without a record is
+// still an added waiver, and an entry the code no longer needs is reported, so the record can only shrink with the code.
+const UPSTREAM_WAIVERS = "upstream-waivers.json";
+const lintKey = (lints) => [...lints].sort().join(",");
+function upstreamRecord(root, crate) {
+  const record = readJson(root, crate + "/" + UPSTREAM_WAIVERS);
+  if (!record) return null;
+  const problems = [];
+  const text = (v) => typeof v === "string" && v.trim().length > 0;
+  if (!text(record.upstream?.name) || !text(record.upstream?.version)) problems.push("names no upstream library and version");
+  const kept = new Map();
+  for (const entry of Array.isArray(record.waivers) ? record.waivers : []) {
+    const ok = text(entry?.file) && !entry.file.includes("..") && Array.isArray(entry.lints) && entry.lints.length > 0 && entry.lints.every(text) && Number.isInteger(entry.count) && entry.count > 0 && text(entry.reason);
+    if (!ok) { problems.push("has an entry without file, lints, a count above zero and a reason"); continue; }
+    const key = crate + "/" + entry.file + "\n" + lintKey(entry.lints);
+    if (kept.has(key)) { problems.push("lists " + entry.file + " [" + lintKey(entry.lints) + "] twice"); continue; }
+    kept.set(key, entry.count);
+  }
+  return { kept, problems };
+}
+function upstreamKept({ root, files }) {
+  const records = new Map(); const out = [];
+  for (const file of files) {
+    const crate = crateOf(file);
+    if (!crate || file !== crate + "/" + UPSTREAM_WAIVERS) continue;
+    const record = upstreamRecord(root, crate);
+    if (!record) continue;
+    records.set(crate, record);
+    const where = crate + "/" + UPSTREAM_WAIVERS;
+    for (const problem of record.problems) out.push({ file: where, subject: where, problem: where + " " + problem, fix: "give the upstream name and version, and for each entry its file, lints, count and reason" });
+    const present = new Map();
+    for (const key of record.kept.keys()) {
+      const name = key.split("\n")[0];
+      if (!present.has(name)) present.set(name, waiversIn(readText(root, name) ?? "", waiverKindOf(name)));
+      const have = present.get(name).filter((w) => w.lints?.length && name + "\n" + lintKey(w.lints) === key).length;
+      if (have < record.kept.get(key)) out.push({ file: where, subject: where, problem: where + " records " + record.kept.get(key) + " waiver(s) [" + key.split("\n")[1] + "] in " + name.slice(crate.length + 1) + " but the file holds " + have, fix: "lower the count or remove the entry: the record only covers waivers the code still carries" });
+    }
+  }
+  // Takes the recorded waivers out of a file's list, at most the recorded number for each lint set.
+  const unrecorded = (file, waivers) => {
+    const record = records.get(crateOf(file));
+    if (!record) return waivers;
+    const left = new Map(record.kept);
+    return waivers.filter((w) => {
+      if (!w.lints?.length) return true;
+      const key = file + "\n" + lintKey(w.lints);
+      if (!(left.get(key) > 0)) return true;
+      left.set(key, left.get(key) - 1);
+      return false;
+    });
+  };
+  return { unrecorded, problems: out };
+}
 export function lintWaiversAdded({ root, commit, files, repo, sourceBase = null }) {
   const at = sourceBase ? { anchor: sourceBase, how: "the selected source base" } : waiverAnchor(repo, commit);
   if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch " + at.trunk + " into this repository, then check again" }];
-  const out = [];
+  const upstream = upstreamKept({ root, files });
+  const out = [...upstream.problems];
   // A file the commit does not change since the anchor holds the same waivers as at the anchor, so only changed files are compared: one git diff
   // instead of a git cat-file process per waiver-bearing file (35.7 s on RightKit, rightkit#2053, GC-A27). The changed ones are read in one batch.
   let changed = null;
@@ -240,7 +296,7 @@ export function lintWaiversAdded({ root, commit, files, repo, sourceBase = null 
   const anchored = held.length ? readObjects(repo, held.map(({ file }) => was(file))) : new Map();
   for (const { file, now: all } of held) {
     const allowed = moved.allowed(file);
-    const now = all.filter((w) => !(w.lints?.length && w.lints.every((lint) => allowed.has(lint))));
+    const now = upstream.unrecorded(file, all.filter((w) => !(w.lints?.length && w.lints.every((lint) => allowed.has(lint)))));
     const object = anchored.get(was(file));
     let before = 0;
     if (object?.type === "blob") { try { before = waiversIn(object.bytes.toString("utf8"), waiverKindOf(file)).length; } catch { before = 0; } }

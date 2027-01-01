@@ -161,6 +161,37 @@ test("a crate split carries the waivers of the crate its code came from, and no 
   assert.deepEqual(problems("pub mod part;\n", code, "#[allow(clippy::type_complexity)]\npub fn other() {}\n"), ["crates/other/src/lib.rs"], "a crate that already existed");
 });
 
+test("a copied crate keeps only the upstream waivers its record names", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  write("crates/other/Cargo.toml", '[package]\nname = "other"\n');
+  write("crates/other/src/lib.rs", "pub fn other() {}\n");
+  git("add", ".");
+  git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  write("crates/copy/Cargo.toml", '[package]\nname = "copy"\n');
+  const ffi = "#[allow(non_snake_case)]\npub fn windowDidResize() {}\n";
+  const entry = (over = {}) => ({ file: "src/lib.rs", lints: ["non_snake_case"], count: 1, reason: "an Objective-C selector keeps its spelling", ...over });
+  const record = (waivers, upstream = { name: "lib", version: "1.2.3" }) => JSON.stringify({ upstream, waivers });
+  const problems = (source, recorded, other = "pub fn other() {}\n") => {
+    write("crates/copy/src/lib.rs", source); write("crates/other/src/lib.rs", other);
+    if (recorded === null) fs.rmSync(path.join(dir, "crates/copy/upstream-waivers.json"), { force: true }); else write("crates/copy/upstream-waivers.json", recorded);
+    git("add", "-A");
+    const tree = git("write-tree");
+    const files = git("ls-files").split("\n");
+    return sourceRulesFor(base).find((r) => r.id === "lint-waiver-added").run({ root: dir, repo: dir, commit: tree, files }).map((p) => p.file);
+  };
+  assert.deepEqual(problems(ffi, record([entry()])), [], "the recorded waiver stays");
+  assert.deepEqual(problems(ffi, null), ["crates/copy/src/lib.rs"], "no record, no waiver");
+  assert.deepEqual(problems(ffi + "#[allow(dead_code)]\nfn unused() {}\n", record([entry()])), ["crates/copy/src/lib.rs"], "a lint the record does not name");
+  assert.deepEqual(problems(ffi + ffi.replace("Resize", "Move"), record([entry()])), ["crates/copy/src/lib.rs"], "one more than recorded");
+  assert.deepEqual(problems("#[allow(non_snake_case, dead_code)]\npub fn windowDidResize() {}\n", record([entry()])), ["crates/copy/upstream-waivers.json", "crates/copy/src/lib.rs"], "a widened waiver is not the recorded one");
+  assert.deepEqual(problems("pub fn window_did_resize() {}\n", record([entry()])), ["crates/copy/upstream-waivers.json"], "a stale entry");
+  assert.deepEqual(problems(ffi, record([entry({ reason: "" })])), ["crates/copy/upstream-waivers.json", "crates/copy/src/lib.rs"], "an entry without a reason excuses nothing");
+  assert.deepEqual(problems(ffi, record([entry()], { name: "lib" })), ["crates/copy/upstream-waivers.json"], "a record without the upstream version");
+  assert.deepEqual(problems(ffi, record([entry()]), "#[allow(non_snake_case)]\npub fn otherThing() {}\n"), ["crates/other/src/lib.rs"], "another crate is not covered");
+});
+
 test("committing an unrelated edit cannot hide an earlier frozen-package violation", (t) => {
   const { dir, git } = history(t);
   const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
