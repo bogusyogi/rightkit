@@ -83,11 +83,17 @@ impl Default for Rect {
   }
 }
 
+type Responder = Box<dyn FnOnce(Response<Cow<'static, [u8]>>)>;
+type CustomProtocolHandler =
+  dyn Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync;
+type DownloadStartedHandler = Box<dyn FnMut(String, &mut PathBuf) -> bool + 'static>;
+type DownloadCompletedHandler = Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>;
+
 /// Resolves a custom protocol [`Request`] asynchronously.
 ///
 /// See [`WebViewBuilder::with_asynchronous_custom_protocol`] for more information.
 pub struct RequestAsyncResponder {
-  pub(crate) responder: Box<dyn FnOnce(Response<Cow<'static, [u8]>>)>,
+  pub(crate) responder: Responder,
 }
 
 // SAFETY: even though the webview bindings do not indicate the responder is Send,
@@ -269,8 +275,7 @@ struct WebViewAttributes<'a> {
   /// - Android: Android has `assets` and `resource` path finder to
   ///   locate your files in those directories. For more information, see [Loading in-app content](https://developer.android.com/guide/webapps/load-local-content) page.
   /// - iOS: To get the path of your assets, you can call [`CFBundle::resources_path`](https://docs.rs/core-foundation/latest/core_foundation/bundle/struct.CFBundle.html#method.resources_path). So url like `wry://assets/index.html` could get the html file in assets directory.
-  pub custom_protocols:
-    HashMap<String, Box<dyn Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync>>,
+  pub custom_protocols: HashMap<String, Box<CustomProtocolHandler>>,
 
   /// The IPC handler to receive the message from Javascript on webview
   /// using `window.ipc.postMessage("insert_message_here")` to host Rust code.
@@ -307,7 +312,7 @@ struct WebViewAttributes<'a> {
   /// absolute. The closure returns a `bool` to allow or deny the download.
   ///
   /// [`Self::default()`] sets a handler allowing all downloads to match browser behavior.
-  pub download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool + 'static>>,
+  pub download_started_handler: Option<DownloadStartedHandler>,
 
   /// A download completion handler to manage downloads that have finished.
   ///
@@ -322,7 +327,7 @@ struct WebViewAttributes<'a> {
   ///
   /// - **macOS**: The second parameter indicating the path the file was saved to, is always empty,
   ///   due to API limitations.
-  pub download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+  pub download_completed_handler: Option<DownloadCompletedHandler>,
 
   /// A new window request handler to decide if incoming url is allowed to be opened.
   ///
@@ -542,6 +547,12 @@ pub struct WebViewBuilder<'a> {
   platform_specific: PlatformSpecificWebViewAttributes,
   /// Records errors before the [`WebViewBuilder::build`] is called
   error: crate::Result<()>,
+}
+
+impl Default for WebViewBuilder<'_> {
+  fn default() -> Self {
+    Self::new()
+  }
 }
 
 impl<'a> WebViewBuilder<'a> {

@@ -28,7 +28,7 @@ Nothing of the Windows or macOS API is removed.
 
 - Linux and BSD (WebKitGTK): `src/webkitgtk/`, `WebViewBuilderExtUnix`, `WebViewExtUnix`, the GTK error variants and
   the Linux-only fields and branches.
-- Android: `src/android/` (with its Kotlin files), `src/inject_initialization_scripts.rs`, the Android traits and error
+- Android: the host mapping in `src/custom_protocol_workaround.rs` and its tests; `src/android/` (with its Kotlin files), `src/inject_initialization_scripts.rs`, the Android traits and error
   variants, and the Kotlin generation in `build.rs`.
 - iOS: `src/wkwebview/ios/`, the iOS traits and the iOS-only branches.
 - Features `serde`; the code behind `linux-body` and `x11` (both names remain, empty).
@@ -49,14 +49,21 @@ A few `cfg!(target_os = "ios")` expressions and doc lines about other systems re
 `rightkit-webview2` is accepted, change the dependency to
 `webview2-com = { package = "rightkit-webview2", version = "..." }`.
 
-## Format and lint waivers
+## Format
 
 Upstream's `rustfmt.toml` is kept, so the code keeps upstream's two-space format.
 
-RightKit preflight (G30) accepts no lint waiver in a new crate, so upstream's `allow` attributes are removed. Each was
-replaced without an intended change of behaviour: unused fields and bindings are renamed, FFI type aliases are camel
-case, two private functions take a pair, and the two deprecated AppKit names are reached as the constant's string value
-and by a direct message to the same selector. Lints that only a compile on Windows or macOS can show are not yet checked.
+## Lint waivers kept from upstream
+
+| File | Item | Lint | Reason |
+|---|---|---|---|
+| `src/wkwebview/drag_drop.rs` | import of `NSFilenamesPboardType` | `deprecated` | AppKit deprecated it. Some drag sources publish only this type, so there is no like-for-like replacement. |
+| `src/wkwebview/drag_drop.rs` | the block that reads it in `collect_paths` | `deprecated` | Same. |
+| `src/wkwebview/mod.rs` | the `activateIgnoringOtherApps` call | `deprecated` | Deprecated in macOS 14. `activate` does not exist before 14. |
+
+Upstream's other `allow` attributes are removed, each without an intended change of behaviour: unused fields and bindings
+are renamed, FFI type aliases are camel case, two private functions take a pair, and long types have private names.
+`WebViewBuilder` gains `Default`, which is the one addition to the public API.
 
 ## The runtime patch
 

@@ -255,7 +255,7 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
   fn DragEnter(
     &self,
     data_obj: windows_core::Ref<'_, IDataObject>,
-    _grfKeyState: MODIFIERKEYS_FLAGS,
+    _key_state: MODIFIERKEYS_FLAGS,
     pt: &POINTL,
     effect: *mut DROPEFFECT,
   ) -> windows::core::Result<()> {
@@ -305,7 +305,7 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
 
   fn DragOver(
     &self,
-    _grfKeyState: MODIFIERKEYS_FLAGS,
+    _key_state: MODIFIERKEYS_FLAGS,
     pt: &POINTL,
     effect: *mut DROPEFFECT,
   ) -> windows::core::Result<()> {
@@ -331,7 +331,7 @@ impl IDropTarget_Impl for DragDropTarget_Impl {
   fn Drop(
     &self,
     data_obj: windows_core::Ref<'_, IDataObject>,
-    _grfKeyState: MODIFIERKEYS_FLAGS,
+    _key_state: MODIFIERKEYS_FLAGS,
     pt: &POINTL,
     _effect: *mut DROPEFFECT,
   ) -> windows::core::Result<()> {

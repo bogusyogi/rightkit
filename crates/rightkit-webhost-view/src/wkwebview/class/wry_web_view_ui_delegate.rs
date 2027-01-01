@@ -273,7 +273,7 @@ define_class!(
               Box::new(move || {
                 new_windows
                   .borrow_mut()
-                  .retain(|window| Retained::as_ptr(&window.ns_window) as usize != window_id);
+                  .retain(|window| Retained::as_ptr(&window._ns_window) as usize != window_id);
               }),
             );
             window.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));

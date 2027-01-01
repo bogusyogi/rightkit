@@ -26,6 +26,8 @@ use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask};
 use crate::{RequestAsyncResponder, WryWebView, wkwebview::WEBVIEW_STATE};
 use task::Task;
 
+type SendResponder = Box<dyn FnOnce(HttpResponse<Cow<'static, [u8]>>) + Send>;
+
 pub fn create(name: &str) -> &AnyClass {
   unsafe {
     // Include the address of WEBVIEW_STATE in the class name so that each dylib in the process
@@ -136,7 +138,7 @@ extern "C" fn start_task(
     }
 
     let task = Task::start(webview.mtm(), task);
-    let responder: Box<dyn FnOnce(HttpResponse<Cow<'static, [u8]>>) + Send> =
+    let responder: SendResponder =
       Box::new(move |sent_response| {
         #[cfg(feature = "tracing")]
         let span = tracing::info_span!("wry::custom_protocol::call_handler"); // create before moving threads

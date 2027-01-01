@@ -85,10 +85,8 @@ use crate::{
 };
 
 use crate::{
-  BackgroundThrottlingPolicy, Error, RGBA, Rect, RequestAsyncResponder, Result, WebViewAttributes,
+  BackgroundThrottlingPolicy, Error, RGBA, Rect, Result, WebViewAttributes,
 };
-
-use http::Request;
 
 use crate::util::Counter;
 
@@ -163,7 +161,7 @@ fn release_controller(controller: &WKUserContentController) -> bool {
 
 struct WebViewState {
   pub protocol_ptrs:
-    Vec<Rc<dyn Fn(crate::WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync>>,
+    Vec<Rc<crate::CustomProtocolHandler>>,
 }
 
 unsafe impl Send for WebViewState {}
@@ -458,18 +456,18 @@ impl InnerWebView {
         // Set the under-page background color for overscroll areas (public API, macOS 12+).
         // drawsBackground is already disabled on the config above, so the window background
         // shows through. This handles the color visible when scrolling past page bounds.
-        if os_major_version >= 12 {
-          if let Some((red, green, blue, alpha)) = attributes.background_color {
-            let color = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(
-              red as f64 / 255.0,
-              green as f64 / 255.0,
-              blue as f64 / 255.0,
-              alpha as f64 / 255.0,
-            );
-            // <https://developer.apple.com/documentation/webkit/wkwebview/underpagebackgroundcolor>
-            // Available: macOS 12+, iOS 15+
-            webview.setUnderPageBackgroundColor(Some(&color));
-          }
+        if os_major_version >= 12
+          && let Some((red, green, blue, alpha)) = attributes.background_color
+        {
+          let color = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(
+            red as f64 / 255.0,
+            green as f64 / 255.0,
+            blue as f64 / 255.0,
+            alpha as f64 / 255.0,
+          );
+          // <https://developer.apple.com/documentation/webkit/wkwebview/underpagebackgroundcolor>
+          // Available: macOS 12+, iOS 15+
+          webview.setUnderPageBackgroundColor(Some(&color));
         }
 
         webview
@@ -482,22 +480,20 @@ impl InnerWebView {
         let is_supported_os = (cfg!(target_os = "ios") && os_major_version >= 17)
           || (cfg!(target_os = "macos") && os_major_version >= 14);
 
-        if is_supported_os {
-          if let Some(policy) = attributes.background_throttling {
-            let policy_value = match policy {
-              BackgroundThrottlingPolicy::Disabled => WKInactiveSchedulingPolicy::None.0,
-              BackgroundThrottlingPolicy::Suspend => WKInactiveSchedulingPolicy::Suspend.0,
-              BackgroundThrottlingPolicy::Throttle => WKInactiveSchedulingPolicy::Throttle.0,
-            };
+        if is_supported_os && let Some(policy) = attributes.background_throttling {
+          let policy_value = match policy {
+            BackgroundThrottlingPolicy::Disabled => WKInactiveSchedulingPolicy::None.0,
+            BackgroundThrottlingPolicy::Suspend => WKInactiveSchedulingPolicy::Suspend.0,
+            BackgroundThrottlingPolicy::Throttle => WKInactiveSchedulingPolicy::Throttle.0,
+          };
 
-            if let Ok(policy_number) = policy_value.try_into() {
-              // <https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy>
-              // Available: macOS 14+, iOS 17+
-              _preference.setValue_forKey(
-                Some(&NSNumber::numberWithInt(policy_number)),
-                ns_string!("inactiveSchedulingPolicy"),
-              );
-            }
+          if let Ok(policy_number) = policy_value.try_into() {
+            // <https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy>
+            // Available: macOS 14+, iOS 17+
+            _preference.setValue_forKey(
+              Some(&NSNumber::numberWithInt(policy_number)),
+              ns_string!("inactiveSchedulingPolicy"),
+            );
           }
         }
       }
@@ -705,8 +701,8 @@ impl InnerWebView {
             // Available: macOS 14+
             NSApplication::activate(&app);
           } else {
-            // Deprecated in macOS 14, and the only way before it. Sent as a message to the same selector.
-            let _: () = objc2::msg_send![&*app, activateIgnoringOtherApps: true];
+            #[allow(deprecated)]
+            NSApplication::activateIgnoringOtherApps(&app, true);
           }
         }
       }

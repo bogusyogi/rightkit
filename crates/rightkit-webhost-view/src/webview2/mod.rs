@@ -439,18 +439,18 @@ impl InnerWebView {
         Ok(env10) => {
           let controller_opts = env10.CreateCoreWebView2ControllerOptions()?;
 
-          if let Some((r, g, b, mut a)) = background_color {
-            if let Ok(opts3) = controller_opts.cast::<ICoreWebView2ControllerOptions3>() {
-              if a != 0 {
-                a = 255;
-              }
-              opts3.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                R: r,
-                G: g,
-                B: b,
-                A: a,
-              })?;
+          if let Some((r, g, b, mut a)) = background_color
+            && let Ok(opts3) = controller_opts.cast::<ICoreWebView2ControllerOptions3>()
+          {
+            if a != 0 {
+              a = 255;
             }
+            opts3.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+              R: r,
+              G: g,
+              B: b,
+              A: a,
+            })?;
           }
 
           controller_opts.SetIsInPrivateModeEnabled(incognito)?;
@@ -481,23 +481,21 @@ impl InnerWebView {
     let webview = unsafe { controller.CoreWebView2()? };
 
     // Theme
-    if let Some(theme) = pl_attrs.theme {
-      if let Err(error) = unsafe { set_theme(&webview, theme) } {
-        match error {
-          // Ignore cast error
-          Error::WebView2Error(webview2_com::Error::WindowsError(windows_error))
-            if windows_error.code() == E_NOINTERFACE => {}
-          // Return error if other things went wrong
-          _ => return Err(error),
-        };
-      }
+    if let Some(theme) = pl_attrs.theme
+      && let Err(error) = unsafe { set_theme(&webview, theme) }
+    {
+      match error {
+        // Ignore cast error
+        Error::WebView2Error(webview2_com::Error::WindowsError(windows_error))
+          if windows_error.code() == E_NOINTERFACE => {}
+        // Return error if other things went wrong
+        _ => return Err(error),
+      };
     }
 
     // Background color
-    if let Some(background_color) = attributes.background_color {
-      if !attributes.transparent {
-        unsafe { set_background_color(controller, background_color)? };
-      }
+    if let Some(background_color) = attributes.background_color && !attributes.transparent {
+      unsafe { set_background_color(controller, background_color)? };
     }
 
     // Transparent
@@ -622,12 +620,10 @@ impl InnerWebView {
 
     // Navigation
     if let Some(mut url) = attributes.url {
-      if let Some((protocol, _)) = url.split_once("://") {
-        if custom_protocols.contains(protocol) {
-          // WebView2 supports non-standard protocols only on Windows 10+, so we have to use this workaround
-          // See https://github.com/MicrosoftEdge/WebView2Feedback/issues/73
-          url = custom_protocol_workaround::apply_uri_work_around(&url, http_or_https, protocol)
-        }
+      if let Some((protocol, _)) = url.split_once("://") && custom_protocols.contains(protocol) {
+        // WebView2 supports non-standard protocols only on Windows 10+, so we have to use this workaround
+        // See https://github.com/MicrosoftEdge/WebView2Feedback/issues/73
+        url = custom_protocol_workaround::apply_uri_work_around(&url, http_or_https, protocol)
       }
 
       if let Some(headers) = attributes.headers {
@@ -656,11 +652,9 @@ impl InnerWebView {
     }
 
     // Extension loading
-    if pl_attrs.browser_extensions_enabled {
-      if let Some(extension_path) = pl_attrs.extension_path {
-        unsafe {
-          Self::load_extensions(&webview, &extension_path)?;
-        }
+    if pl_attrs.browser_extensions_enabled && let Some(extension_path) = pl_attrs.extension_path {
+      unsafe {
+        Self::load_extensions(&webview, &extension_path)?;
       }
     }
 
@@ -681,16 +675,16 @@ impl InnerWebView {
       settings.SetAreDevToolsEnabled(attributes.devtools)?;
       settings.SetIsScriptEnabled(!attributes.javascript_disabled)?;
 
-      if let Some(user_agent) = &attributes.user_agent {
-        if let Ok(settings2) = settings.cast::<ICoreWebView2Settings2>() {
-          settings2.SetUserAgent(&HSTRING::from(user_agent))?;
-        }
+      if let Some(user_agent) = &attributes.user_agent
+        && let Ok(settings2) = settings.cast::<ICoreWebView2Settings2>()
+      {
+        settings2.SetUserAgent(&HSTRING::from(user_agent))?;
       }
 
-      if !pl_attrs.browser_accelerator_keys {
-        if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
-          settings3.SetAreBrowserAcceleratorKeysEnabled(false)?;
-        }
+      if !pl_attrs.browser_accelerator_keys
+        && let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>()
+      {
+        settings3.SetAreBrowserAcceleratorKeysEnabled(false)?;
       }
 
       if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
