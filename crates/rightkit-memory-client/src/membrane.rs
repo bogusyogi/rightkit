@@ -1969,8 +1969,14 @@ fn signature_check(path: &Path) -> Result<PathBuf, String> {
     let options = rightkit_child_process::RunOptions::new(Duration::from_secs(20));
     let output = rightkit_child_process::run_command(command, None, &options)
         .map_err(|error| error.to_string())?;
-    if output.timed_out || !output.status.success() {
-        return Err("Membrane Developer ID or identifier verification failed".to_owned());
+    if output.timed_out {
+        return Err("the code signature check timed out".to_owned());
+    }
+    if !output.status.success() {
+        return Err(format!(
+            "the code signature check failed ({})",
+            output.status
+        ));
     }
     Ok(path.to_path_buf())
 }
