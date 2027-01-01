@@ -49,6 +49,15 @@ A few `cfg!(target_os = "ios")` expressions and doc lines about other systems re
 `rightkit-webview2` is accepted, change the dependency to
 `webview2-com = { package = "rightkit-webview2", version = "..." }`.
 
+## Format and lint waivers
+
+Upstream's `rustfmt.toml` is kept, so the code keeps upstream's two-space format.
+
+RightKit preflight (G30) accepts no lint waiver in a new crate, so upstream's `allow` attributes are removed. Each was
+replaced without an intended change of behaviour: unused fields and bindings are renamed, FFI type aliases are camel
+case, two private functions take a pair, and the two deprecated AppKit names are reached as the constant's string value
+and by a direct message to the same selector. Lints that only a compile on Windows or macOS can show are not yet checked.
+
 ## The runtime patch
 
 The patch RightKit carries is to `tauri-runtime-wry`, not to `wry`, so it is not in this crate.
