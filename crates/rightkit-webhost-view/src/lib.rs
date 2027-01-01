@@ -10,7 +10,6 @@
 //! The web view needs a running event loop and a window type that implements `HasWindowHandle`.
 
 #![cfg(any(target_os = "windows", target_os = "macos"))]
-
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 // #[cfg(any(target_os = "macos", target_os = "ios"))]
