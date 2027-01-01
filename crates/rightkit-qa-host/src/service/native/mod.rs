@@ -17,7 +17,7 @@ pub use mac_view::{
     wheel,
 };
 #[cfg(all(target_os = "macos", feature = "live-window-test"))]
-pub use mac_view::{tooltip_state, tooltips_shown};
+pub use mac_view::{tooltip_panel_shows, tooltip_state, tooltips_shown};
 #[cfg(windows)]
 pub use win_view::drop_file;
 #[cfg(windows)]

@@ -10,7 +10,9 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use rightkit_qa_host::live::{eval, mute_tooltips, order, tooltip_state, tooltips_shown, Page};
+    use rightkit_qa_host::live::{
+        eval, mute_tooltips, order, tooltip_panel_shows, tooltip_state, tooltips_shown, Page,
+    };
     use serde_json::{json, Value};
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::{Duration, Instant};
@@ -27,11 +29,11 @@ mod mac {
 
     type Win = Page<Wry>;
     const NAMES: [&str; 13] = [
+        "a_hidden_session_shows_no_tooltip",
         "keys_reach_the_page_by_name",
         "keys_edit_a_text_field",
         "an_edit_chord_reaches_the_page_first_and_then_edits",
         "an_edit_chord_reaches_the_frame_that_holds_the_caret",
-        "a_hidden_session_shows_no_tooltip",
         "a_click_is_confirmed_and_seen_once",
         "a_click_still_counts_while_the_page_is_read",
         "a_click_the_page_hides_is_unconfirmed",
@@ -166,13 +168,24 @@ mod mac {
         }
     }
 
+    /// The first test, as it mutes the tooltips for the others. A tooltip's window far outside the screen comes on before the
+    /// muting and never after it, on every Mac.
+    fn a_hidden_session_shows_no_tooltip(win: &Win) {
+        assert!(
+            tooltip_panel_shows(win),
+            "no tooltip window comes on at all"
+        );
+        if std::env::var_os("CI").is_some() {
+            a_hovered_control_shows_a_tooltip_until_it_is_muted(win);
+        }
+        mute_tooltips();
+        assert!(!tooltip_panel_shows(win), "a muted tooltip window came on");
+    }
+
     /// On CI only, with the window on the screen: it first shows a real tooltip, which proves that the muted half could
     /// have failed. AppKit shows none for a window that is not on a screen, nor away from the real pointer, which this
     /// test therefore moves.
-    fn a_hidden_session_shows_no_tooltip(win: &Win) {
-        if std::env::var_os("CI").is_none() {
-            return;
-        }
+    fn a_hovered_control_shows_a_tooltip_until_it_is_muted(win: &Win) {
         eval(win, "(function(){document.body.innerHTML='<p id=a title=one style=\"position:absolute;left:20px;top:20px;width:200px;height:60px\">a</p><p id=b title=two style=\"position:absolute;left:20px;top:200px;width:200px;height:60px\">b</p>';return '1'})()").unwrap();
         let window = win.app_handle().get_window("main").unwrap();
         let scale = window.scale_factor().unwrap();
@@ -322,9 +335,6 @@ mod mac {
             .build(mock_context(noop_assets()))
             .expect("app");
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
-        if std::env::var_os("CI").is_none() {
-            mute_tooltips();
-        }
         let win = WebviewWindowBuilder::new(
             &app,
             "main",
@@ -339,11 +349,11 @@ mod mac {
         let win = Win::from(&win);
         std::thread::spawn(move || {
             let tests: [fn(&Win); 13] = [
+                a_hidden_session_shows_no_tooltip,
                 keys_reach_the_page_by_name,
                 keys_edit_a_text_field,
                 an_edit_chord_reaches_the_page_first_and_then_edits,
                 an_edit_chord_reaches_the_frame_that_holds_the_caret,
-                a_hidden_session_shows_no_tooltip,
                 a_click_is_confirmed_and_seen_once,
                 a_click_still_counts_while_the_page_is_read,
                 a_click_the_page_hides_is_unconfirmed,

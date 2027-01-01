@@ -564,16 +564,39 @@ unsafe fn dispatch_key(
     Ok(())
 }
 
-/// AppKit draws a tooltip as a window of its own, on the screen even when the app's window is not. In a hidden session the
-/// one method that shows it does nothing. A longer delay is not enough: AppKit has a second, quick one.
+/// AppKit draws a tooltip as a window of its own, on the screen even when the app's window is not. In a hidden session that
+/// window is never ordered in: every route of AppKit ends there, while the methods before it differ between systems (macOS
+/// 27 shows a tooltip from its timer without `displayToolTip:`). `orderWindow:relativeTo:` stays, as it also takes one away.
 pub fn mute_tooltips() {
-    unsafe extern "C" fn show_nothing(_: Id, _: Sel, _: Id) {}
+    unsafe extern "C" fn stay_out(_: Id, _: Sel, _: Id) {}
     unsafe {
-        let shows = class_get_instance_method(class("NSToolTipManager"), sel("displayToolTip:"));
-        if !shows.is_null() {
-            method_set_implementation(shows, show_nothing as *const c_void);
+        let panel = class("NSToolTipPanel");
+        for order in [
+            "orderFront:",
+            "orderFrontRegardless",
+            "makeKeyAndOrderFront:",
+        ] {
+            let inherited = class_get_instance_method(panel, sel(order));
+            if !inherited.is_null() {
+                let types = method_get_type_encoding(inherited);
+                class_add_method(panel, sel(order), stay_out as *const c_void, types);
+            }
         }
     }
+}
+
+/// Whether a tooltip's window comes on when it is ordered in. It lies far outside every screen, so nobody sees it.
+#[cfg(feature = "live-window-test")]
+pub fn tooltip_panel_shows<R: Runtime>(win: &Page<R>) -> Result<bool, String> {
+    on_view(win, |_| unsafe {
+        let manager = msg!(Id; class("NSToolTipManager"), "sharedToolTipManager");
+        let panel = msg!(Id; manager, "_newToolTipWindow");
+        msg!((); panel, "setFrameOrigin:", NSPoint = NSPoint { x: -30_000.0, y: -30_000.0 });
+        msg!((); panel, "orderFront:", Id = std::ptr::null_mut());
+        let shows = msg!(bool; panel, "isVisible");
+        msg!((); panel, "orderOut:", Id = std::ptr::null_mut());
+        shows
+    })
 }
 
 /// How many tooltips of this process are on the screen. `soon` first makes AppKit show the next one after a tenth of a

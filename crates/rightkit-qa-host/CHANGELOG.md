@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- Fixed (macOS 27): the tooltip of a hovered control showed on the screen in a hidden session again. macOS 27 shows it by another route, so its window is never ordered in now, which holds for every route.
+
 ## 0.4.8
 
 - Fixed (macOS): the tooltip of a hovered control still showed in about half of the hidden sessions. AppKit no longer shows any there.

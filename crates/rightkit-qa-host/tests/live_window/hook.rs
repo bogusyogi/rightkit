@@ -32,6 +32,10 @@ pub fn tooltips_shown(win: &Page<Wry>, soon: bool) -> usize {
     native::tooltips_shown(win, soon).unwrap_or(usize::MAX)
 }
 
+pub fn tooltip_panel_shows(win: &Page<Wry>) -> bool {
+    native::tooltip_panel_shows(win).unwrap()
+}
+
 pub fn tooltip_state(win: &Page<Wry>) -> String {
     native::tooltip_state(win).unwrap_or_else(|error| error)
 }
