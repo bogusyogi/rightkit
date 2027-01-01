@@ -45,7 +45,7 @@ pub fn holders_of(file: &Path) -> io::Result<Vec<AdoptedIdentity>> {
     // Each round asks with room for as many as the last one needed; processes come and go between two.
     for _ in 0..8 {
         let (mut needed, mut count, mut reasons) = (0, found.len() as u32, 0);
-        let room = (!found.is_empty()).then(|| found.as_mut_ptr());
+        let room = (!found.is_empty()).then_some(found.as_mut_ptr());
         // SAFETY: `count` is the length of the buffer, which is null when it is empty.
         let code = unsafe { RmGetList(session.0, &mut needed, &mut count, room, &mut reasons) };
         if code == ERROR_MORE_DATA {
