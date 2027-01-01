@@ -98,6 +98,8 @@ async function main() {
       for (const job of jobs) evidence.push({ artifact: `qa-evidence-${runner.label}-${job.id}`, host: runner.host, tokens: job.tokens, steps: step, commands: requiredShardCommands(job.tokens, { config, packages, swiftTests, nativePublication: runner.native }) });
     }
     output[`${runner.key}_shards`] = JSON.stringify({ include: plan.shards });
+    // One writer per host. Every Rust shard can read the same locked downloads.
+    output[`${runner.key}_cargo_writer`] = plan.shards.find((job) => job.rust)?.id ?? "";
     output[`${runner.key}_shard_count`] = String(plan.shards.length);
     output[`${runner.key}_closure`] = JSON.stringify({ include: plan.closure });
     output[`${runner.key}_closure_count`] = String(plan.closure.length);

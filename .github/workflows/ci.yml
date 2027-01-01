@@ -82,9 +82,11 @@ jobs:
     # measured, so 4 minutes is five times its longest.
     timeout-minutes: 4
     outputs:
+      windows_cargo_writer: ${{ steps.plan.outputs.windows_cargo_writer }}
       windows_shards: ${{ steps.plan.outputs.windows_shards }}
       windows_shard_count: ${{ steps.plan.outputs.windows_shard_count }}
       windows_base: ${{ steps.plan.outputs.windows_base }}
+      macos_cargo_writer: ${{ steps.plan.outputs.macos_cargo_writer }}
       macos_shards: ${{ steps.plan.outputs.macos_shards }}
       macos_shard_count: ${{ steps.plan.outputs.macos_shard_count }}
       macos_base: ${{ steps.plan.outputs.macos_base }}
@@ -220,15 +222,17 @@ jobs:
           test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
       # Gate still checks the lock. Keep downloads independent of the selected crates
       # and compiler store so a cold shard can reuse another shard's downloads.
-      - name: Cache locked Cargo downloads
+      - name: Restore locked Cargo downloads
+        id: downloads
         if: ${{ matrix.rust }}
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
             rk-cargo-downloads-v1-${{ runner.os }}-
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
@@ -279,6 +283,14 @@ jobs:
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
+      - name: Save locked Cargo downloads
+        if: ${{ matrix.rust && matrix.id == needs.plan.outputs.windows_cargo_writer && !startsWith(steps.downloads.outputs.cache-matched-key, format('rk-cargo-downloads-v1-{0}-{1}-', runner.os, hashFiles('Cargo.lock'))) }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
       # A Server image lacks two permissions Windows 11 gives app containers; the script says which.
       - name: Give app containers the Windows 11 device permissions
         shell: pwsh
@@ -403,15 +415,17 @@ jobs:
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
       # Gate still checks the lock. Keep downloads independent of the selected crates
       # and compiler store so a cold shard can reuse another shard's downloads.
-      - name: Cache locked Cargo downloads
+      - name: Restore locked Cargo downloads
+        id: downloads
         if: ${{ matrix.rust }}
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
             rk-cargo-downloads-v1-${{ runner.os }}-
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
@@ -462,6 +476,14 @@ jobs:
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
+      - name: Save locked Cargo downloads
+        if: ${{ matrix.rust && matrix.id == needs.plan.outputs.macos_cargo_writer && !startsWith(steps.downloads.outputs.cache-matched-key, format('rk-cargo-downloads-v1-{0}-{1}-', runner.os, hashFiles('Cargo.lock'))) }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Gate shard
         timeout-minutes: 35
         shell: bash
