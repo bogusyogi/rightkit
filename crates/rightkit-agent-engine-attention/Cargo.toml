@@ -22,7 +22,6 @@ default = []
 host = [
     "rightkit-agent-inbox/host",
     "dep:rightkit-agent-task-journal",
-    "dep:rightkit-device-link-core",
     "dep:rightkit-job-queue",
     "dep:rightkit-owner-approvals",
     "dep:rightkit-presence",
@@ -44,7 +43,6 @@ rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
 axum = { version = "0.8", optional = true }
 rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", optional = true }
-rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core", optional = true }
 rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, features = ["store"], optional = true }
 rightkit-owner-approvals = { version = "0.1.6", path = "../rightkit-owner-approvals", optional = true }
 rightkit-presence = { version = "0.1.2", path = "../rightkit-presence", optional = true }

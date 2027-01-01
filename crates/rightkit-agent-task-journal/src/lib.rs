@@ -33,6 +33,7 @@ mod carrier;
 pub mod claude_cli;
 pub mod effect_ledger;
 mod host;
+mod host_link;
 mod journal;
 mod link;
 pub mod owner_question;
@@ -43,8 +44,6 @@ pub mod receipts;
 mod record_store;
 mod records;
 mod relay;
-#[cfg(feature = "link-replay")]
-pub mod replay;
 mod request;
 pub mod routes;
 #[cfg(feature = "tool-broker")]
@@ -59,6 +58,7 @@ mod work_store;
 #[cfg(feature = "drive-sync")]
 pub use carrier::{Carrier, CarrierReport};
 pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel, ToolChoice};
+pub use host_link::{Change, MeshError, PeerInfo, PeerTrust, RecordStore};
 pub use journal::{
     job_error, AnsweredWait, Executor, Journal, JournalService, ResumeHost, RunCtl, RunState,
     TaskError, TaskInput, MAX_ATTEMPTS, TOPICS,
@@ -72,12 +72,12 @@ pub use records::{
     ClaimGrant, ClaimRequest, ClaimStanding, EffectBegin, EffectBegun, EffectOutcome, OwnerHandoff,
 };
 pub use relay::{relay_body, relay_expired, run_relay, run_relay_task, verify_relay, RelayRequest};
+#[cfg(feature = "link-replay")]
+pub use request::check_ask;
 pub use request::{
     ask_queue_full, check_request, parse_request_params, request_result, require_on, text_result,
     with_routing, RequestParams,
 };
-#[cfg(feature = "link-replay")]
-pub use request::{check_ask, verify_ask_origin};
 pub use schema::{
     apply_remote, automation_stop, begin_task, changes_since, check_effect_retry, claim_key,
     confirm_claim, effects_for_task, get_claim, get_effect, get_record, get_reservation,
