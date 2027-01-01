@@ -15,12 +15,15 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    GetAdaptersAddresses, GetIfTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2,
-    MIB_IF_TABLE2,
+    GetAdaptersAddresses, GetIfTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2, MIB_IF_TABLE2,
 };
 use windows::Win32::NetworkManagement::Ndis::MediaConnectStateDisconnected;
-use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
-use windows::Win32::Security::{GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6,
+};
+use windows::Win32::Security::{
+    GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
 use windows::Win32::Storage::FileSystem::{
     FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDiskFreeSpaceExW, GetDriveTypeW,
     GetVolumeInformationW, GetVolumePathNamesForVolumeNameW,
@@ -81,7 +84,8 @@ fn times(process: &Handle) -> Option<(u64, u64)> {
     let (mut created, mut exited) = (FILETIME::default(), FILETIME::default());
     let (mut kernel, mut user) = (FILETIME::default(), FILETIME::default());
     // SAFETY: a live handle and four out-pointers.
-    unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) }
+        .ok()?;
     let start = (ticks(created) / 10_000_000).saturating_sub(11_644_473_600);
     Some((start, ticks(kernel) + ticks(user)))
 }
@@ -130,7 +134,9 @@ fn user_of(process: &Handle) -> Option<Uid> {
         .ok()?;
         let sid = (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid;
         let length = GetLengthSid(sid) as usize;
-        Some(Uid(std::slice::from_raw_parts(sid.0.cast::<u8>(), length).to_vec()))
+        Some(Uid(
+            std::slice::from_raw_parts(sid.0.cast::<u8>(), length).to_vec()
+        ))
     }
 }
 
@@ -379,8 +385,8 @@ pub(super) fn refresh(
                 process.start_time = start;
                 process.name = name;
             }
-            process.parent = (entry.th32ParentProcessID != 0)
-                .then(|| Pid::from_u32(entry.th32ParentProcessID));
+            process.parent =
+                (entry.th32ParentProcessID != 0).then(|| Pid::from_u32(entry.th32ParentProcessID));
             if let Some(handle) = &handle {
                 update(process, handle, kind, full);
             }
@@ -437,7 +443,10 @@ pub(super) fn memory() -> Option<Memory> {
     let mut performance = PERFORMANCE_INFORMATION::default();
     // SAFETY: the size passed is the structure's.
     let read = unsafe {
-        GetPerformanceInfo(&mut performance, size_of::<PERFORMANCE_INFORMATION>() as u32)
+        GetPerformanceInfo(
+            &mut performance,
+            size_of::<PERFORMANCE_INFORMATION>() as u32,
+        )
     };
     if read.is_ok() {
         let page = performance.PageSize as u64;
@@ -474,7 +483,11 @@ fn mount_paths(volume: &[u16]) -> Vec<Vec<u16>> {
         let mut needed = 0;
         // SAFETY: `volume` is NUL-terminated and the buffer is live.
         let read = unsafe {
-            GetVolumePathNamesForVolumeNameW(PCWSTR(volume.as_ptr()), Some(&mut buffer), &mut needed)
+            GetVolumePathNamesForVolumeNameW(
+                PCWSTR(volume.as_ptr()),
+                Some(&mut buffer),
+                &mut needed,
+            )
         };
         if read.is_ok() {
             return buffer
@@ -545,7 +558,12 @@ pub(super) fn disk_space(mount_point: &Path) -> Option<(u64, u64)> {
     let (mut total, mut free) = (0, 0);
     // SAFETY: a NUL-terminated path and two out-pointers.
     unsafe {
-        GetDiskFreeSpaceExW(PCWSTR(path.as_ptr()), None, Some(&mut total), Some(&mut free))
+        GetDiskFreeSpaceExW(
+            PCWSTR(path.as_ptr()),
+            None,
+            Some(&mut total),
+            Some(&mut free),
+        )
     }
     .ok()?;
     Some((total, free))
@@ -559,7 +577,10 @@ pub(super) fn networks() -> Result<HashMap<OsString, NetworkData>, Error> {
     }
     // SAFETY: the table holds `NumEntries` rows from `Table` on.
     let rows = unsafe {
-        std::slice::from_raw_parts((&raw const (*table).Table).cast::<MIB_IF_ROW2>(), (*table).NumEntries as usize)
+        std::slice::from_raw_parts(
+            (&raw const (*table).Table).cast::<MIB_IF_ROW2>(),
+            (*table).NumEntries as usize,
+        )
     };
     let connected = rows.iter().filter(|row| {
         (row.TransmitLinkSpeed != 0 || row.ReceiveLinkSpeed != 0)

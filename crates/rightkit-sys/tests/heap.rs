@@ -1,6 +1,6 @@
 use std::alloc::{GlobalAlloc, Layout};
 
-use rightkit_sys::heap::{enter, usage, TaggedHeap};
+use rightkit_sys::heap::{TaggedHeap, enter, usage};
 
 fn held(tag: u8) -> (u64, u64) {
     usage()

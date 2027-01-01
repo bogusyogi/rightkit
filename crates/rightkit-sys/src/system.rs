@@ -469,7 +469,9 @@ impl Disks {
 
     pub fn new_with_refreshed_list_specifics(kind: DiskRefreshKind) -> Result<Self, Error> {
         let mut disks = platform::disks()?;
-        disks.iter_mut().for_each(|disk| disk.refresh_specifics(kind));
+        disks
+            .iter_mut()
+            .for_each(|disk| disk.refresh_specifics(kind));
         Ok(Self(disks))
     }
 }

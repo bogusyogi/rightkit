@@ -534,6 +534,9 @@ features = "cli"
 [workspace.rightkit-remote-run]
 features = "engine"
 
+[workspace.rightkit-sys]
+features = "system"
+
 [workspace.rightkit-fs]
 features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
 

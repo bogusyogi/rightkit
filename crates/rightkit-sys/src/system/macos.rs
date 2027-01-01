@@ -1,8 +1,8 @@
 //! macOS: libproc, sysctl, getifaddrs, getfsstat and CoreFoundation's volume properties.
 
-use super::{unix, Disk, Error, NetworkData, Pid, Process, ProcessRefreshKind, Signal, Uid};
+use super::{Disk, Error, NetworkData, Pid, Process, ProcessRefreshKind, Signal, Uid, unix};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_void, CStr, OsStr, OsString};
+use std::ffi::{CStr, OsStr, OsString, c_void};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
@@ -141,11 +141,8 @@ fn describe(process: &mut Process, pid: i32, kind: ProcessRefreshKind) -> bool {
 
 /// Machine time, the unit of a task's CPU time.
 fn clock() -> u64 {
-    #[allow(deprecated)]
     // SAFETY: reads a counter.
-    unsafe {
-        libc::mach_absolute_time()
-    }
+    unsafe { mach_absolute_time() }
 }
 
 fn pids() -> Option<Vec<i32>> {
@@ -250,6 +247,8 @@ unsafe fn control<T>(mib: &mut [libc::c_int]) -> Option<T> {
 }
 
 unsafe extern "C" {
+    // The same unit as `proc_taskinfo`'s CPU times. libc's own declaration is deprecated.
+    fn mach_absolute_time() -> u64;
     fn mach_host_self() -> u32;
     fn host_statistics64(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
     fn host_statistics(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;

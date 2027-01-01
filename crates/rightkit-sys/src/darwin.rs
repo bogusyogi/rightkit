@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 
 unsafe extern "C" {
     fn notify_register_check(name: *const c_char, token: *mut i32) -> u32;

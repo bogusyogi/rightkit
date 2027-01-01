@@ -20,7 +20,6 @@ fn direction(d: SeekDirection) -> Direction {
     }
 }
 
-#[allow(unreachable_patterns)]
 fn command(event: MediaControlEvent) -> Option<Command> {
     Some(match event {
         MediaControlEvent::Play => Command::Play,

@@ -1,7 +1,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ffi::CStr;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 
 const COUNT: usize = 32;
@@ -363,13 +363,15 @@ fn start_once(
 fn spawn_reclaim(every: Duration) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("rk-heap-reclaim".into())
-        .spawn(move || loop {
-            let began = std::time::Instant::now();
-            while let Some(left) = every.checked_sub(began.elapsed()) {
-                std::thread::park_timeout(left);
-            }
-            if reclaim() {
-                RECLAIMS.fetch_add(1, Ordering::Relaxed);
+        .spawn(move || {
+            loop {
+                let began = std::time::Instant::now();
+                while let Some(left) = every.checked_sub(began.elapsed()) {
+                    std::thread::park_timeout(left);
+                }
+                if reclaim() {
+                    RECLAIMS.fetch_add(1, Ordering::Relaxed);
+                }
             }
         })
         .map(drop)

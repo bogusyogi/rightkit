@@ -1,8 +1,6 @@
 //! Linux: `/proc`, `/sys` and `statvfs`.
 
-use super::{
-    Disk, Error, NetworkData, Pid, Process, ProcessRefreshKind, Signal, Uid, unix,
-};
+use super::{Disk, Error, NetworkData, Pid, Process, ProcessRefreshKind, Signal, Uid, unix};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs;
@@ -159,7 +157,9 @@ fn read_one(
         (kind.environ, "environ", &mut process.environ),
     ] {
         if update.needs(target.is_empty()) {
-            let read = fs::read(dir.join(file)).map(|d| split_nul(&d)).unwrap_or_default();
+            let read = fs::read(dir.join(file))
+                .map(|d| split_nul(&d))
+                .unwrap_or_default();
             if !read.is_empty() {
                 *target = read;
             }
@@ -244,7 +244,13 @@ pub(super) fn refresh(
         for thread in numbered(&tasks).unwrap_or_default() {
             let tid = Pid::from_u32(thread);
             if thread != id
-                && read_one(table, &tasks.join(thread.to_string()), tid, Some(pid), &reading)
+                && read_one(
+                    table,
+                    &tasks.join(thread.to_string()),
+                    tid,
+                    Some(pid),
+                    &reading,
+                )
             {
                 seen.insert(tid);
             }
@@ -304,9 +310,24 @@ fn unescape(field: &str) -> String {
 fn listed(source: &str, mount: &str, file_system: &str) -> bool {
     let hidden = matches!(
         file_system,
-        "rootfs" | "sysfs" | "proc" | "devtmpfs" | "cgroup" | "cgroup2" | "pstore" | "squashfs"
-            | "rpc_pipefs" | "iso9660" | "devpts" | "hugetlbfs" | "mqueue" | "tmpfs" | "cifs"
-            | "nfs" | "nfs4" | "autofs"
+        "rootfs"
+            | "sysfs"
+            | "proc"
+            | "devtmpfs"
+            | "cgroup"
+            | "cgroup2"
+            | "pstore"
+            | "squashfs"
+            | "rpc_pipefs"
+            | "iso9660"
+            | "devpts"
+            | "hugetlbfs"
+            | "mqueue"
+            | "tmpfs"
+            | "cifs"
+            | "nfs"
+            | "nfs4"
+            | "autofs"
     );
     !(hidden
         || mount.starts_with("/sys")
@@ -351,6 +372,11 @@ pub(super) fn disks() -> Result<Vec<Disk>, Error> {
     Ok(disks)
 }
 
+/// `statvfs` field widths vary by architecture.
+fn widen(value: impl Into<u64>) -> u64 {
+    value.into()
+}
+
 pub(super) fn disk_space(mount_point: &Path) -> Option<(u64, u64)> {
     let path = CString::new(mount_point.as_os_str().as_bytes()).ok()?;
     // SAFETY: `statvfs` is plain data, and `path` is a live C string.
@@ -358,12 +384,10 @@ pub(super) fn disk_space(mount_point: &Path) -> Option<(u64, u64)> {
         let mut stat: libc::statvfs = std::mem::zeroed();
         (libc::statvfs(path.as_ptr(), &mut stat) == 0).then_some(stat)?
     };
-    // Field widths vary by architecture.
-    #[allow(clippy::useless_conversion)]
     let (size, blocks, free) = (
-        u64::from(stat.f_frsize),
-        u64::from(stat.f_blocks),
-        u64::from(stat.f_bavail),
+        widen(stat.f_frsize),
+        widen(stat.f_blocks),
+        widen(stat.f_bavail),
     );
     let total = size.saturating_mul(blocks);
     (total != 0).then(|| (total, size.saturating_mul(free)))
@@ -371,7 +395,11 @@ pub(super) fn disk_space(mount_point: &Path) -> Option<(u64, u64)> {
 
 pub(super) fn networks() -> Result<HashMap<OsString, NetworkData>, Error> {
     let mut found = HashMap::new();
-    for entry in fs::read_dir("/sys/class/net/").into_iter().flatten().flatten() {
+    for entry in fs::read_dir("/sys/class/net/")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let count = |file: &str| {
             fs::read_to_string(entry.path().join("statistics").join(file))
                 .ok()
