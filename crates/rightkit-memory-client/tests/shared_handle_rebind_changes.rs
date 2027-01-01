@@ -9,12 +9,11 @@ use std::path::PathBuf;
 fn a_changed_binding_rebinds_on_refresh_and_raises_the_epoch_without_a_restart() {
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rebind-home");
     let _ = std::fs::remove_dir_all(&home);
-    let helpers = home.join("Applications/Pulse.app/Contents/Helpers");
+    let helpers = home.join("current/bin");
     std::fs::create_dir_all(&helpers).expect("create helpers");
     MembraneHandle::use_locator_roots(LocatorRoots {
-        membrane_state: None,
-        pulse_helpers: vec![helpers.clone()],
-        shared_runtime: None,
+        membrane_state: Some(home.join("state")),
+        ..LocatorRoots::default()
     });
 
     let first = MembraneHandle::refresh();

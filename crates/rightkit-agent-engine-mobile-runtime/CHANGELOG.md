@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Needs `rightkit-memory-client` 0.6, which declares the memory tier and row itself and no longer depends on `rightkit-memory-core` or `rightkit-chat-bridge`.
+
 ## 0.4.1
 
 - Fixed: builds with `rightkit-agent-engine-protocol` 0.5.2, whose `ToolCall` has `extra_content`.

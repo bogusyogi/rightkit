@@ -38,7 +38,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-engine-cli` | crates.io | 0.1.1 | 0.1.1 | ok | agent-cli | Agent engine command-line argument model |
 | `rightkit-agent-engine-core` | crates.io | 0.5.2 | 0.5.2 | ok | agent-engine | Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents |
 | `rightkit-agent-engine-history` | crates.io | 0.1.8 | 0.1.8 | ok | agent-history | Agent engine conversation history store helpers |
-| `rightkit-agent-engine-mobile-runtime` | crates.io | 0.4.1 | 0.4.1 | ok | agent-mobile-runtime | Agent engine mobile runtime: in-process engine host for platforms without fork/exec (iOS), with journal, FFI-friendly session API and portable tool profile |
+| `rightkit-agent-engine-mobile-runtime` | crates.io | 0.4.2 | 0.4.1 | not yet published | agent-mobile-runtime | Agent engine mobile runtime: in-process engine host for platforms without fork/exec (iOS), with journal, FFI-friendly session API and portable tool profile |
 | `rightkit-agent-engine-protocol` | crates.io | 0.5.2 | 0.5.2 | ok | agent-protocol | Agent engine protocol: events, envelopes, tool calls, trust wrapping and settlement types shared by agent hosts |
 | `rightkit-agent-engine-runtime-middleware` | crates.io | 0.1.9 | 0.1.9 | ok | agent-runtime-middleware | Agent engine runtime middleware: request and turn interception hooks |
 | `rightkit-agent-engine-runtime-resources` | crates.io | 0.1.5 | 0.1.5 | ok | agent-runtime-resources | Agent engine runtime resources: resource discovery and limits for agent turns |
@@ -67,7 +67,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-commands` | crates.io | 0.1.4 | 0.1.1 | not yet published | agent-server-commands | Command execution, slash command rendering and instruction discovery |
 | `rightkit-agent-server-config` | crates.io | 0.2.0 | 0.1.0 | not yet published | agent-server-config | Agent server model selection, provider authentication and governed process launch |
 | `rightkit-agent-server-console` | crates.io | 0.1.6 | 0.1.3 | not yet published | agent-server-console | Interactive and headless agent sessions, execution hosts and inline MCP |
-| `rightkit-agent-server-context` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
+| `rightkit-agent-server-context` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
 | `rightkit-agent-server-contract` | crates.io | 0.1.4 | 0.1.3 | not yet published |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
 | `rightkit-agent-server-extensions` | crates.io | 0.3.1 | 0.2.0 | not yet published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
@@ -81,8 +81,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-state` | crates.io | 0.1.7 | 0.1.3 | not yet published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
 | `rightkit-agent-server-stdio` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-stdio | Agent Client Protocol and headless JSON-RPC over standard input and output |
 | `rightkit-agent-server-supervision` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
-| `rightkit-agent-server-tools` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
-| `rightkit-agent-server-tui` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-tui | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
+| `rightkit-agent-server-tools` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
+| `rightkit-agent-server-tui` | crates.io | 0.1.1 | 0.1.0 | not yet published | agent-server-tui | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
 | `rightkit-agent-server-workflow` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-workflow | Workflow supervision, queue processing, recovery, trigger admission and execution contracts |
 | `rightkit-agent-server-workspace` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-workspace | Run-scoped change inventory, sandboxed workspace operations, Git and completion checks |
 | `rightkit-agent-skills` | crates.io | 0.3.1 | 0.3.1 | ok | agent-skills | Agent skills and slash-command grammar: skill discovery, manifests, the shared command table and interactive effects |
@@ -151,11 +151,11 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-context-client` | crates.io | 0.3.0 | 0.3.0 | ok | context-client | Transport-injected client for canonical context v1 operation envelopes. |
 | `rightkit-context-core` | crates.io | 0.4.0 | 0.4.0 | ok | context-budget | Context budget and lane reconciliation: one cross-provider attention budget whose explicit lanes reconcile every receipt's selected and delivered tokens. |
 | `rightkit-context-federation` | crates.io | 0.5.0 | 0.5.0 | ok | context-federation | Context federation coordinator: immutable provider registry, fan-out of context operations across providers, and skill ranking. |
-| `rightkit-context-ledger` | crates.io | 0.1.0 | 0.1.0 | ok |  | Ledger layer of the context runtime: document navigation, provenance, authorization, catalog and checkpoints. |
+| `rightkit-context-ledger` | crates.io | 0.1.1 | 0.1.0 | not yet published |  | Ledger layer of the context runtime: document navigation, provenance, authorization, catalog and checkpoints. |
 | `rightkit-context-pipeline` | crates.io | 0.1.0 | 0.1.0 | ok |  | Pull and reduction layer of the context runtime: federation, selection, compression, delivery and recovery. |
 | `rightkit-context-protocol` | crates.io | 0.4.0 | 0.4.0 | ok | context-protocol | Context protocol contract: typed scope-grant, candidate-set, packet, receipt and knowledge-emission shapes, their canonical JSON Schemas, and the canonical byte/digest contract. |
 | `rightkit-context-provider-sdk` | crates.io | 0.3.0 | 0.3.0 | ok | context-provider-sdk | Context provider SDK: the typed Provider trait, the canonical Fixture shape and the run_conformance harness for adapters implementing context operations. |
-| `rightkit-context-runtime` | crates.io | 0.4.0 | 0.4.0 | ok | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
+| `rightkit-context-runtime` | crates.io | 0.4.1 | 0.4.0 | not yet published | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
 | `rightkit-context-signals` | crates.io | 0.1.0 | 0.1.0 | ok |  | Signals layer of the context runtime: adapt, background review, blueprint delivery, freshness and sensors. |
 | `rightkit-context-store` | crates.io | 0.1.0 | 0.1.0 | ok |  | Durable memory store layer of the context runtime: records, admission, recall, lifecycle and host paths. |
 | `rightkit-contracts` | crates.io | 0.1.11 | 0.1.11 | ok | content-contracts | Versioned content-pipeline contracts for the Right Suite: content brief, delivery envelope, record session and event, demo plan and daemon API. JSON Schema validation, serde types, and major-version negotiation. |
@@ -262,7 +262,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-media-pipeline` | crates.io | 0.3.0 | 0.3.0 | ok | media-production-pipelines | Named production pipelines on rightkit-media-gen: compose, dubbing with retiming, translation with terminology, fan-out multi-job steps, finishing hand-off and the campaign production stack |
 | `rightkit-media-services` | crates.io | 0.3.2 | 0.3.2 | ok | media-services | Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play. |
 | `rightkit-memory` | crates.io | 0.5.0 | 0.5.0 | ok | agent-memory, memory | The RightKit memory engine (Pulse's Cortex): memory tiers, retrieval, planning and review from rightkit-memory-core, the durable SQLite store from rightkit-memory-store. |
-| `rightkit-memory-client` | crates.io | 0.5.0 | 0.5.0 | ok | agent-memory-client | Client of the RightKit memory engine: the typed MemoryBackend over the external membrane CLI, durable-write screening and a small in-memory store, on the engine's own types. |
+| `rightkit-memory-client` | crates.io | 0.6.0 | 0.5.0 | not yet published | agent-memory-client | Client of the RightKit memory engine: the typed MemoryBackend over the external membrane CLI, durable-write screening and a small in-memory store, on the engine's own types. |
 | `rightkit-memory-core` | crates.io | 0.4.0 | 0.4.0 | ok | durable-memory-core | Durable-memory core: memory tiers, retrieval ranking, a quality eval gate and token accounting, with no I/O. |
 | `rightkit-memory-store` | crates.io | 0.4.1 | 0.4.1 | ok | durable-memory | Durable memory store: SQLite memory store, installation identity, scopes and durable telemetry. |
 | `rightkit-mesh` | crates.io | 0.3.4 | 0.3.4 | ok | device-mesh | Device mesh for Right Suite apps: iroh live sessions between paired devices, end-to-end encrypted mailbox, sync reconciliation and capped relayed transfers. The host supplies identity and trust through PeerTrust. |
