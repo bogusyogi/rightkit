@@ -28,6 +28,9 @@ inputs:
   install-dependencies:
     description: "true installs the frozen pnpm workspace dependencies"
     default: "true"
+  pnpm-cache-role:
+    description: "Native shards share one writer per host. Empty keeps the standalone cache."
+    default: ""
   install-filter:
     description: "Optional pnpm filter arguments for the frozen dependency install"
     default: ""
@@ -59,11 +62,19 @@ runs:
         COREPACK_ENABLE_AUTO_PIN: "0"
       run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
     - name: Cache pnpm store
-      if: ${{ inputs.install-dependencies == 'true' }}
+      if: ${{ inputs.install-dependencies == 'true' && inputs.pnpm-cache-role == '' }}
       uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
       with:
         path: ${{ steps.pnpm-store.outputs.path }}
         key: ${{ runner.os }}-pnpm-12.29.0-${{ hashFiles('pnpm-lock.yaml') }}
+    - name: Restore native pnpm store
+      id: native-store
+      if: ${{ inputs.install-dependencies == 'true' && inputs.pnpm-cache-role != '' }}
+      uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      with:
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: ${{ runner.os }}-pnpm-12.29.0-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: ${{ runner.os }}-pnpm-12.29.0-${{ hashFiles('pnpm-lock.yaml') }}-
     - name: Install frozen pnpm dependencies
       if: ${{ inputs.install-dependencies == 'true' }}
       shell: bash
@@ -83,6 +94,12 @@ runs:
           export npm_config_ignore_scripts=true npm_config_ignore_pnpmfile=true pnpm_config_ignore_scripts=true pnpm_config_ignore_pnpmfile=true
         fi
         pnpm "${args[@]}"
+    - name: Save native pnpm store
+      if: ${{ inputs.install-dependencies == 'true' && inputs.pnpm-cache-role == 'writer' && !steps.native-store.outputs.cache-matched-key }}
+      uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      with:
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: ${{ runner.os }}-pnpm-12.29.0-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.run_id }}-${{ github.run_attempt }}
     - name: Print pnpm-lock.yaml patch when the lockfile is stale
       if: ${{ failure() && inputs.install-dependencies == 'true' }}
       shell: bash

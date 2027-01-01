@@ -82,9 +82,13 @@ jobs:
     # measured, so 4 minutes is five times its longest.
     timeout-minutes: 4
     outputs:
+      windows_cargo_writer: ${{ steps.plan.outputs.windows_cargo_writer }}
+      windows_pnpm_writer: ${{ steps.plan.outputs.windows_pnpm_writer }}
       windows_shards: ${{ steps.plan.outputs.windows_shards }}
       windows_shard_count: ${{ steps.plan.outputs.windows_shard_count }}
       windows_base: ${{ steps.plan.outputs.windows_base }}
+      macos_cargo_writer: ${{ steps.plan.outputs.macos_cargo_writer }}
+      macos_pnpm_writer: ${{ steps.plan.outputs.macos_pnpm_writer }}
       macos_shards: ${{ steps.plan.outputs.macos_shards }}
       macos_shard_count: ${{ steps.plan.outputs.macos_shard_count }}
       macos_base: ${{ steps.plan.outputs.macos_base }}
@@ -196,6 +200,7 @@ jobs:
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
           # A Rust shard runs no npm package: the shared install is enough, without lifecycle scripts.
+          pnpm-cache-role: ${{ matrix.id == needs.plan.outputs.windows_pnpm_writer && 'writer' || 'reader' }}
           install-filter: ${{ matrix.kind == 'rust' && '--filter rightkit-shared' || '' }}
           ignore-install-scripts: ${{ matrix.kind == 'rust' && 'true' || 'false' }}
           cache-key: ${{ matrix.cacheKey }}
@@ -218,6 +223,20 @@ jobs:
           "$installer" install --accept-licenses --default-answer --confirm-command
           test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
           test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
+      # Gate still checks the lock. Keep downloads independent of the selected crates
+      # and compiler store so a cold shard can reuse another shard's downloads.
+      - name: Restore locked Cargo downloads
+        id: downloads
+        if: ${{ matrix.rust }}
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            rk-cargo-downloads-v1-${{ runner.os }}-
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
       # earns its own verdict here, and an unsigned record from a cache could otherwise stand in for one. The folders are listed
@@ -244,12 +263,10 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
+            rk-gate-${{ runner.os }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: "1.27.5"
@@ -258,7 +275,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export RK_GATE_VERSION=0.6.45
+          export RK_GATE_VERSION=0.6.47
           bash .github/scripts/install-gate-release.sh
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
@@ -269,6 +286,14 @@ jobs:
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
+      - name: Save locked Cargo downloads
+        if: ${{ matrix.rust && matrix.id == needs.plan.outputs.windows_cargo_writer && !startsWith(steps.downloads.outputs.cache-matched-key, format('rk-cargo-downloads-v1-{0}-{1}-', runner.os, hashFiles('Cargo.lock'))) }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
       # A Server image lacks two permissions Windows 11 gives app containers; the script says which.
       - name: Give app containers the Windows 11 device permissions
         shell: pwsh
@@ -325,9 +350,7 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -386,6 +409,7 @@ jobs:
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
           # A Rust shard runs no npm package: the shared install is enough, without lifecycle scripts.
+          pnpm-cache-role: ${{ matrix.id == needs.plan.outputs.macos_pnpm_writer && 'writer' || 'reader' }}
           install-filter: ${{ matrix.kind == 'rust' && '--filter rightkit-shared' || '' }}
           ignore-install-scripts: ${{ matrix.kind == 'rust' && 'true' || 'false' }}
           cache-key: ${{ matrix.cacheKey }}
@@ -393,6 +417,20 @@ jobs:
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
+      # Gate still checks the lock. Keep downloads independent of the selected crates
+      # and compiler store so a cold shard can reuse another shard's downloads.
+      - name: Restore locked Cargo downloads
+        id: downloads
+        if: ${{ matrix.rust }}
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            rk-cargo-downloads-v1-${{ runner.os }}-
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
       # earns its own verdict here, and an unsigned record from a cache could otherwise stand in for one. The folders are listed
@@ -419,12 +457,10 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
+            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: "1.27.5"
@@ -433,7 +469,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export RK_GATE_VERSION=0.6.45
+          export RK_GATE_VERSION=0.6.47
           bash .github/scripts/install-gate-release.sh
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
@@ -444,6 +480,14 @@ jobs:
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
+      - name: Save locked Cargo downloads
+        if: ${{ matrix.rust && matrix.id == needs.plan.outputs.macos_cargo_writer && !startsWith(steps.downloads.outputs.cache-matched-key, format('rk-cargo-downloads-v1-{0}-{1}-', runner.os, hashFiles('Cargo.lock'))) }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+          key: rk-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Gate shard
         timeout-minutes: 35
         shell: bash
@@ -492,9 +536,7 @@ jobs:
             !${{ runner.temp }}/gate-cache/cargo-compiling
             !~/.cache/RustRight/cargo-compiling
             !D:/RustRightGate/cache/cargo-compiling
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.47-9b43dfe8dcfd1fb12f24322193d1719144df9912-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
