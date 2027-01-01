@@ -26,7 +26,6 @@ mod proxy;
 mod util;
 mod web_context;
 
-
 /// Re-exported [raw-window-handle](https://docs.rs/raw-window-handle/latest/raw_window_handle/) crate.
 pub use raw_window_handle;
 use raw_window_handle::HasWindowHandle;
@@ -66,7 +65,6 @@ pub use http;
 pub use permissions::{PermissionKind, PermissionResponse};
 pub use proxy::{ProxyConfig, ProxyEndpoint};
 pub use web_context::WebContext;
-
 
 /// A rectangular region.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -716,7 +714,6 @@ impl<'a> WebViewBuilder<'a> {
   where
     F: Fn(WebViewId, Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> + Send + Sync + 'static,
   {
-
     if self.attrs.custom_protocols.contains_key(&name) {
       let err = Err(crate::Error::DuplicateCustomProtocol(name));
       self.error = self.error.and(err);
@@ -766,7 +763,6 @@ impl<'a> WebViewBuilder<'a> {
   where
     F: Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync + 'static,
   {
-
     if self.attrs.custom_protocols.contains_key(&name) {
       let err = Err(crate::Error::DuplicateCustomProtocol(name));
       self.error = self.error.and(err);
@@ -1303,8 +1299,6 @@ impl WebViewBuilderExtMacos for WebViewBuilder<'_> {
   }
 }
 
-
-
 #[cfg(windows)]
 #[derive(Clone)]
 pub(crate) struct PlatformSpecificWebViewAttributes {
@@ -1485,12 +1479,6 @@ impl WebViewBuilderExtWindows for WebViewBuilder<'_> {
     self
   }
 }
-
-
-
-
-
-
 
 /// The fundamental type to present a [`WebView`].
 ///
@@ -1842,8 +1830,6 @@ impl WebViewExtWindows for WebView {
   }
 }
 
-
-
 /// Additional methods on `WebView` that are specific to macOS or iOS.
 #[cfg(target_os = "macos")]
 pub trait WebViewExtDarwin {
@@ -1923,10 +1909,6 @@ impl WebViewExtMacOS for WebView {
     self.webview.set_traffic_light_inset(position.into())
   }
 }
-
-
-
-
 
 /// WebView theme.
 #[derive(Debug, Clone, Copy)]
