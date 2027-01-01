@@ -1,0 +1,152 @@
+[package]
+name = "rightkit-webhost-window"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Windows and macOS window creation and event loop: RightKit's trimmed copy of tao. Early, in development."
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["windowing"]
+categories = ["gui"]
+include = ["src/**", "README.md", "CHANGELOG.md", "UPSTREAM.md", "LICENSE", "LICENSE.spdx"]
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "event-loop: this crate is the host application's own window event loop, run on the main thread by the app that calls it and ending when the app exits it; it waits on the OS message queue or CFRunLoop. thread-spawn: the helper threads of upstream tao 0.38.1, kept as upstream."
+
+[lib]
+name = "rightkit_webhost_window"
+path = "src/lib.rs"
+
+[features]
+default = ["rwh_06"]
+rwh_06 = ["dep:rwh_06"]
+
+# Every dependency is Windows or macOS only: on other systems the crate is empty.
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+bitflags = "2"
+crossbeam-channel = "0.5"
+dpi = "0.1"
+libc = "0.2"
+log = "0.4"
+rwh_06 = { package = "raw-window-handle", version = "0.6", features = ["std"], optional = true }
+url = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+parking_lot = "0.12"
+unicode-segmentation = "1.11"
+windows-core = "0.62.2"
+windows-version = "0.1"
+windows = { workspace = true, features = [
+  "Win32_Devices_HumanInterfaceDevice",
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+  "Win32_System_SystemInformation",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_Ime",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Input_Pointer",
+  "Win32_UI_Input_Touch",
+  "Win32_UI_Shell",
+  "Win32_UI_TextServices",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "objc2-core-foundation",
+  "NSAppearance",
+  "NSApplication",
+  "NSBezierPath",
+  "NSButton",
+  "NSColor",
+  "NSControl",
+  "NSCursor",
+  "NSDockTile",
+  "NSDragging",
+  "NSEvent",
+  "NSGraphics",
+  "NSGraphicsContext",
+  "NSImage",
+  "NSImageView",
+  "NSOpenGLView",
+  "NSPasteboard",
+  "NSProgressIndicator",
+  "NSResponder",
+  "NSTextInputClient",
+  "NSTextInputContext",
+  "NSRunningApplication",
+  "NSScreen",
+  "NSView",
+  "NSWindow",
+  "NSWindowScripting",
+  "NSUserActivity",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CFArray",
+  "CFBase",
+  "CFData",
+  "CFDate",
+  "CFRunLoop",
+  "CFString",
+  "CFUUID",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CGDirectDisplay",
+  "CGDisplayConfiguration",
+  "CGDisplayFade",
+  "CGError",
+  "CGGeometry",
+  "CGRemoteOperation",
+  "CGWindowLevel",
+  "libc",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "objc2-core-graphics",
+  "CVBase",
+  "CVDisplayLink",
+  "CVReturn",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSAttributedString",
+  "NSAutoreleasePool",
+  "NSDate",
+  "NSDictionary",
+  "NSDistributedNotificationCenter",
+  "NSEnumerator",
+  "NSGeometry",
+  "NSNotification",
+  "NSObjCRuntime",
+  "NSRange",
+  "NSString",
+  "NSPathUtilities",
+  "NSThread",
+  "NSURL",
+  "NSValue",
+  "NSRunLoop",
+] }
