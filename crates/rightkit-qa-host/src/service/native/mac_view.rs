@@ -566,16 +566,15 @@ unsafe fn dispatch_key(
 
 /// AppKit draws a tooltip as a window of its own, on the screen even when the app's window is not. In a hidden session that
 /// window is never ordered in: every route of AppKit ends there, while the methods before it differ between systems (macOS
-/// 27 shows a tooltip from its timer without `displayToolTip:`).
+/// 27 shows a tooltip from its timer without `displayToolTip:`). `orderWindow:relativeTo:` stays, as it also takes one away.
 pub fn mute_tooltips() {
-    unsafe extern "C" fn stay_out(_: Id, _: Sel, _: Id, _: Id) {}
+    unsafe extern "C" fn stay_out(_: Id, _: Sel, _: Id) {}
     unsafe {
         let panel = class("NSToolTipPanel");
         for order in [
             "orderFront:",
             "orderFrontRegardless",
             "makeKeyAndOrderFront:",
-            "orderWindow:relativeTo:",
         ] {
             let inherited = class_get_instance_method(panel, sel(order));
             if !inherited.is_null() {
