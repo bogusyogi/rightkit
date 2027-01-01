@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `e2e`: a tester sandbox sets `RIGHTKIT_NO_KEYCHAIN=1`, so a tester engine reads a journey's made-up provider key from the sandbox environment and never opens the machine's credential store. On Windows and a Mac the engine took keys from the store only, and every journey that gave its key in the environment failed with no key.
 - Fixed (macOS): `PickByKeyboard` and `vaultscreen` opened a native select's menu on the screen in a hidden session, by the space in a label or by a click. They type the first word of the label (`OptionKeys`), which must name one option.
 - `rightctl`: `Session.SecondStart` starts the app once more beside the running one and returns its exit code. It needs a `right-ctl` of rightkit-agent-tools 0.5.5.
 - `e2e`: a tester engine needs no enrolled account. A product names its tester (`Product.TesterName`) and where that engine keeps state under the data folder (`Product.TesterState`). When the engine under test answers `--tester-identity` with that name, the sandbox home holds its state and `Account.StateRoot` points there; `Account.Tester` says so. Any other engine keeps the enrolled-account rule.
