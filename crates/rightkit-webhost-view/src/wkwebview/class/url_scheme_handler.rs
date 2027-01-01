@@ -138,27 +138,26 @@ extern "C" fn start_task(
     }
 
     let task = Task::start(webview.mtm(), task);
-    let responder: SendResponder =
-      Box::new(move |sent_response| {
+    let responder: SendResponder = Box::new(move |sent_response| {
+      #[cfg(feature = "tracing")]
+      let span = tracing::info_span!("wry::custom_protocol::call_handler"); // create before moving threads
+      on_main(move |mtm| {
         #[cfg(feature = "tracing")]
-        let span = tracing::info_span!("wry::custom_protocol::call_handler"); // create before moving threads
-        on_main(move |mtm| {
-          #[cfg(feature = "tracing")]
-          let _span = span.entered();
+        let _span = span.entered();
 
-          match webkit_response(&url, sent_response) {
-            Some((response, body)) => task.respond(mtm, &response, &body),
-            None => {
-              #[cfg(feature = "tracing")]
-              tracing::error!(
-                ?url,
-                "Couldn't convert the custom protocol response for WebKit, failing the request"
-              );
-              task.error(mtm)
-            }
+        match webkit_response(&url, sent_response) {
+          Some((response, body)) => task.respond(mtm, &response, &body),
+          None => {
+            #[cfg(feature = "tracing")]
+            tracing::error!(
+              ?url,
+              "Couldn't convert the custom protocol response for WebKit, failing the request"
+            );
+            task.error(mtm)
           }
-        })
-      });
+        }
+      })
+    });
 
     // send response
     match http_request.body(sent_form_body) {

@@ -1,0 +1,24 @@
+{
+  "upstream": {
+    "name": "wry",
+    "version": "0.58.3"
+  },
+  "waivers": [
+    {
+      "file": "src/wkwebview/drag_drop.rs",
+      "lints": [
+        "deprecated"
+      ],
+      "count": 2,
+      "reason": "a deprecated platform call with no like-for-like replacement"
+    },
+    {
+      "file": "src/wkwebview/mod.rs",
+      "lints": [
+        "deprecated"
+      ],
+      "count": 1,
+      "reason": "a deprecated platform call with no like-for-like replacement"
+    }
+  ]
+}

@@ -84,9 +84,7 @@ use crate::{
   },
 };
 
-use crate::{
-  BackgroundThrottlingPolicy, Error, RGBA, Rect, Result, WebViewAttributes,
-};
+use crate::{BackgroundThrottlingPolicy, Error, RGBA, Rect, Result, WebViewAttributes};
 
 use crate::util::Counter;
 
@@ -160,8 +158,7 @@ fn release_controller(controller: &WKUserContentController) -> bool {
 }
 
 struct WebViewState {
-  pub protocol_ptrs:
-    Vec<Rc<crate::CustomProtocolHandler>>,
+  pub protocol_ptrs: Vec<Rc<crate::CustomProtocolHandler>>,
 }
 
 unsafe impl Send for WebViewState {}

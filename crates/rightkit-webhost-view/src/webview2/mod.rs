@@ -494,7 +494,9 @@ impl InnerWebView {
     }
 
     // Background color
-    if let Some(background_color) = attributes.background_color && !attributes.transparent {
+    if let Some(background_color) = attributes.background_color
+      && !attributes.transparent
+    {
       unsafe { set_background_color(controller, background_color)? };
     }
 
@@ -620,7 +622,9 @@ impl InnerWebView {
 
     // Navigation
     if let Some(mut url) = attributes.url {
-      if let Some((protocol, _)) = url.split_once("://") && custom_protocols.contains(protocol) {
+      if let Some((protocol, _)) = url.split_once("://")
+        && custom_protocols.contains(protocol)
+      {
         // WebView2 supports non-standard protocols only on Windows 10+, so we have to use this workaround
         // See https://github.com/MicrosoftEdge/WebView2Feedback/issues/73
         url = custom_protocol_workaround::apply_uri_work_around(&url, http_or_https, protocol)
@@ -652,7 +656,9 @@ impl InnerWebView {
     }
 
     // Extension loading
-    if pl_attrs.browser_extensions_enabled && let Some(extension_path) = pl_attrs.extension_path {
+    if pl_attrs.browser_extensions_enabled
+      && let Some(extension_path) = pl_attrs.extension_path
+    {
       unsafe {
         Self::load_extensions(&webview, &extension_path)?;
       }
