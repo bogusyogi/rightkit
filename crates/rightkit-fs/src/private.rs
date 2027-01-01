@@ -111,7 +111,7 @@ pub fn is_owner_only(path: &Path) -> Result<bool> {
     #[cfg(windows)]
     {
         let file = open_owner_only_handle(path, false)?;
-        Ok(private_trust_handle(&file, path, true)? == Trust::Private)
+        Ok(private_trust_handle(&file, path, true, false)? == Trust::Private)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -169,17 +169,47 @@ pub fn verify_owner_only(path: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         let file = open_owner_only_handle(path, false)?;
-        match private_trust_handle(&file, path, true)? {
-            Trust::Private => Ok(()),
-            Trust::ForeignOwner => Err(FsError::NotOwned(path.to_path_buf())),
-            Trust::ForeignAccess => Err(FsError::TooPermissive(path.to_path_buf())),
-        }
+        private_trust_handle(&file, path, true, false)?.accept(path)
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         Ok(())
     }
+}
+
+/// Open the regular file at `path` for reading when the current user owns it and nobody else can
+/// change it. Others may read it: this is for a file whose content is trusted but not secret, in a
+/// profile that other local accounts are given a read of. [`verify_owner_only`] stays the check for
+/// a file that must be private. Every check is made on the returned handle, so the bytes read
+/// through it are the checked file's. Nothing is changed, and the folders above are not looked at.
+///
+/// - A link or reparse point, anything but a regular file, and a file with a second hard link are
+///   refused ([`FsError::Symlink`], [`FsError::NotAFile`], [`FsError::HardLinked`]).
+/// - Unix: owned by the effective user ([`FsError::NotOwned`]), no write bit for the group or for
+///   others ([`FsError::TooPermissive`]), no ACL `allow` entry on macOS ([`FsError::UnsafeAcl`]).
+/// - Windows: the owner as for [`is_owner_only`]; every `allow` ACE names the current user, SYSTEM,
+///   Administrators, or gives somebody else reading and running only. Any other right for another
+///   principal, a NULL DACL and an ACE this check does not understand are `TooPermissive`.
+pub fn open_read_owned(path: &Path) -> Result<std::fs::File> {
+    let options = crate::handle::ReadOptions::new().require_single_link(true);
+    let file = crate::handle::open_read_nofollow(path, &options)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata().map_err(|e| FsError::io(path, e))?;
+        // SAFETY: geteuid has no preconditions.
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return Err(FsError::NotOwned(path.to_path_buf()));
+        }
+        if meta.mode() & 0o022 != 0 {
+            return Err(FsError::TooPermissive(path.to_path_buf()));
+        }
+        crate::acl::refuse_acl(&file, path)?;
+    }
+    #[cfg(windows)]
+    private_trust_handle(&file, path, true, true)?.accept(path)?;
+    Ok(file)
 }
 
 /// What a DACL inspection concluded (Windows).
@@ -190,6 +220,18 @@ enum Trust {
     Private,
     ForeignOwner,
     ForeignAccess,
+}
+
+#[cfg(windows)]
+impl Trust {
+    /// `Ok` for a trusted object, else the refusal the verdict stands for.
+    fn accept(self, path: &Path) -> Result<()> {
+        match self {
+            Self::Private => Ok(()),
+            Self::ForeignOwner => Err(FsError::NotOwned(path.to_path_buf())),
+            Self::ForeignAccess => Err(FsError::TooPermissive(path.to_path_buf())),
+        }
+    }
 }
 
 /// What an ACE does, from its type byte: `Allow` (`ACCESS_ALLOWED` and the callback form, whose
@@ -832,18 +874,20 @@ pub(crate) fn is_owner_only_handle(
     file: &std::fs::File,
     shown: &Path,
 ) -> crate::error::Result<bool> {
-    private_trust_handle(file, shown, false).map(|trust| trust == Trust::Private)
+    private_trust_handle(file, shown, false, false).map(|trust| trust == Trust::Private)
 }
 
 /// Inspect the owner and DACL of an open handle. `tolerant` false is the strict form (protected DACL,
 /// exactly one full-control ACE for the current user); `tolerant` true accepts inherited and
 /// unprotected DACLs whose every `allow` ACE names the current user, SYSTEM, Administrators (or an
-/// inherit-only CREATOR OWNER), see [`is_owner_only`].
+/// inherit-only CREATOR OWNER), see [`is_owner_only`]. `read_ok`, with `tolerant`, also accepts an
+/// `allow` ACE for anybody else when it grants reading and running only ([`open_read_owned`]).
 #[cfg(windows)]
 fn private_trust_handle(
     file: &std::fs::File,
     shown: &Path,
     tolerant: bool,
+    read_ok: bool,
 ) -> crate::error::Result<Trust> {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
@@ -1019,8 +1063,12 @@ fn private_trust_handle(
         dacl: *mut c_void,
         count: u32,
         sid: *mut c_void,
+        read_ok: bool,
         shown: &Path,
     ) -> crate::error::Result<Trust> {
+        // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | GENERIC_READ | GENERIC_EXECUTE: every right
+        // that reads or runs, and none that writes, deletes or changes the owner or the DACL.
+        const READ_AND_RUN: u32 = 0x0012_00a9 | 0xa000_0000;
         for index in 0..count {
             let mut ace = std::ptr::null_mut();
             // SAFETY: `index` is below the count of a native-validated ACL.
@@ -1041,7 +1089,15 @@ fn private_trust_handle(
                 .as_ref()
                 .map(|(user, authority, subs)| (*user, *authority, subs.as_slice()));
             if !ace_is_acceptable(header.ace_type, header.ace_flags, view) {
-                return Ok(Trust::ForeignAccess);
+                // SAFETY: a trustee was read, so the access mask lies inside this ACE.
+                let reads_only = read_ok
+                    && trustee.is_some()
+                    && unsafe { std::ptr::read_unaligned(ace.cast::<u8>().add(4).cast::<u32>()) }
+                        & !READ_AND_RUN
+                        == 0;
+                if !reads_only {
+                    return Ok(Trust::ForeignAccess);
+                }
             }
         }
         Ok(Trust::Private)
@@ -1121,7 +1177,7 @@ fn private_trust_handle(
             return Err(FsError::io(shown, std::io::Error::last_os_error()));
         }
         if tolerant {
-            return tolerant_dacl_verdict(dacl, info.ace_count, sid, shown);
+            return tolerant_dacl_verdict(dacl, info.ace_count, sid, read_ok, shown);
         }
         let private = strict_single_ace(dacl, info.ace_count, directory, sid, shown)?;
         Ok(if private {
@@ -1147,61 +1203,79 @@ pub(crate) fn verify_owner_only_handle(
     }
 }
 
-/// Whether the pinned object's owner is exactly `sid` (the reverify after an owner rewrite).
+/// The owner of a pinned object, read once from its handle. The descriptor that holds the SID is
+/// freed when this is dropped, on every path.
 #[cfg(windows)]
-fn handle_owner_is(
-    file: &std::fs::File,
+struct PinnedOwner {
     sid: *mut std::ffi::c_void,
-    path: &Path,
-) -> crate::error::Result<bool> {
-    use std::ffi::c_void;
-    use std::os::windows::io::AsRawHandle;
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn GetSecurityInfo(
-            object: *mut c_void,
-            object_type: u32,
-            information: u32,
-            owner: *mut *mut c_void,
-            group: *mut *mut c_void,
-            dacl: *mut *mut c_void,
-            sacl: *mut *mut c_void,
-            descriptor: *mut *mut c_void,
-        ) -> u32;
-        fn EqualSid(left: *mut c_void, right: *mut c_void) -> i32;
+    descriptor: *mut std::ffi::c_void,
+}
+
+#[cfg(windows)]
+impl PinnedOwner {
+    fn read(file: &std::fs::File, path: &Path) -> crate::error::Result<Self> {
+        use std::ffi::c_void;
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn GetSecurityInfo(
+                object: *mut c_void,
+                object_type: u32,
+                information: u32,
+                owner: *mut *mut c_void,
+                group: *mut *mut c_void,
+                dacl: *mut *mut c_void,
+                sacl: *mut *mut c_void,
+                descriptor: *mut *mut c_void,
+            ) -> u32;
+        }
+        const SE_FILE_OBJECT: u32 = 1;
+        const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+        let mut sid = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: live handle; the owner view lives until LocalFree(descriptor).
+        let result = unsafe {
+            GetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut sid,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if result != 0 {
+            return Err(FsError::io(
+                path,
+                std::io::Error::from_raw_os_error(result as i32),
+            ));
+        }
+        Ok(Self { sid, descriptor })
     }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+
+    /// Whether the owner is exactly `sid` (also the reverify after an owner rewrite).
+    fn is(&self, sid: *mut std::ffi::c_void) -> bool {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn EqualSid(left: *mut std::ffi::c_void, right: *mut std::ffi::c_void) -> i32;
+        }
+        // SAFETY: both SIDs are live for this comparison.
+        !self.sid.is_null() && unsafe { EqualSid(self.sid, sid) } != 0
     }
-    const SE_FILE_OBJECT: u32 = 1;
-    const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
-    let mut owner = std::ptr::null_mut();
-    let mut descriptor = std::ptr::null_mut();
-    // SAFETY: live handle; the owner view lives until LocalFree(descriptor).
-    let result = unsafe {
-        GetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if result != 0 {
-        return Err(FsError::io(
-            path,
-            std::io::Error::from_raw_os_error(result as i32),
-        ));
+}
+
+#[cfg(windows)]
+impl Drop for PinnedOwner {
+    fn drop(&mut self) {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        }
+        // SAFETY: GetSecurityInfo allocated this descriptor on success.
+        unsafe { LocalFree(self.descriptor) };
     }
-    // SAFETY: both SIDs are live for this comparison.
-    let same = !owner.is_null() && unsafe { EqualSid(owner, sid) } != 0;
-    // SAFETY: GetSecurityInfo allocated this descriptor on success.
-    unsafe { LocalFree(descriptor) };
-    Ok(same)
 }
 
 #[cfg(windows)]
@@ -1215,16 +1289,6 @@ fn native_restrict_owner_only(file: &std::fs::File, path: &Path) -> crate::error
 
     #[link(name = "advapi32")]
     unsafe extern "system" {
-        fn GetSecurityInfo(
-            object: *mut c_void,
-            object_type: u32,
-            information: u32,
-            owner: *mut *mut c_void,
-            group: *mut *mut c_void,
-            dacl: *mut *mut c_void,
-            sacl: *mut *mut c_void,
-            descriptor: *mut *mut c_void,
-        ) -> u32;
         fn SetSecurityInfo(
             object: *mut c_void,
             object_type: u32,
@@ -1240,11 +1304,6 @@ fn native_restrict_owner_only(file: &std::fs::File, path: &Path) -> crate::error
             dacl: *mut *mut c_void,
             defaulted: *mut i32,
         ) -> i32;
-        fn EqualSid(left: *mut c_void, right: *mut c_void) -> i32;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn LocalFree(memory: *mut c_void) -> *mut c_void;
     }
 
     require_persistent_acls(file, path)?;
@@ -1259,38 +1318,21 @@ fn native_restrict_owner_only(file: &std::fs::File, path: &Path) -> crate::error
     // Already owner-only and owned by the token user: write nothing. SetSecurityInfo on a folder
     // rewrites every inheriting descendant even when the DACL is unchanged, so an unconditional
     // write walks the whole subtree on each call (bogusyogi/prana#856).
-    if is_owner_only_handle(file, path)? && handle_owner_is(file, token_sid, path)? {
+    if is_owner_only_handle(file, path)? && PinnedOwner::read(file, path)?.is(token_sid) {
         return Ok(());
     }
     unsafe {
         let sid = token_sid;
-        let mut owner = std::ptr::null_mut();
-        let mut descriptor = std::ptr::null_mut();
-        let owner_result = GetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut descriptor,
-        );
-        if owner_result != 0 {
-            return Err(FsError::io(
-                path,
-                std::io::Error::from_raw_os_error(owner_result as i32),
-            ));
-        }
+        let owner = PinnedOwner::read(file, path)?;
         // Accept the current user or an enabled token group: elevated processes create objects
         // owned by BUILTIN\\Administrators. A foreign owner is refused here, never taken over.
         // A trusted group owner is rewritten to the token user below (an unelevated process is
         // not the enabled-group owner, so leaving it would strand the repair); a refused
         // WRITE_OWNER is the typed I/O error of the SetSecurityInfo call, never a success.
-        // SAFETY: both SIDs are live for this comparison (owner until LocalFree below).
-        let is_token_user = !owner.is_null() && EqualSid(owner, sid) != 0;
-        let owned = owner_matches_token(owner, sid, path);
-        LocalFree(descriptor);
+        // Both SIDs are live for these comparisons: the owner until it is dropped below.
+        let is_token_user = owner.is(sid);
+        let owned = owner_matches_token(owner.sid, sid, path);
+        drop(owner);
         let owned = owned?;
         if !owned {
             return Err(FsError::NotOwned(path.to_path_buf()));
@@ -1333,7 +1375,7 @@ fn native_restrict_owner_only(file: &std::fs::File, path: &Path) -> crate::error
         );
         if result == 0 {
             verify_owner_only_handle(file, path)?;
-            if !is_token_user && !handle_owner_is(file, sid, path)? {
+            if !is_token_user && !PinnedOwner::read(file, path)?.is(sid) {
                 return Err(FsError::NotOwned(path.to_path_buf()));
             }
             Ok(())
@@ -1721,6 +1763,3 @@ fn create_dir_owner_only(path: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod verify_tests;

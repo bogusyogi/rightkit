@@ -437,3 +437,45 @@ fn private_native_import_has_owner_dacl_before_bytes_and_after_publication() {
     assert_eq!(dacl_sddl(&target), reference);
     assert_eq!(std::fs::read(&target).unwrap(), b"private imported bytes");
 }
+
+/// A file somebody else owns is refused whatever its DACL says. Handing a file to another owner
+/// needs an elevated token; without one this returns early, and the owner rule itself is the one
+/// `verify_owner_only` uses, covered by the `owner_is_trusted` unit tests.
+#[test]
+fn a_file_somebody_else_owns_does_not_open_as_owned() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("foreign.bin");
+    std::fs::write(&file, b"x").unwrap();
+    let wide: Vec<u16> = file.as_os_str().encode_wide().chain(Some(0)).collect();
+    // LOCAL SERVICE: an account that is never this process's user or one of its groups.
+    let sid_text: Vec<u16> = "S-1-5-19\0".encode_utf16().collect();
+    let mut foreign = std::ptr::null_mut();
+    // SAFETY: NUL-terminated SID string; the returned SID is freed below.
+    assert_ne!(
+        unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut foreign) },
+        0
+    );
+    const OWNER_SECURITY_INFORMATION: u32 = 0x1;
+    // SAFETY: NUL-terminated path and a valid SID.
+    let set = unsafe {
+        SetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            foreign,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    // SAFETY: allocated by ConvertStringSidToSidW.
+    unsafe { LocalFree(foreign) };
+    if set != 0 {
+        eprintln!("not elevated (SetNamedSecurityInfoW owner = {set}); foreign-owner case skipped");
+        return;
+    }
+    assert!(matches!(
+        rightkit_fs::private::open_read_owned(&file),
+        Err(rightkit_fs::FsError::NotOwned(_))
+    ));
+}
