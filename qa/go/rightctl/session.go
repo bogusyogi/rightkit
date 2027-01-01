@@ -342,6 +342,41 @@ func (s *Session) Restart() {
 	}
 }
 
+// SecondStart starts the app once more while it runs and returns how that start ended: a single-instance app hands over
+// and exits with 0. The dev entry takes --qa-session-second for it. The running app and its data stay as they are.
+func (s *Session) SecondStart() int {
+	s.t.Helper()
+	answer, err := qa(s.config, "second", nil, nil)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	code, err := secondCode(answer)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return code
+}
+
+// secondCode reads the answer to a second start. The first app must still run, and a start that a signal ended has no code.
+func secondCode(answer []byte) (int, error) {
+	var report struct {
+		Second struct {
+			Code *int `json:"code"`
+		} `json:"second"`
+		Running bool `json:"running"`
+	}
+	if err := json.Unmarshal(answer, &report); err != nil {
+		return 0, fmt.Errorf("the second start: %w", err)
+	}
+	if !report.Running {
+		return 0, errors.New("the running app ended with the second start")
+	}
+	if report.Second.Code == nil {
+		return 0, errors.New("the second start ended without an exit code")
+	}
+	return *report.Second.Code, nil
+}
+
 // restart starts the app again and notes its new process.
 func (s *Session) restart() error {
 	began := time.Now()

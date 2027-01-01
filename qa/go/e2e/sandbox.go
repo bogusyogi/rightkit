@@ -69,7 +69,10 @@ func Expect(t testing.TB, condition bool, format string, args ...any) {
 
 func New(t testing.TB) *Sandbox {
 	t.Helper()
-	account := claimAccount(t)
+	account := claimTester(t)
+	if account == nil {
+		account = claimAccount(t)
+	}
 	root, err := os.MkdirTemp("", product.TempPrefix)
 	if err != nil {
 		account.release()
@@ -87,6 +90,9 @@ func New(t testing.TB) *Sandbox {
 	}
 	os.MkdirAll(s.Home, 0o755)
 	os.MkdirAll(s.WS, 0o755)
+	if account.tester {
+		account.Home = s.Home
+	}
 	s.Env = map[string]string{
 		"PATH":            envOr("PATH", "/usr/bin:/bin"),
 		"HOME":            s.Home,

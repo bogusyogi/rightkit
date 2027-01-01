@@ -29,6 +29,7 @@
 //!   right-ctl qa do --app <name>                 JSON array [{"method","params"}] on stdin: click, type,
 //!                                                key, dom, wait, screenshot, ...
 //!   right-ctl qa restart --app <name>            quit the dev app and start it again on the session's data
+//!   right-ctl qa second --app <name>             start it once more beside the running one and answer how that start ended
 //!   right-ctl qa close --app <name>              quit the dev app, restore its data and verify the hashes
 //! ```
 //!
