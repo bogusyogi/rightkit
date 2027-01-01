@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-audio-host",
+  "capabilities": [
+    {
+      "capability": "audio-host",
+      "summary": "RightKit's trimmed copy of cpal: low-level audio input and output over WASAPI, CoreAudio and ALSA.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

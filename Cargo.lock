@@ -13253,6 +13253,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-audio-host"
+version = "0.0.1"
+dependencies = [
+ "alsa",
+ "coreaudio-rs",
+ "dasp_sample",
+ "libc 0.2.191",
+ "mach2",
+ "objc2",
+ "objc2-audio-toolbox",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "rightkit-autoedit"
 version = "0.2.3"
 dependencies = [
