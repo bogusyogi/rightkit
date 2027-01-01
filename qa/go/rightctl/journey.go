@@ -5,6 +5,7 @@ package rightctl
 // keyboard. The app's own selectors and words come from the caller.
 
 import (
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -325,10 +326,23 @@ func (s *Session) FocusByTab(selector string) {
 	s.t.Fatalf("Tab never reaches %s", selector)
 }
 
+// OptionKeys is what to type in a focused native select to pick the option label. On a Mac a space opens the select's menu,
+// on the screen even in a hidden session, so only the first word is typed there: it must name one option.
+func OptionKeys(label string) string {
+	return optionKeys(label, runtime.GOOS)
+}
+
+func optionKeys(label, system string) string {
+	if system == "darwin" {
+		label, _, _ = strings.Cut(label, " ")
+	}
+	return label
+}
+
 // PickByKeyboard picks value in a native select by typing its label: the select's menu belongs to the system.
 func (s *Session) PickByKeyboard(selector, label, value string) {
 	s.t.Helper()
 	s.FocusByTab(selector)
-	s.Write(label)
+	s.Write(OptionKeys(label))
 	s.Holds(selector, value)
 }

@@ -1,4 +1,4 @@
-//! `right-ctl qa open|do|restart|close`: one agent session on an app's private dev entry point
+//! `right-ctl qa open|do|restart|second|close`: one agent session on an app's private dev entry point
 //! (docs/design/SUITE-QA-ARCHITECTURE.md section 6). It is eyes and hands: it starts the dev app,
 //! passes orders to it and closes it. It judges nothing, and it reads no result as pass or fail.
 //!
@@ -6,7 +6,8 @@
 //! snapshot before it opens anything when started with [`SESSION_FLAG`], and restores it once it has
 //! ended; started with [`RESTORE_FLAG`] it reports whether that restore is verified. A restart is
 //! asked for with [`RESTART_FLAG`] before the app is stopped, then [`AGAIN_FLAG`] starts it on the
-//! same session data.
+//! same session data. [`SECOND_FLAG`] starts it once more beside the running one, which is the start a
+//! single-instance app hands over and ends.
 use rightkit_agent_tools::ToolError;
 use rightkit_child_process::{
     AdoptedIdentity, CloseRequest, NoWindow, OwnedChild, OwnedCommand, StartToken,
@@ -27,6 +28,9 @@ const SESSION_FLAG: &str = "--qa-session";
 const RESTORE_FLAG: &str = "--qa-restore";
 const RESTART_FLAG: &str = "--qa-restart";
 const AGAIN_FLAG: &str = "--qa-session-again";
+const SECOND_FLAG: &str = "--qa-session-second";
+/// How long a second start may take to hand over to the running app and end.
+const SECOND_WAIT: Duration = Duration::from_secs(30);
 const RESTART_WAIT: Duration = Duration::from_secs(20);
 const OPEN_WAIT: Duration = Duration::from_secs(120);
 const ORDER_WAIT: Duration = Duration::from_secs(60);
@@ -239,7 +243,7 @@ impl Session {
 /// descriptor that a child forked by this process has until it execs.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
-/// One `open`, `restart` or `close` at a time for an app.
+/// One `open`, `restart`, `second` or `close` at a time for an app.
 fn alone(dir: &Path) -> Result<std::fs::File, ToolError> {
     let file = std::fs::File::create(dir.join("lock"))
         .map_err(|e| failed(format!("cannot open the session lock: {e}")))?;
@@ -247,7 +251,7 @@ fn alone(dir: &Path) -> Result<std::fs::File, ToolError> {
     while file.try_lock().is_err() {
         if Instant::now() >= until {
             return Err(failed(
-                "another qa open, restart or close is running for this app",
+                "another qa open, restart, second or close is running for this app",
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -293,7 +297,7 @@ fn log_tail(path: &Path) -> String {
 
 /// The log of everything the dev app prints. A restart adds to it, so it covers the whole session.
 fn open_log(path: &Path, flag: &str) -> std::io::Result<std::fs::File> {
-    if flag == AGAIN_FLAG {
+    if flag != SESSION_FLAG {
         return std::fs::File::options()
             .create(true)
             .append(true)
@@ -377,6 +381,30 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     )
 }
 
+/// Writes the one-time launch file `name` that admits the next start of the dev app. Returns its token and path.
+fn write_launch(
+    dir: &Path,
+    name: &str,
+    visible: bool,
+    own_suite: Option<&Path>,
+) -> Result<(String, PathBuf), ToolError> {
+    let token = mint()?;
+    let file = dir.join(name);
+    let hidden = u8::from(!visible);
+    let tester = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(|e| failed(format!("cannot name this program: {e}")))?;
+    let suite_line =
+        own_suite.map_or_else(String::new, |root| format!("suite={}\n", root.display()));
+    let launch = format!(
+        "{token}\nhidden={hidden}\nmute=1\ntester={}\n{suite_line}",
+        tester.display()
+    );
+    write_private_text(&file, &launch)
+        .map_err(|e| failed(format!("cannot write the launch token: {e}")))?;
+    Ok((token, file))
+}
+
 /// Starts the dev app with `flag`, records it as the session's app and waits for its door. `helpers` are those of the
 /// session's earlier app.
 fn launch(
@@ -388,21 +416,8 @@ fn launch(
     flag: &str,
     helpers: Vec<Helper>,
 ) -> Result<Value, ToolError> {
-    let token = mint()?;
-    let token_file = dir.join("launch.token");
-    let hidden = u8::from(!visible);
-    let tester = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
-        .map_err(|e| failed(format!("cannot name this program: {e}")))?;
     let own_suite = private_suite(suite)?;
-    let suite_line =
-        own_suite.map_or_else(String::new, |root| format!("suite={}\n", root.display()));
-    let launch = format!(
-        "{token}\nhidden={hidden}\nmute=1\ntester={}\n{suite_line}",
-        tester.display()
-    );
-    write_private_text(&token_file, &launch)
-        .map_err(|e| failed(format!("cannot write the launch token: {e}")))?;
+    let (token, token_file) = write_launch(dir, "launch.token", visible, own_suite)?;
     let log = dir.join("app.log");
     let sink = open_log(&log, flag).map_err(|e| failed(format!("cannot open the log: {e}")))?;
     let mut child = start_app(exe, flag, &token_file, own_suite, sink)
@@ -568,13 +583,60 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     )
 }
 
+/// Starts the app a second time while the session's app runs, and answers how that start ended. The session stays as it
+/// is. A start that has not ended in time is stopped: it would be a second app on the session's data.
+fn second(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
+    let dir = session_dir(suite, &req.app)?;
+    let _alone = alone(&dir)?;
+    let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    if session.process().confirmed_gone().unwrap_or(true) {
+        return Err(failed(
+            "the session's app does not run, so a second start would be its first",
+        ));
+    }
+    let own_suite = private_suite(suite)?;
+    let (_, token_file) = write_launch(&dir, "second.token", session.visible, own_suite)?;
+    let log = open_log(&dir.join("app.log"), SECOND_FLAG)
+        .map_err(|e| failed(format!("cannot open the log: {e}")))?;
+    let started = start_app(&session.exe, SECOND_FLAG, &token_file, own_suite, log);
+    let ended = started
+        .map_err(|e| failed(format!("cannot start {}: {e}", session.exe.display())))
+        .and_then(|mut child| ended_in(&mut child, SECOND_WAIT));
+    // The app takes the file at its admission; one that never got there leaves it.
+    let _ = std::fs::remove_file(&token_file);
+    let status = ended?;
+    let first_runs = !session.process().confirmed_gone().unwrap_or(true);
+    Ok(json!({"second": {"code": status.code()}, "pid": session.pid, "running": first_runs}))
+}
+
+fn ended_in(child: &mut OwnedChild, wait: Duration) -> Result<std::process::ExitStatus, ToolError> {
+    let until = Instant::now() + wait;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| failed(format!("cannot watch the second start: {e}")))?
+        {
+            return Ok(status);
+        }
+        if Instant::now() >= until {
+            let stopped = child.terminate_tree();
+            return Err(failed(format!(
+                "the second start did not end in {} s, so it was stopped ({})",
+                wait.as_secs(),
+                stopped.map_or_else(|e| e.to_string(), |_| "it is gone".to_string())
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Whether the system ended the app: a signal, or on Windows an error status, which reads as a negative code.
 fn killed(status: std::process::ExitStatus) -> bool {
     status.code().is_none_or(|code| code < 0)
 }
 
 fn clear_session(dir: &Path) -> Result<(), ToolError> {
-    for name in ["session.json", "launch.token"] {
+    for name in ["session.json", "launch.token", "second.token"] {
         match std::fs::remove_file(dir.join(name)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -687,18 +749,19 @@ pub fn run(
 ) -> Result<Value, ToolError> {
     let (verb, rest) = args
         .split_first()
-        .ok_or_else(|| bad("qa needs open, do, restart or close"))?;
+        .ok_or_else(|| bad("qa needs open, do, restart, second or close"))?;
     let req = request(rest)?;
     match verb.as_str() {
         "open" => open(suite, &req),
         "restart" => restart(suite, &req),
+        "second" => second(suite, &req),
         "close" => close(suite, &req),
         "do" => match steps() {
             Some(Value::Array(steps)) => drive(suite, &req, &steps),
             _ => Err(bad("qa do reads a JSON array of {method, params} on stdin")),
         },
         other => Err(bad(format!(
-            "unknown qa verb {other}; use open, do, restart or close"
+            "unknown qa verb {other}; use open, do, restart, second or close"
         ))),
     }
 }
@@ -963,6 +1026,57 @@ mod tests {
             std::fs::read_to_string(&log).unwrap(),
             "out --qa-session\nerr --qa-session\n"
         );
+    }
+
+    #[test]
+    fn a_second_start_needs_an_open_session() {
+        let root = tempfile::tempdir().unwrap();
+        let suite = Suite::at(root.path().canonicalize().unwrap()).unwrap();
+        let error = run(&suite, &args("second --app heardright"), || None).unwrap_err();
+        assert!(error.to_string().contains("no session is open"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_start_answers_its_exit_code_and_leaves_the_session_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let suite = Suite::at(root.clone()).unwrap();
+        // The second start proves it has a launch file of its own, takes it and hands over.
+        let exe = dev_app(
+            &root,
+            "if [ \"$1\" = --qa-session-second ]; then grep -q '^hidden=1$' \"$RIGHTKIT_QA_CONTROL_TOKEN_FILE\" && rm \"$RIGHTKIT_QA_CONTROL_TOKEN_FILE\" && exit 7; exit 9; fi\nexec sleep 60",
+        );
+        let dir = session_dir(&suite, "heardright").unwrap();
+        let mut first = Command::new(&exe).arg("--qa-session").spawn().unwrap();
+        let pid = NonZeroU32::new(first.id()).unwrap();
+        let started = AdoptedIdentity::capture(pid)
+            .unwrap()
+            .unwrap()
+            .start_token();
+        let session = Session {
+            pid,
+            started: (started.major, started.minor),
+            exe,
+            token: String::new(),
+            visible: false,
+            helpers: Vec::new(),
+        };
+        session.record(&dir).unwrap();
+        let before = std::fs::read(dir.join("session.json")).unwrap();
+
+        let answer = run(&suite, &args("second --app heardright"), || None).unwrap();
+        assert_eq!(
+            answer,
+            json!({"second": {"code": 7}, "pid": pid, "running": true})
+        );
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), before);
+        assert!(!dir.join("second.token").exists());
+
+        first.kill().unwrap();
+        first.wait().unwrap();
+        let error = run(&suite, &args("second --app heardright"), || None).unwrap_err();
+        assert!(error.to_string().contains("does not run"), "{error}");
     }
 
     #[cfg(unix)]
