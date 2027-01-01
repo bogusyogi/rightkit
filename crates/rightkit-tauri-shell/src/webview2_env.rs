@@ -264,9 +264,8 @@ pub(crate) fn wait_for_released_profile(default_folder: &Path) {
         .map_or_else(|| default_folder.to_path_buf(), PathBuf::from);
     let lock = folder.join("EBWebView").join("lockfile");
     if !released_within(PROFILE_RELEASE_LIMIT, || profile_lock_is_held(&lock)) {
-        let limit = Duration::from_secs(5);
-        let ended = end_holders_of(&lock, "msedgewebview2.exe", limit);
-        let free = released_within(limit, || profile_lock_is_held(&lock));
+        let ended = end_holders_of(&lock, "msedgewebview2.exe", PROFILE_RELEASE_LIMIT / 2);
+        let free = released_within(PROFILE_RELEASE_LIMIT / 2, || profile_lock_is_held(&lock));
         eprintln!("webview2: the last run still held the profile; ended {ended:?}, free: {free}");
     }
 }
