@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Linux: notifications call `org.freedesktop.Notifications` through `zbus` instead of `notify-rust`, which put `tauri-winrt-notification` and `windows` 0.62 into every consumer's lock file. Same public API and the same `Notify` and `CloseNotification` calls. Not compiled.
+
 ## 0.1.5
 
 - Fixed (`background`, Windows): install a thread-affine RAII COM guard whenever `CoInitializeEx` returns a successful `HRESULT` (`S_OK` or `S_FALSE`), so `CoUninitialize` always runs on drop after notification objects are dropped across both success and error exits.

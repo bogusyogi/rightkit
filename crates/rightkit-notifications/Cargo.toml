@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-notifications"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -35,7 +35,7 @@ block2 = "0.6"
 windows = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-notify-rust = { version = "4", default-features = false, features = ["z"] }
+zbus = { version = "5.19.3", default-features = false, features = ["async-io", "blocking-api"] }
 
 [package.metadata.rightkit]
 continuous = false

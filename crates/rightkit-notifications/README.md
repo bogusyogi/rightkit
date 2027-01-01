@@ -37,7 +37,7 @@ client.set_badge(2)?;
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
-| backend | UserNotifications | WinRT toast (`windows` crate) | freedesktop D-Bus (`notify-rust`, zbus) |
+| backend | UserNotifications | WinRT toast (`windows` crate) | freedesktop D-Bus (our own call through zbus) |
 | replace and close by key | yes (request identifier) | yes (toast tag and group) | yes (server id) |
 | named actions, click callback | yes (categories union-registered, delegate) | no | no |
 | permission | real status and prompt | always granted when the OS setting is enabled | not applicable |
@@ -57,4 +57,4 @@ No unit tests or fake backend (the suite's decision: end-to-end only). Acceptanc
 
 ## Not verified here
 
-The push module is not compiled or run either, and there is no live APNs exchange. Written against objc2-user-notifications 0.3.2, `windows` 0.61 and `notify-rust` 4 docs; not compiled or run on a device in this pass.
+The push module is not compiled or run either, and there is no live APNs exchange. Written against objc2-user-notifications 0.3.2, `windows` 0.61 docs and the freedesktop notification specification; not compiled or run on a device in this pass.

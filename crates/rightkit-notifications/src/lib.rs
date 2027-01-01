@@ -21,7 +21,7 @@
 //!
 //! | | macOS | Windows | Linux |
 //! |---|---|---|---|
-//! | backend | UserNotifications | WinRT toast | freedesktop D-Bus (`notify-rust`) |
+//! | backend | UserNotifications | WinRT toast | freedesktop D-Bus (zbus) |
 //! | replace by key | yes (request identifier) | yes (toast tag) | yes (server id) |
 //! | close by key | yes | yes | yes |
 //! | named actions and click callback | yes (categories, delegate) | no | no |
