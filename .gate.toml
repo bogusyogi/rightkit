@@ -420,9 +420,6 @@ features = "files"
 [workspace.rightkit-document-workspace]
 features = "docs-backend,remote-images,tauri-host"
 
-[workspace.rightkit-github]
-features = "observer"
-
 [workspace.rightkit-license]
 features = "update-auth,engine-gate"
 
@@ -1612,7 +1609,7 @@ package = [
 ]
 
 [workspace.rightkit-motion]
-features = "assemble,browser-source,encode,engine-commands,project,server"
+features = "assemble,browser-source,encode,project,server"
 
 [workspace.rightkit-http]
 features = "async,gzip,http2,untrusted"

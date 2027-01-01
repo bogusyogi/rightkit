@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- The `observer` feature is gone, with `delivery_observer` and `engineering`. They read CodeRight's orchestration types and belong to CodeRight; the source is at RightKit commit `320c20fe78`. No known consumer turned the feature on, and Cargo keeps one that does on 0.4.1. Everything else is unchanged, and `rightkit-agent-orchestration` and `rightkit-review` are no longer dependencies.
+
 ## 0.4.1
 
 - Needs `rightkit-agent-orchestration` 0.4.

@@ -7,7 +7,8 @@
 //! the owner confirms, and reports what moved with [`complete`]. Requests carry no authority of
 //! their own: the helper still applies its allowed-path policy to every path.
 //!
-//! Only an uninstall the owner started with `elevate: true` installs an elevator ([`run`]). A
+//! Only an uninstall the owner started with `elevate: true` installs an elevator ([`run`]), through
+//! the hook of the host's own app manager. A
 //! request waits at most 90 s for an answer, and none is parked unless the UI polled within the
 //! last 30 s, so a stopped UI costs nothing and the uninstall goes straight to the Trash. State
 //! lives in this process's memory only.
@@ -16,6 +17,12 @@
 //! `{"request": null}`; [`complete`] takes `{"id", "moved": [paths], "declined": bool}`. On Windows
 //! there is no helper: [`run`] ignores the flag and the methods refuse.
 
+use std::path::PathBuf;
+
+/// The route to the privileged helper as an app manager's hook takes it: given the root-owned
+/// paths, the ones that moved, or `None` for "use the Trash".
+pub type Elevator = Box<dyn Fn(&[PathBuf]) -> Option<Vec<PathBuf>>>;
+
 #[cfg(unix)]
 mod imp {
     use std::path::PathBuf;
@@ -23,6 +30,8 @@ mod imp {
     use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
+
+    use super::Elevator;
 
     /// The trusted UI must have polled this recently for a request to be parked.
     const SERVED_WITHIN: Duration = Duration::from_secs(30);
@@ -56,22 +65,26 @@ mod imp {
     }
 
     /// Runs an uninstall of the app at `app` with the helper route when `elevate` is true.
-    pub fn run<R>(elevate: bool, app: &str, work: impl FnOnce() -> R) -> R {
+    /// `install` is the host app manager's hook: it runs the work with the elevator as the only
+    /// route to the helper and removes it afterwards, also on a panic. It is not called, and no
+    /// elevator exists, when `elevate` is false.
+    pub fn run<R, W: FnOnce() -> R>(
+        elevate: bool,
+        app: &str,
+        install: impl FnOnce(Elevator, W) -> R,
+        work: W,
+    ) -> R {
         if elevate {
             let app = app.to_string();
-            rightkit_app_manager::app_manager::with_elevator(
-                Box::new(move |paths| request(&app, paths)),
-                work,
-            )
+            install(Box::new(move |paths| request(&app, paths)), work)
         } else {
             work()
         }
     }
 
     /// Parks `paths` for the trusted UI and waits for its answer: the paths it moved, or `None` when the
-    /// UI is not serving, the owner declined, no answer came in time or the helper failed. A host
-    /// whose app manager has its own elevator hook installs `move |paths| request(&app, paths)`
-    /// there; [`run`] does that for `rightkit_app_manager`'s hook.
+    /// UI is not serving, the owner declined, no answer came in time or the helper failed. [`run`]
+    /// hands this to the app manager's hook.
     pub fn request(app: &str, paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
         let paths: Vec<String> = paths
             .iter()
@@ -196,13 +209,18 @@ pub use imp::{complete, next, request, run};
 
 /// Windows has no helper: the flag is ignored and the methods refuse.
 #[cfg(not(unix))]
-pub fn run<R>(_elevate: bool, _app: &str, work: impl FnOnce() -> R) -> R {
+pub fn run<R, W: FnOnce() -> R>(
+    _elevate: bool,
+    _app: &str,
+    _install: impl FnOnce(Elevator, W) -> R,
+    work: W,
+) -> R {
     work()
 }
 
 /// Windows has no helper: nothing is ever parked, so there is no answer.
 #[cfg(not(unix))]
-pub fn request(_app: &str, _paths: &[std::path::PathBuf]) -> Option<Vec<std::path::PathBuf>> {
+pub fn request(_app: &str, _paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
     None
 }
 
@@ -224,7 +242,8 @@ mod non_unix_tests {
     fn the_helper_methods_refuse_and_run_just_does_the_work() {
         assert!(next(&serde_json::json!({})).is_err());
         assert!(complete(&serde_json::json!({ "id": 1, "moved": [] })).is_err());
-        assert_eq!(run(true, "App", || 7), 7);
+        let never = |_: Elevator, _: fn() -> i32| panic!("no helper on this system");
+        assert_eq!(run(true, "App", never, || 7), 7);
     }
 }
 
@@ -280,6 +299,26 @@ mod tests {
         assert!(complete(&json!({ "moved": [] })).is_err());
         assert!(complete(&json!({ "id": 999_999 })).is_err());
         assert!(complete(&json!({ "id": 999_999, "moved": [] })).is_err());
-        assert_eq!(run(false, "App", || 7), 7);
+
+        // Without the owner's `elevate` the hook is not called, so no elevator exists.
+        let never = |_: Elevator, _: fn() -> i32| panic!("an elevator was installed");
+        assert_eq!(run(false, "App", never, || 7), 7);
+        // With it, the elevator the hook receives is this broker's route for that app.
+        let worker = std::thread::spawn(|| {
+            run(
+                true,
+                "Third",
+                |elevate: Elevator, work: fn() -> i32| {
+                    let moved = elevate(&[PathBuf::from("/Library/d")]).unwrap();
+                    moved.len() as i32 + work()
+                },
+                || 7,
+            )
+        });
+        let taken = next(&json!({ "waitMs": 5000 })).unwrap();
+        assert_eq!(taken["request"]["app"], "Third");
+        let id = taken["request"]["id"].as_u64().unwrap();
+        complete(&json!({ "id": id, "moved": ["/Library/d"] })).unwrap();
+        assert_eq!(worker.join().unwrap(), 8);
     }
 }

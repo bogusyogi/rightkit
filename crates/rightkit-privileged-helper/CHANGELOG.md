@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** `rightkit-app-manager` is no longer a dependency. `run` takes the host app manager's hook: `run(elevate, app, install, work)`, where `install(elevator, work)` runs the work with the elevator and removes it after. A host that used `rightkit-app-manager` passes its `app_manager::with_elevator` and behaves as before. New type `Elevator`. The broker, its waits, the owner's confirmation and the path check are unchanged; without `elevate` the hook is not called.
+
 ## 0.3.1
 
 - Built on `rightkit-app-manager` 0.4.

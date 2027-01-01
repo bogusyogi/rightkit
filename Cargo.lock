@@ -13595,7 +13595,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-compose"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "image",
  "rightkit-compositor",
@@ -13604,7 +13604,6 @@ dependencies = [
  "rightkit-fs",
  "rightkit-time",
  "rightkit-timeline",
- "rightkit-video-project",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -14839,21 +14838,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-github"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
- "rightkit-agent-orchestration",
  "rightkit-child-process",
- "rightkit-code-audit-provider-sdk",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-http",
  "rightkit-oauth",
- "rightkit-review",
  "serde",
  "serde_json",
  "tempfile",
- "tokio-util",
  "url",
 ]
 
@@ -15732,19 +15727,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-motion"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
- "chrono",
  "image",
  "rightkit-browser",
- "rightkit-cache",
- "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-http",
- "rightkit-timeline",
  "rightkit-transcript",
- "rightkit-video-project",
  "serde",
  "serde_json",
  "tempfile",
@@ -16114,9 +16104,8 @@ dependencies = [
 
 [[package]]
 name = "rightkit-privileged-helper"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
- "rightkit-app-manager",
  "serde_json",
 ]
 
@@ -16629,7 +16618,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-review"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "chrono",
  "hex",
@@ -16639,14 +16628,10 @@ dependencies = [
  "rightkit-code-audit-provider-sdk",
  "rightkit-daemon",
  "rightkit-daemon-remote",
- "rightkit-engine-host",
  "rightkit-evidence-contracts",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-timeline",
- "rightkit-transcribe",
- "rightkit-transcript",
- "rightkit-video-project",
  "ring",
  "serde",
  "serde_json",
@@ -16750,7 +16735,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-shorts"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "rightkit-autoedit",

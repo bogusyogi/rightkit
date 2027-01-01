@@ -12,8 +12,9 @@ use std::process::Command;
 use rightkit_fs::zip::read_zip;
 use rightkit_review::render_qa::receipt::{receipt_path, record_report, report_path};
 use rightkit_review::render_qa::{
-    package_render, parse_srt, qa_gate, verify_package, verify_receipt, CheckStatus, OverallStatus,
-    PackageRequest, Platform, QaError, QaExpect, QaSpec, QaTools, SocialMetadata,
+    package_render, package_render_with_timeline, parse_srt, qa_gate, verify_package,
+    verify_receipt, CheckStatus, OverallStatus, PackageRequest, Platform, QaError, QaExpect,
+    QaSpec, QaTools, SocialMetadata,
 };
 
 /// The host's own H.264 encoder: the bundled LGPL ffmpeg has no libx264.
@@ -118,18 +119,16 @@ fn meta() -> SocialMetadata {
     }
 }
 
-/// A project whose main timeline is `secs` long: what packaging holds a render without a
-/// render record to.
-fn project_of(dir: &Path, secs: i64) {
+/// A main timeline `secs` long: what packaging holds a render without a render record to.
+fn edit_of(secs: i64) -> rightkit_timeline::Timeline {
     use rightkit_timeline::{
-        Action, Fps, SourceId, SourceInfo, Ticks, VideoClip, VideoStreamInfo, TICKS_PER_SECOND,
+        Action, Fps, SourceId, SourceInfo, Ticks, TimelineStore, VideoClip, VideoStreamInfo,
+        TICKS_PER_SECOND,
     };
-    use rightkit_video_project::{Access, Project};
-    Project::init(dir, None, Fps { num: 30, den: 1 }).unwrap();
-    let mut project = Project::open(dir, Access::Write).unwrap();
+    let mut store = TimelineStore::new(Fps { num: 30, den: 1 });
     let id = SourceId::new(rightkit_fs::digest::blake3_bytes(b"x")).unwrap();
-    project
-        .edit(Action::RegisterSource {
+    store
+        .apply(Action::RegisterSource {
             source: SourceInfo {
                 id: id.clone(),
                 duration: Ticks(10 * TICKS_PER_SECOND),
@@ -142,8 +141,8 @@ fn project_of(dir: &Path, secs: i64) {
             },
         })
         .unwrap();
-    project
-        .edit(Action::InsertClip {
+    store
+        .apply(Action::InsertClip {
             track_id: "V1".into(),
             index: 0,
             clip: VideoClip {
@@ -154,6 +153,7 @@ fn project_of(dir: &Path, secs: i64) {
             },
         })
         .unwrap();
+    store.timeline().clone()
 }
 
 fn request(project: &Path, render: &Path, platform: Platform) -> PackageRequest {
@@ -176,7 +176,8 @@ fn good_render_passes_and_packages_for_youtube() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
-    project_of(&project, 4);
+    fs::create_dir_all(&project).unwrap();
+    let edit = edit_of(4);
     let video = render(&t, d.path(), "final.mp4", 1920, 1080, 4, Defect::None);
     let spec = QaSpec::preset("youtube").unwrap();
     let mut expect = expect_secs(4);
@@ -208,7 +209,7 @@ fn good_render_passes_and_packages_for_youtube() {
     let mut req = request(&project, &video, Platform::YouTube);
     req.captions_srt = Some(SRT.into());
     req.zip = true;
-    let out = package_render(&t, &req).unwrap();
+    let out = package_render_with_timeline(&t, &req, &edit).unwrap();
     assert!(out.approved);
     for f in [
         "video.mp4",
@@ -297,7 +298,7 @@ fn good_render_passes_and_packages_for_youtube() {
     // Republish from the existing package: removing its destination first loses the input.
     fs::write(out.dir.join("old-only"), "stale").unwrap();
     req.render = out.dir.join("video.mp4");
-    let again = package_render(&t, &req).unwrap();
+    let again = package_render_with_timeline(&t, &req, &edit).unwrap();
     assert_eq!(again.manifest.files, out.manifest.files);
     assert!(!again.dir.join("old-only").exists());
     verify_package(&out.dir).unwrap();
@@ -317,7 +318,7 @@ fn good_render_passes_and_packages_for_youtube() {
         let linked = d.path().join("linked.mp4");
         std::os::unix::fs::symlink(&req.render, &linked).unwrap();
         req.render = linked;
-        assert!(package_render(&t, &req).is_err());
+        assert!(package_render_with_timeline(&t, &req, &edit).is_err());
         assert_eq!(
             fs::read(out.dir.join("video.mp4")).unwrap(),
             fs::read(&video).unwrap()
@@ -461,7 +462,8 @@ fn forged_report_or_receipt_does_not_verify() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
-    project_of(&project, 5);
+    fs::create_dir_all(&project).unwrap();
+    let edit = edit_of(5);
     let video = render(
         &t,
         d.path(),
@@ -487,7 +489,7 @@ fn forged_report_or_receipt_does_not_verify() {
     stub.checks.clear();
     stub.status = OverallStatus::Pass;
     record_report(&project, stub).unwrap();
-    let r = package_render(&t, &request(&project, &video, Platform::YouTube));
+    let r = package_render_with_timeline(&t, &request(&project, &video, Platform::YouTube), &edit);
     assert!(matches!(r, Err(QaError::ReceiptInvalid(_))), "{r:?}");
 
     // A complete report with every check marked passed verifies as a file, and the render is
@@ -499,7 +501,7 @@ fn forged_report_or_receipt_does_not_verify() {
     full.status = OverallStatus::Pass;
     record_report(&project, full).unwrap();
     assert!(verify_receipt(&project, &hash).unwrap().report.passed());
-    match package_render(&t, &request(&project, &video, Platform::YouTube)) {
+    match package_render_with_timeline(&t, &request(&project, &video, Platform::YouTube), &edit) {
         Err(QaError::QaFailed { failing, .. }) => {
             assert!(
                 failing.iter().any(|id| id == "video.black_frames"),
@@ -518,7 +520,7 @@ fn forged_report_or_receipt_does_not_verify() {
         original.replacen("\"status\": \"fail\"", "\"status\": \"pass\"", 1),
     )
     .unwrap();
-    let r = package_render(&t, &request(&project, &video, Platform::YouTube));
+    let r = package_render_with_timeline(&t, &request(&project, &video, Platform::YouTube), &edit);
     assert!(matches!(r, Err(QaError::ReceiptInvalid(_))), "{r:?}");
 
     // Flip the receipt too: its own hash no longer matches.
@@ -529,7 +531,7 @@ fn forged_report_or_receipt_does_not_verify() {
         rc.replacen("\"status\": \"fail\"", "\"status\": \"pass\"", 1),
     )
     .unwrap();
-    let r = package_render(&t, &request(&project, &video, Platform::YouTube));
+    let r = package_render_with_timeline(&t, &request(&project, &video, Platform::YouTube), &edit);
     assert!(matches!(r, Err(QaError::ReceiptInvalid(_))), "{r:?}");
 
     // A receipt copied from another render's name does not verify either.
@@ -545,7 +547,7 @@ fn forged_report_or_receipt_does_not_verify() {
     assert!(g.report.passed());
     fs::copy(&g.report_path, report_path(&project, &hash)).unwrap();
     fs::copy(&g.receipt_path, receipt_path(&project, &hash)).unwrap();
-    let r = package_render(&t, &request(&project, &video, Platform::YouTube));
+    let r = package_render_with_timeline(&t, &request(&project, &video, Platform::YouTube), &edit);
     assert!(matches!(r, Err(QaError::ReceiptInvalid(_))), "{r:?}");
 }
 
@@ -554,7 +556,8 @@ fn platform_and_caption_binding() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
-    project_of(&project, 4);
+    fs::create_dir_all(&project).unwrap();
+    let edit = edit_of(4);
 
     // A 16:9 render QA'd for YouTube cannot go to TikTok.
     let wide = render(&t, d.path(), "wide.mp4", 1920, 1080, 4, Defect::None);
@@ -565,20 +568,20 @@ fn platform_and_caption_binding() {
     let mut req = request(&project, &wide, Platform::TikTok);
     req.captions_srt = Some(SRT.into());
     assert!(matches!(
-        package_render(&t, &req),
+        package_render_with_timeline(&t, &req, &edit),
         Err(QaError::PlatformMismatch { .. })
     ));
     // Different captions than QA checked.
     let mut req = request(&project, &wide, Platform::YouTube);
     req.captions_srt = Some("1\n00:00:00,000 --> 00:00:01,000\nother\n\n".into());
     assert!(matches!(
-        package_render(&t, &req),
+        package_render_with_timeline(&t, &req, &edit),
         Err(QaError::CaptionsMismatch { .. })
     ));
     // No captions although QA checked some.
     let req = request(&project, &wide, Platform::YouTube);
     assert!(matches!(
-        package_render(&t, &req),
+        package_render_with_timeline(&t, &req, &edit),
         Err(QaError::CaptionsMismatch { .. })
     ));
     // Over-long title.
@@ -586,7 +589,7 @@ fn platform_and_caption_binding() {
     req.captions_srt = Some(SRT.into());
     req.metadata.title = "x".repeat(101);
     assert!(matches!(
-        package_render(&t, &req),
+        package_render_with_timeline(&t, &req, &edit),
         Err(QaError::MetadataInvalid { .. })
     ));
 
@@ -602,13 +605,13 @@ fn platform_and_caption_binding() {
     .unwrap();
     assert!(q.report.passed(), "{:?}", q.report.blocking_ids());
     for p in [Platform::Shorts, Platform::Reels, Platform::TikTok] {
-        let out = package_render(&t, &request(&project, &tall, p)).unwrap();
+        let out = package_render_with_timeline(&t, &request(&project, &tall, p), &edit).unwrap();
         assert!(out.approved && out.dir.ends_with(p.id()));
         assert!(!out.dir.join("captions.srt").exists());
     }
     // ...and not for YouTube (wrong aspect).
     assert!(matches!(
-        package_render(&t, &request(&project, &tall, Platform::YouTube)),
+        package_render_with_timeline(&t, &request(&project, &tall, Platform::YouTube), &edit),
         Err(QaError::PlatformMismatch { .. })
     ));
 }
@@ -670,7 +673,8 @@ fn a_render_without_a_record_is_held_to_the_project_timeline() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
-    project_of(&project, 5);
+    fs::create_dir_all(&project).unwrap();
+    let edit = edit_of(5);
     // 3 s where the edit is 5 s, with a report that claims a pass: a truncated render.
     let video = render(&t, d.path(), "final.mp4", 1920, 1080, 3, Defect::None);
     let q = qa_gate(
@@ -682,13 +686,19 @@ fn a_render_without_a_record_is_held_to_the_project_timeline() {
     )
     .unwrap();
     assert!(q.report.passed(), "{:?}", q.report.blocking_ids());
-    match package_render(&t, &request(&project, &video, Platform::YouTube)) {
+    match package_render_with_timeline(&t, &request(&project, &video, Platform::YouTube), &edit) {
         Err(QaError::QaFailed { failing, .. }) => {
             assert!(
                 failing.iter().any(|id| id == "media.duration"),
                 "{failing:?}"
             );
         }
+        other => panic!("{other:?}"),
+    }
+
+    // Neither a record nor a timeline: nothing to hold the length to, so it is refused.
+    match package_render(&t, &request(&project, &video, Platform::YouTube)) {
+        Err(QaError::ReceiptInvalid(why)) => assert!(why.contains("no render record"), "{why}"),
         other => panic!("{other:?}"),
     }
 
@@ -709,7 +719,8 @@ fn a_report_with_its_speech_check_removed_does_not_verify() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
-    project_of(&project, 3);
+    fs::create_dir_all(&project).unwrap();
+    let edit = edit_of(3);
     let video = render(&t, d.path(), "final.mp4", 1920, 1080, 3, Defect::None);
     let q = qa_gate(
         &project,
@@ -725,7 +736,7 @@ fn a_report_with_its_speech_check_removed_does_not_verify() {
     let mut stripped = q.report.clone();
     stripped.checks.retain(|c| c.id != "speech.retranscription");
     record_report(&project, stripped).unwrap();
-    match package_render(&t, &request(&project, &video, Platform::YouTube)) {
+    match package_render_with_timeline(&t, &request(&project, &video, Platform::YouTube), &edit) {
         Err(QaError::ReceiptInvalid(why)) => {
             assert!(why.contains("speech.retranscription"), "{why}");
         }

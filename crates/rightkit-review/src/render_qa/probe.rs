@@ -5,11 +5,12 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use rightkit_ffmpeg::FfmpegCommand;
-use rightkit_video_project::probe::spawn_ffprobe;
-use rightkit_video_project::worker::{spawn_ffmpeg, wait_with_output, StdioMode, StdioPolicy};
 use serde_json::Value;
 
 use crate::render_qa::error::QaError;
+use crate::render_qa::spawn::{
+    spawn_ffmpeg, spawn_ffprobe, wait_with_output, StdioMode, StdioPolicy,
+};
 
 /// The editing ffmpeg and ffprobe (paths come from the engine bundle).
 #[derive(Debug, Clone, PartialEq, Eq)]

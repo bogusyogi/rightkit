@@ -6155,7 +6155,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-compose"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -6554,7 +6554,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-motion"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rightkit-transcript",
  "serde",
@@ -6771,7 +6771,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-review"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "serde",
  "serde_json",

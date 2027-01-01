@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-motion"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -30,20 +30,12 @@ server = ["dep:rightkit-http"]
 # `browser_source::BrowserFrameSource`: a `render::FrameSource` over a managed Chrome page (rightkit-browser) that
 # loads a `project_server` composition: runtime seek, paint wait, CDP PNG capture (alpha with omit-background).
 browser-source = ["encode", "server", "dep:rightkit-browser", "dep:tokio"]
-# Engine command handlers (`cmd`): `media.thumbnail`, `contactsheet.make`, `motion.score` and `motion.storyboard` over a
-# video project.
-engine-commands = ["dep:rightkit-engine-host", "rightkit-video-project/engine-commands", "dep:rightkit-ffmpeg", "dep:rightkit-cache", "dep:rightkit-fs", "dep:rightkit-timeline", "dep:chrono"]
 # HTML composition project (`project`): template scaffold with one-pass parameter fill, a tolerant tag scanner and the
 # render plan (size 16-7680, fps 1-120). Scaffold writes through `rightkit-fs` atomic writes; scaffold and plan
 # read and write the project folder.
 project = ["dep:rightkit-fs", "rightkit-fs/fs"]
 
 [dependencies]
-rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
-rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", optional = true }
-rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline", optional = true }
-chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
-rightkit-cache = { version = "0.2.3", path = "../rightkit-cache", optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"], optional = true }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript" }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -63,4 +55,3 @@ continuous = false
 continuous_reason = "pure script parsing, beat snapping and sheet layout over caller-provided data, and (feature encode) a bounded per-call render that pipes frames to one ffmpeg child through rightkit-ffmpeg run_with_stdin, which owns the only writer thread and joins it before returning; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs)"
 
 # One Cargo workspace and lock per crate (rightkit#1285).
-# Citationberg is pulled by rightkit-typeset through rightkit-captions (video-project); see the vendored fix.

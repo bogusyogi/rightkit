@@ -34,6 +34,7 @@ pub mod mapper;
 pub mod pcm;
 pub mod scheduler;
 pub mod snapshot;
+mod spawn;
 pub mod transport;
 
 pub use audio::{audio_descriptor, AttenuationWindow, AudioMixDescriptor, AudioSegment};

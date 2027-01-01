@@ -29,8 +29,6 @@
 pub mod beats;
 #[cfg(feature = "browser-source")]
 pub mod browser_source;
-#[cfg(feature = "engine-commands")]
-pub mod cmd;
 pub mod composition;
 #[cfg(feature = "encode")]
 pub mod encoder;
