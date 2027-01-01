@@ -10,8 +10,8 @@ fn populated_root(name: &str) -> PathBuf {
         .join("refusal-roots")
         .join(name);
     let _ = std::fs::remove_dir_all(&helpers);
-    std::fs::create_dir_all(&helpers).expect("create helpers");
-    let binary = helpers.join("membrane");
+    std::fs::create_dir_all(helpers.join("current/bin")).expect("create helpers");
+    let binary = helpers.join("current/bin/membrane");
     std::fs::write(&binary, "#!/bin/sh\nexit 1\n").expect("write payload");
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     helpers
@@ -19,9 +19,8 @@ fn populated_root(name: &str) -> PathBuf {
 
 fn bind(helpers: &Path) -> (MembraneHandle, u64) {
     MembraneHandle::use_locator_roots(LocatorRoots {
-        membrane_state: None,
-        pulse_helpers: vec![helpers.to_path_buf()],
-        shared_runtime: None,
+        membrane_state: Some(helpers.join("state")),
+        ..LocatorRoots::default()
     });
     let handle = MembraneHandle::refresh();
     (handle, MembraneHandle::epoch())

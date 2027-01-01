@@ -1,4 +1,4 @@
-//! `MemoryBackend` and Adapt client over Pulse's `membrane` CLI.
+//! `MemoryBackend` and Adapt client over the independent `membrane` CLI.
 //!
 //! Everything here goes through `crate::membrane::MembraneBackend`; each CLI call is a
 //! child process bounded by the adapter's hard timeout, and each async call is additionally
@@ -203,8 +203,7 @@ pub struct MembraneHandle {
 }
 
 impl MembraneHandle {
-    /// Find the Membrane payload (R20): the serving resident's binary, Pulse's installed copy,
-    /// then the shared runtime. Touches the filesystem only; the payload is verified (owner,
+    /// Find the independently installed Membrane CLI. Touches the filesystem only; the payload is verified (owner,
     /// artifact, protocol) lazily on first call, and nothing unverified is run.
     pub fn connect() -> Self {
         Self::connect_in(&locator_roots())
@@ -518,7 +517,7 @@ impl MembraneHandle {
         }
     }
 
-    /// Bounded async `context pull`. Pulse absent yields empty text with the off reason.
+    /// Bounded async `context pull`. Membrane absent yields empty text with the off reason.
     pub async fn context_pull(
         &self,
         context: &CallContext,
@@ -604,7 +603,7 @@ pub fn is_unavailable(error: &MemoryBackendError) -> bool {
     )
 }
 
-/// Memory backend over Pulse's `membrane` CLI.
+/// Memory backend over the independent `membrane` CLI.
 pub struct MembraneMemoryBackend {
     handle: MembraneHandle,
     binding: BackendBinding,
@@ -1142,8 +1141,8 @@ mod stamp_tests {
         let dir =
             std::env::temp_dir().join(format!("rk-native-stamps-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create folder");
-        let binary = dir.join("membrane");
+        std::fs::create_dir_all(dir.join("current/bin")).expect("create folder");
+        let binary = dir.join("current/bin/membrane");
         std::fs::write(&binary, "#!/bin/sh\nexit 1\n").expect("write payload");
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         dir
@@ -1151,9 +1150,8 @@ mod stamp_tests {
 
     fn connect(dir: &Path) -> MembraneHandle {
         MembraneHandle::connect_in(&LocatorRoots {
-            membrane_state: None,
-            pulse_helpers: vec![dir.to_path_buf()],
-            shared_runtime: None,
+            membrane_state: Some(dir.join("state")),
+            ..LocatorRoots::default()
         })
     }
 
@@ -1166,21 +1164,24 @@ mod stamp_tests {
             "nothing changed, the binding is kept"
         );
 
-        std::fs::write(dir.join("manifest.json"), "{\"files\":[]}").expect("write manifest");
+        std::fs::write(dir.join("current/bin/manifest.json"), "{\"files\":[]}")
+            .expect("write manifest");
         assert!(
             !held.same_binding_as(&connect(&dir)),
             "a new runtime manifest beside an unchanged binary is a change"
         );
 
         let held = connect(&dir);
-        std::fs::write(dir.join("manifest.json"), "{\"files\":[1]}").expect("rewrite manifest");
+        std::fs::write(dir.join("current/bin/manifest.json"), "{\"files\":[1]}")
+            .expect("rewrite manifest");
         assert!(
             !held.same_binding_as(&connect(&dir)),
             "a rewritten runtime manifest is a change"
         );
 
         let held = connect(&dir);
-        std::fs::write(dir.join(SIGNED_MANIFEST_FILE), "{}").expect("write signed manifest");
+        std::fs::write(dir.join("current/bin").join(SIGNED_MANIFEST_FILE), "{}")
+            .expect("write signed manifest");
         assert!(
             !held.same_binding_as(&connect(&dir)),
             "a signed runtime-artifact manifest is a change"

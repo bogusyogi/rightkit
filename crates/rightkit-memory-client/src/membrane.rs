@@ -1,4 +1,4 @@
-//! Wrapper over Pulse's `membrane` CLI (issue #26 lane A).
+//! Client for the independently installed Membrane CLI.
 //!
 //! Contract source: Pulse `membrane/README.md` "CLI contract" and "Finding the binary", and
 //! `membrane/engine/crates/membrane/src/{cli.rs,modes.rs}` at Pulse commit 858972ca6. Every
@@ -8,10 +8,8 @@
 //! unreachable). A cursor conflict on `transcript append` is exit 2 with a conflict document on
 //! stdout; it is returned as [`TranscriptAppend::Conflict`], not as an error.
 //!
-//! Discovery (R20, rightkit#2101; Pulse `membrane/docs/implementation/membrane-delivery-proposal.md`,
-//! "Which copy runs"): the binary a fresh `resident.json` names, then Pulse's installed Helpers
-//! copy, then the shared runtime at `<suite>/tools/membrane-runtime/current`. No environment
-//! variable and no file another program publishes (`notch-state.json`) names a binary.
+//! Only the product's current/bin CLI is eligible. A resident's status is advisory and
+//! never selects the executable. See Membrane docs/contracts/cli-install-and-discovery.v1.md.
 //!
 //! Verification ([`verify_payload`]): a binary's own word is not enough. Before a candidate is
 //! run its owner is checked, then its artifact (the OS code signature against the suite's
@@ -33,7 +31,7 @@
 //! Four checks need crates this one does not link (the suite root, SHA-256, Authenticode, the
 //! runtime-artifact signature), so the host supplies them once with [`install_host_checks`].
 //! Until it does, this crate fails closed: the shared runtime is not a candidate, and a Windows
-//! or Linux payload is untrusted. A macOS payload from Pulse verifies without them.
+//! or Linux payload is untrusted. macOS verifies the CLI without them.
 
 use crate::backend::types::normalize_scope;
 use crate::backend::types::MemoryTier;
@@ -125,7 +123,7 @@ const RESIDENT_STALE_MS: u128 = 30_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MembraneError {
-    /// Pulse is not installed (no binary found).
+    /// Membrane is not installed (no binary found).
     #[error("{0}")]
     Unavailable(String),
     #[error("cannot start membrane: {0}")]
@@ -835,13 +833,9 @@ impl MembraneCli {
         &self.binary
     }
 
-    /// The first candidate of [`candidates`], unverified; `None` when no payload is on the
-    /// machine. Touches the filesystem only. [`locate_verified`] is what decides whether it runs.
+    /// Return only the verified product CLI. Use [`locate_verified`] for refusal details.
     pub fn locate() -> Option<PathBuf> {
-        candidates(&crate::backend::native::locator_roots())
-            .into_iter()
-            .next()
-            .map(|candidate| candidate.binary)
+        locate_verified().ok().map(|payload| payload.binary)
     }
 
     /// A real backend when a payload is found and verified ([`locate_verified`]), else the
@@ -1709,8 +1703,8 @@ fn adapt_result(out: &str, base: &str) -> Result<Value, MembraneError> {
 pub enum PayloadSource {
     /// The binary a fresh `resident.json` names: the one that is serving.
     Resident,
-    /// Pulse's installed Helpers copy.
-    PulseHelpers,
+    /// Membrane's independent, per-user product installation.
+    Standalone,
     /// The shared runtime, `<suite>/tools/membrane-runtime/current`.
     SharedRuntime,
 }
@@ -1719,7 +1713,7 @@ impl PayloadSource {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Resident => "resident",
-            Self::PulseHelpers => "pulse_helpers",
+            Self::Standalone => "standalone",
             Self::SharedRuntime => "shared_runtime",
         }
     }
@@ -1739,24 +1733,21 @@ pub struct LocatorRoots {
     /// Membrane's state root (`<data base>/Orthic Labs/Membrane/state`), which holds
     /// `resident.json`.
     pub membrane_state: Option<PathBuf>,
-    /// Folders that hold Pulse's installed copy.
+    /// Kept for older status readers. Always empty on installed roots and ignored for discovery.
     pub pulse_helpers: Vec<PathBuf>,
-    /// `<suite>/tools/membrane-runtime/current`.
+    /// Compatibility field. Does not participate in executable selection.
     pub shared_runtime: Option<PathBuf>,
 }
 
 impl LocatorRoots {
-    /// The installed locations. The Membrane state root and Pulse's per-user install follow the
-    /// profile folders (`LOCALAPPDATA` on Windows, `HOME` elsewhere), as Membrane and Pulse's
-    /// installer resolve them; the shared runtime is where the host's checks say the suite root
-    /// puts it ([`install_host_checks`]). No variable names a binary.
+    /// Use the same per-user product root as Membrane. No variable supplies a binary.
     pub fn installed() -> Self {
         Self::installed_with(&|name| std::env::var_os(name))
     }
 
     /// [`Self::installed`] with the host's own reading of the environment.
     pub fn installed_with(env: &dyn Fn(&str) -> Option<OsString>) -> Self {
-        let profile = |name: &str| env(name).filter(|value| !value.is_empty());
+        let profile = |name: &str| env(name).filter(|value| Path::new(value).is_absolute());
         let local_app_data = profile("LOCALAPPDATA");
         let home = profile("HOME");
         let membrane_state = if cfg!(windows) {
@@ -1768,9 +1759,7 @@ impl LocatorRoots {
                 PathBuf::from(home).join("Library/Application Support/Orthic Labs/Membrane/state")
             })
         } else {
-            // Linux: `$XDG_DATA_HOME` when absolute, else `~/.local/share`, as Membrane's own
-            // state root resolves (`rightkit-fs` app dirs). Pulse has no Linux install, so
-            // there is no Helpers copy to look for.
+            // Follow Membrane’s XDG data root on Linux.
             profile("XDG_DATA_HOME")
                 .map(PathBuf::from)
                 .filter(|base| base.is_absolute())
@@ -1780,72 +1769,28 @@ impl LocatorRoots {
                 })
                 .map(|base| base.join("Orthic Labs/Membrane/state"))
         };
-        let mut pulse_helpers = Vec::new();
-        if cfg!(windows) {
-            // pulse.nsi: InstallDir "$LOCALAPPDATA\Programs\Pulse"; Helpers\membrane.exe
-            if let Some(base) = &local_app_data {
-                pulse_helpers.push(PathBuf::from(base).join("Programs/Pulse/Helpers"));
-            }
-        } else if cfg!(target_os = "macos") {
-            pulse_helpers.push(PathBuf::from("/Applications/Pulse.app/Contents/Helpers"));
-            if let Some(home) = &home {
-                pulse_helpers
-                    .push(PathBuf::from(home).join("Applications/Pulse.app/Contents/Helpers"));
-            }
-        }
-        let shared_runtime = HOST_CHECKS
-            .get()
-            .and_then(|checks| checks.shared_runtime_dir.clone());
         Self {
             membrane_state,
-            pulse_helpers,
-            shared_runtime,
+            ..Self::default()
         }
     }
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
-}
-
-/// The payloads on this machine, in discovery order: the serving resident's binary first (a
-/// `membrane` call reaches a resident only when it is the caller's own executable, so the copy
-/// that serves is the copy to run), then Pulse's installed copy, then the shared runtime. Each
-/// is an existing file; none is verified.
+/// Discover only the sibling of Membrane's state directory identified by the product
+/// install contract. Keep invalid entries for verification so a refusal differs from absence.
 pub fn candidates(roots: &LocatorRoots) -> Vec<PayloadCandidate> {
-    let mut wanted: Vec<PayloadCandidate> = Vec::new();
-    if let Some(binary) = roots.membrane_state.as_deref().and_then(resident_binary) {
-        wanted.push(PayloadCandidate {
-            binary,
-            source: PayloadSource::Resident,
-        });
+    let Some(root) = roots.membrane_state.as_deref().and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let binary = root.join("current/bin").join(BINARY_NAME);
+    if matches!(std::fs::symlink_metadata(&binary), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Vec::new();
     }
-    for helpers in &roots.pulse_helpers {
-        wanted.push(PayloadCandidate {
-            binary: helpers.join(BINARY_NAME),
-            source: PayloadSource::PulseHelpers,
-        });
-    }
-    if let Some(current) = &roots.shared_runtime {
-        wanted.push(PayloadCandidate {
-            binary: current.join(BINARY_NAME),
-            source: PayloadSource::SharedRuntime,
-        });
-    }
-    let mut found: Vec<PayloadCandidate> = Vec::new();
-    for candidate in wanted {
-        if candidate.binary.is_file()
-            && !found
-                .iter()
-                .any(|kept| same_file(&kept.binary, &candidate.binary))
-        {
-            found.push(candidate);
-        }
-    }
-    found
+    vec![PayloadCandidate {
+        binary,
+        source: PayloadSource::Standalone,
+    }]
 }
 
 /// Whether `resident.json` under `state_root` is fresh: a resident wrote it within the last 30 s
@@ -1863,13 +1808,6 @@ fn fresh_resident_document(state_root: &Path) -> Option<Value> {
         .ok()?
         .as_millis();
     (now.saturating_sub(ts) <= RESIDENT_STALE_MS).then_some(doc)
-}
-
-/// `binary` of a fresh `resident.json`. Staleness is judged by `ts` (Unix ms) only; the name is
-/// a claim like any other and passes [`verify_payload`] before it is run.
-fn resident_binary(state_root: &Path) -> Option<PathBuf> {
-    let doc = fresh_resident_document(state_root)?;
-    Some(PathBuf::from(doc.get("binary")?.as_str()?))
 }
 
 /// What verification established about a candidate. All three must hold before it is used.
@@ -1925,6 +1863,14 @@ pub struct PayloadRefusal {
 }
 
 impl PayloadRefusal {
+    /// Stable install verdict for callers. Keep the detailed protocol outcome separately.
+    pub fn install_reason(&self) -> &'static str {
+        match self.outcome {
+            MembraneOutcome::Absent => "membrane_cli_not_installed",
+            _ => "membrane_cli_not_trusted",
+        }
+    }
+
     /// No payload is on the machine.
     pub fn absent() -> Self {
         Self {
@@ -1977,7 +1923,7 @@ fn owner_check(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Windows: the payload must lie inside this user's local application data, where Pulse's
+/// Windows: the payload must lie inside this user's local application data, where Membrane's
 /// per-user install and the suite root are. That is a placement check; the file's security
 /// descriptor is not read here, and the Authenticode check that follows is what binds the bytes.
 #[cfg(windows)]
@@ -2006,8 +1952,23 @@ fn owner_check(_: &Path) -> Result<(), String> {
 /// The OS code signature against the suite's identity. Returns the path to run.
 #[cfg(target_os = "macos")]
 fn signature_check(path: &Path) -> Result<PathBuf, String> {
-    rightkit_child_process::verify_team_signature(path, ORTHIC_MAC_TEAM_ID)
-        .map_err(|error| error.to_string())
+    let team = rightkit_child_process::team_requirement(ORTHIC_MAC_TEAM_ID)
+        .ok_or_else(|| "invalid Membrane signing team".to_owned())?;
+    let requirement = format!(
+        r#"={team} and identifier "com.orthiclabs.membrane" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#
+    );
+    let mut command = rightkit_child_process::OwnedCommand::new(Path::new("/usr/bin/codesign"));
+    command
+        .command_mut()
+        .args(["--verify", "--strict", "-R", &requirement])
+        .arg(path);
+    let options = rightkit_child_process::RunOptions::new(Duration::from_secs(20));
+    let output = rightkit_child_process::run_command(command, None, &options)
+        .map_err(|error| error.to_string())?;
+    if output.timed_out || !output.status.success() {
+        return Err("Membrane Developer ID or identifier verification failed".to_owned());
+    }
+    Ok(path.to_path_buf())
 }
 
 #[cfg(windows)]
@@ -2092,8 +2053,8 @@ fn folder_owner_check(_: &Path) -> Result<(), String> {
 }
 
 /// `sha256:<hex>` of the executable. A shared runtime must also match the SHA-256 (and the
-/// size, when recorded) its installed `manifest.json` gives for [`BINARY_NAME`]; Pulse's own
-/// copy has no per-file manifest and stands on its code signature.
+/// size, when recorded) its installed `manifest.json` gives for [`BINARY_NAME`]; the standalone
+/// CLI has no per-file manifest and stands on its code signature.
 fn artifact_digest(binary: &Path, source: PayloadSource) -> Result<Option<String>, String> {
     let checks = HOST_CHECKS.get();
     if cfg!(any(target_os = "macos", windows)) {
@@ -2176,6 +2137,23 @@ pub fn verify_artifact(
     let untrusted = |trust: TrustCheck, detail: String| {
         PayloadRefusal::of(candidate, trust, MembraneOutcome::Untrusted, detail)
     };
+    if candidate.source == PayloadSource::Standalone {
+        // Refuse redirects at the executable, bin, current or product directory.
+        for (index, path) in candidate.binary.ancestors().take(4).enumerate() {
+            let metadata = std::fs::symlink_metadata(path)
+                .map_err(|e| untrusted(trust, format!("cannot inspect install ({})", e.kind())))?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if metadata.file_attributes() & 0x400 != 0 {
+                    return Err(untrusted(trust, "redirected Membrane installation".into()));
+                }
+            }
+            if (index == 0 && !metadata.is_file()) || (index != 0 && !metadata.is_dir()) {
+                return Err(untrusted(trust, "invalid Membrane installation".into()));
+            }
+        }
+    }
     let canonical = match candidate.binary.canonicalize() {
         Ok(path) if path.is_file() => path,
         Ok(_) => {
@@ -2500,56 +2478,60 @@ mod locator_tests {
     }
 
     #[test]
-    fn discovery_prefers_the_serving_resident_then_pulse_then_the_shared_runtime() {
-        let root = temp_dir("order");
+    fn discovery_uses_only_the_independent_install_even_with_a_fresh_resident() {
+        let root = temp_dir("independent");
         let state = root.join("state");
-        let helpers = root.join("Helpers");
+        let helpers = root.join("Pulse/Helpers");
         let shared = root.join("tools/membrane-runtime/current");
-        let serving = root.join("serving");
-        for dir in [&state, &helpers, &shared, &serving] {
+        let bin = root.join("current/bin");
+        for dir in [&state, &helpers, &shared, &bin] {
             std::fs::create_dir_all(dir).expect("dir");
         }
-        for dir in [&helpers, &shared, &serving] {
-            std::fs::write(dir.join(BINARY_NAME), b"x").expect("binary");
+        for dir in [&helpers, &shared] {
+            std::fs::write(dir.join(BINARY_NAME), b"old").expect("legacy binary");
         }
         let roots = LocatorRoots {
             membrane_state: Some(state.clone()),
             pulse_helpers: vec![helpers.clone()],
-            shared_runtime: Some(shared.clone()),
+            shared_runtime: Some(shared),
         };
-        // No resident.json: Pulse's copy, then the shared runtime.
-        let sources: Vec<PayloadSource> = candidates(&roots).iter().map(|c| c.source).collect();
-        assert_eq!(
-            sources,
-            vec![PayloadSource::PulseHelpers, PayloadSource::SharedRuntime]
-        );
-        // A fresh resident.json naming a third copy comes first.
+        assert!(candidates(&roots).is_empty());
         let doc = serde_json::json!({
             "ts": now_ms(),
-            "binary": serving.join(BINARY_NAME).to_string_lossy(),
+            "binary": helpers.join(BINARY_NAME),
         });
         std::fs::write(state.join("resident.json"), doc.to_string()).expect("resident.json");
         assert!(resident_is_fresh(&state));
+        let refusal = verify_candidates(&candidates(&roots)).expect_err("old copies ignored");
+        assert_eq!(refusal.install_reason(), "membrane_cli_not_installed");
+
+        let binary = bin.join(BINARY_NAME);
+        std::fs::create_dir(&binary).expect("not a file");
+        let refusal = verify_candidates(&candidates(&roots)).expect_err("directory refused");
+        assert_eq!(refusal.install_reason(), "membrane_cli_not_trusted");
+        std::fs::remove_dir(&binary).expect("remove directory");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(helpers.join(BINARY_NAME), &binary).expect("link");
+            let refusal = verify_candidates(&candidates(&roots)).expect_err("link refused");
+            assert_eq!(refusal.install_reason(), "membrane_cli_not_trusted");
+            std::fs::remove_file(&binary).expect("remove link");
+        }
+        std::fs::write(&binary, b"unsigned").expect("binary");
         let found = candidates(&roots);
-        assert_eq!(found.len(), 3);
-        assert_eq!(found[0].source, PayloadSource::Resident);
-        // A resident serving Pulse's own copy is one candidate, not two.
-        let doc = serde_json::json!({
-            "ts": now_ms(),
-            "binary": helpers.join(BINARY_NAME).to_string_lossy(),
-        });
-        std::fs::write(state.join("resident.json"), doc.to_string()).expect("resident.json");
-        let found = candidates(&roots);
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].source, PayloadSource::Resident);
-        // A stale record names nothing.
-        let doc = serde_json::json!({
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].binary, binary);
+        assert_eq!(found[0].source, PayloadSource::Standalone);
+        let refusal = verify_candidates(&found).expect_err("unsigned file refused");
+        assert_eq!(refusal.install_reason(), "membrane_cli_not_trusted");
+
+        let stale = serde_json::json!({
             "ts": now_ms().saturating_sub(120_000),
-            "binary": serving.join(BINARY_NAME).to_string_lossy(),
+            "binary": helpers.join(BINARY_NAME),
         });
-        std::fs::write(state.join("resident.json"), doc.to_string()).expect("resident.json");
+        std::fs::write(state.join("resident.json"), stale.to_string()).expect("resident.json");
         assert!(!resident_is_fresh(&state));
-        assert_eq!(candidates(&roots)[0].source, PayloadSource::PulseHelpers);
+        assert_eq!(candidates(&roots), found);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2564,7 +2546,7 @@ mod locator_tests {
         std::fs::write(&binary, b"#!/bin/sh\nexit 0\n").expect("binary");
         let refusal = verify_payload(&PayloadCandidate {
             binary,
-            source: PayloadSource::PulseHelpers,
+            source: PayloadSource::Standalone,
         })
         .expect_err("an unsigned file is refused");
         assert_eq!(refusal.outcome, MembraneOutcome::Untrusted);
@@ -2587,7 +2569,7 @@ mod locator_tests {
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o777)).expect("chmod");
         let refusal = verify_payload(&PayloadCandidate {
             binary: binary.clone(),
-            source: PayloadSource::PulseHelpers,
+            source: PayloadSource::Standalone,
         })
         .expect_err("refused");
         assert_eq!(refusal.outcome, MembraneOutcome::Untrusted);
@@ -2610,8 +2592,8 @@ mod locator_tests {
         std::fs::write(&binary, b"payload bytes").expect("binary");
         // No manifest.
         assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, hash).is_err());
-        // Pulse's copy needs none.
-        let digest = artifact_digest_with(&binary, PayloadSource::PulseHelpers, hash)
+        // The standalone CLI needs none.
+        let digest = artifact_digest_with(&binary, PayloadSource::Standalone, hash)
             .expect("digest")
             .expect("a digest");
         assert!(digest.starts_with("sha256:"));
@@ -2633,10 +2615,10 @@ mod locator_tests {
         assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, hash).is_err());
         write(&"0".repeat(64), 13);
         assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, hash).is_err());
-        // With no host checks a shared runtime is refused and Pulse's copy has no digest.
+        // With no host checks a shared runtime is refused and the standalone CLI has no digest.
         assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, None).is_err());
         assert_eq!(
-            artifact_digest_with(&binary, PayloadSource::PulseHelpers, None),
+            artifact_digest_with(&binary, PayloadSource::Standalone, None),
             Ok(None)
         );
         let _ = std::fs::remove_dir_all(&root);
