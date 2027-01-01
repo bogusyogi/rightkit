@@ -12,7 +12,7 @@ use windows::Win32::System::RestartManager::{
     RM_PROCESS_INFO,
 };
 
-use crate::{AdoptedIdentity, AdoptedSignal};
+use crate::{process_table, AdoptedIdentity, AdoptedSignal};
 
 struct Session(u32);
 
@@ -62,11 +62,20 @@ pub fn holders_of(file: &Path) -> io::Result<Vec<AdoptedIdentity>> {
     Err(io::Error::other("the holders of the file keep changing"))
 }
 
-/// Ends the holders of `file` whose program is named `program` (without regard to case) and waits up to `wait` for each.
-/// Returns the processes that are gone. A holder of another name is left alone.
+/// Ends the holders of `file` whose program is named `program` (without regard to case) and that were left behind: the
+/// process that started them is gone. Waits up to `wait` for each and returns the ones that ended. A holder of another name,
+/// or one that a living process started, is in use and left alone.
 pub fn end_holders_of(file: &Path, program: &str, wait: Duration) -> io::Result<Vec<u32>> {
     let mut ended = Vec::new();
+    let table = process_table()?;
     for holder in holders_of(file)? {
+        let parent = table
+            .iter()
+            .find(|one| one.pid == holder.pid())
+            .and_then(|one| NonZeroU32::new(one.parent_pid));
+        if started_by_a_living_one(&holder, parent)? {
+            continue;
+        }
         let name = holder.exe().and_then(Path::file_name);
         if name.is_some_and(|name| name.eq_ignore_ascii_case(program)) {
             holder.signal(AdoptedSignal::Force)?;
@@ -76,4 +85,15 @@ pub fn end_holders_of(file: &Path, program: &str, wait: Duration) -> io::Result<
         }
     }
     Ok(ended)
+}
+
+/// Windows keeps the number of a parent that has ended and may give it to a newer process, which then did not start this one.
+fn started_by_a_living_one(
+    holder: &AdoptedIdentity,
+    parent: Option<NonZeroU32>,
+) -> io::Result<bool> {
+    let Some(parent) = parent.map(AdoptedIdentity::capture).transpose()?.flatten() else {
+        return Ok(false);
+    };
+    Ok(parent.is_running()? && parent.start_time() <= holder.start_time())
 }

@@ -7,24 +7,29 @@ use std::time::{Duration, Instant};
 
 use rightkit_child_process::file_holders::{end_holders_of, holders_of};
 
-/// Another program that holds `file` for itself alone, as WebView2 holds the lock of its profile.
-fn hold(file: &Path) -> Child {
-    let script = format!(
+/// What another program runs to hold `file` for itself alone, as WebView2 holds the lock of its profile.
+fn holding(file: &Path) -> String {
+    format!(
         "$f=[IO.File]::Open('{}','OpenOrCreate','ReadWrite','None'); Start-Sleep 120",
         file.display()
-    );
-    let child = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    )
+}
+
+fn powershell(script: &str) -> Child {
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+fn wait_until_held(file: &Path) {
     let until = Instant::now() + Duration::from_secs(60);
     while !held(file) {
         assert!(Instant::now() < until, "the file was never held");
         std::thread::sleep(Duration::from_millis(100));
     }
-    child
 }
 
 fn held(file: &Path) -> bool {
@@ -37,26 +42,50 @@ fn held(file: &Path) -> bool {
             .is_err()
 }
 
+fn holders(file: &Path) -> Vec<u32> {
+    holders_of(file).unwrap().iter().map(|h| h.pid()).collect()
+}
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// The installed app may run beside a tester that uses its profile: its processes are no leftovers.
 #[test]
-fn only_the_named_holder_of_a_file_is_ended() {
+fn a_holder_whose_starter_lives_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lockfile");
-    let mut child = hold(&file);
+    let mut child = powershell(&holding(&file));
+    wait_until_held(&file);
+    assert_eq!(holders(&file), [child.id()]);
+    assert!(end_holders_of(&file, "powershell.exe", WAIT)
+        .unwrap()
+        .is_empty());
+    assert!(held(&file), "a holder in use was ended");
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
 
-    let pids: Vec<u32> = holders_of(&file).unwrap().iter().map(|h| h.pid()).collect();
-    assert_eq!(pids, [child.id()]);
+#[test]
+fn only_the_named_holder_that_was_left_behind_is_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("lockfile");
+    // The starter ends at once and leaves the holder behind.
+    let script = holding(&file).replace('\'', "''");
+    let started = powershell(&format!(
+        "Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-Command','{script}'"
+    ))
+    .wait()
+    .unwrap();
+    assert!(started.success());
+    wait_until_held(&file);
+    let left = holders(&file);
+    assert_eq!(left.len(), 1);
 
-    let wait = Duration::from_secs(10);
-    assert!(end_holders_of(&file, "msedgewebview2.exe", wait)
+    assert!(end_holders_of(&file, "msedgewebview2.exe", WAIT)
         .unwrap()
         .is_empty());
     assert!(held(&file), "a holder of another name was ended");
 
-    assert_eq!(
-        end_holders_of(&file, "PowerShell.EXE", wait).unwrap(),
-        [child.id()]
-    );
-    child.wait().unwrap();
+    assert_eq!(end_holders_of(&file, "PowerShell.EXE", WAIT).unwrap(), left);
     assert!(!held(&file));
-    assert!(holders_of(&file).unwrap().is_empty());
+    assert!(holders(&file).is_empty());
 }

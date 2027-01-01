@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.26
+
+- Fixed (Windows): `end_holders_of` ends only a process whose starter is gone. One that a living app started is in use.
+
 ## 0.5.25
 
 - Added (Windows): `file_holders` names the processes that hold a file open, and ends those of one program.
