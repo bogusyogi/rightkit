@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.11
+
+- Fixed: double-click editing, Find, links, zoom and the kept scroll position work on a page that has its own Content-Security-Policy. The page's policy used to block the app's own script; it still applies to everything the page wrote.
+
 ## 0.3.10
 
 - Fix: `HtmlSafeBlockEditor` is now wrapped with `React.forwardRef` so React 18 hosts attach `richEditRef` to the imperative editor handle used by `HtmlRichEditToolbar` and `HtmlDocumentLayout`.

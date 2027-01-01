@@ -78,6 +78,15 @@ function ensureResponsiveViewport(doc: Document): void {
 }
 
 /**
+ * Host code that starts when the page has been parsed. It goes in `<head>` ahead of everything the page
+ * wrote: a page's own Content-Security-Policy applies only to scripts after it, and would otherwise
+ * block double-click editing, Find, links and zoom. That policy stays in force for the page itself.
+ */
+function onceParsed(code: string): string {
+  return `document.addEventListener("readystatechange", () => {${code}}, { once: true });`;
+}
+
+/**
  * Build a trusted-but-confined interactive local HTML document. Unlike HtmlViewer's safe mode this
  * preserves inline scripts/event handlers, inlines same-folder classic script files, and lets remote
  * http(s) scripts/styles/fonts load like a browser tab — so CDN-driven pages (GSAP, three.js, etc.)
@@ -198,8 +207,8 @@ export async function buildInteractivePreviewHtml(
 
   const bridge = doc.createElement("script");
   bridge.setAttribute("data-vr-link-bridge", "");
-  bridge.textContent = bridgeScript(sessionId, docPath);
-  doc.body.appendChild(bridge);
+  bridge.textContent = onceParsed(bridgeScript(sessionId, docPath));
+  head.insertBefore(bridge, csp.nextSibling);
 
   // Cross-page anchor (e.g. `formats/#txt`): the parent can't scroll into an opaque-origin iframe, so
   // bake a scroll-to-fragment into the page itself, run after layout. id first, then [name=].
@@ -207,8 +216,10 @@ export async function buildInteractivePreviewHtml(
     const scroll = doc.createElement("script");
     scroll.setAttribute("data-vr-scroll", "");
     const id = JSON.stringify(scrollTarget);
-    scroll.textContent = `requestAnimationFrame(()=>{try{var el=document.getElementById(${id})||document.querySelector('[name='+CSS.escape(${id})+']');if(el)el.scrollIntoView();}catch(e){}});`;
-    doc.body.appendChild(scroll);
+    scroll.textContent = onceParsed(
+      `requestAnimationFrame(()=>{try{var el=document.getElementById(${id})||document.querySelector('[name='+CSS.escape(${id})+']');if(el)el.scrollIntoView();}catch(e){}});`,
+    );
+    head.insertBefore(scroll, csp.nextSibling);
   } else if (scrollY && scrollY > 0) {
     // Restore the scroll position across a rebuild / fresh mount (tab switch). A single rAF lands at the
     // top on content-heavy / async pages whose height grows after first paint, so STABILIZE-then-restore:
@@ -216,8 +227,10 @@ export async function buildInteractivePreviewHtml(
     // height is stable AND the target was reached, or a ~120-frame (~2s) cap. Never overshoots or throws.
     const scroll = doc.createElement("script");
     scroll.setAttribute("data-vr-scroll-y", "");
-    scroll.textContent = `(function(){var t=${Math.round(scrollY)},n=0,p=-1;function s(){var de=document.documentElement,h=de.scrollHeight,m=Math.max(0,h-de.clientHeight),y=Math.min(t,m);try{window.scrollTo(0,y);}catch(e){}if(n++<120&&(h!==p||y<t)){p=h;requestAnimationFrame(s);}}requestAnimationFrame(s);})();`;
-    doc.body.appendChild(scroll);
+    scroll.textContent = onceParsed(
+      `(function(){var t=${Math.round(scrollY)},n=0,p=-1;function s(){var de=document.documentElement,h=de.scrollHeight,m=Math.max(0,h-de.clientHeight),y=Math.min(t,m);try{window.scrollTo(0,y);}catch(e){}if(n++<120&&(h!==p||y<t)){p=h;requestAnimationFrame(s);}}requestAnimationFrame(s);})();`,
+    );
+    head.insertBefore(scroll, csp.nextSibling);
   }
 
   return `<!doctype html>${doc.documentElement.outerHTML}`;
