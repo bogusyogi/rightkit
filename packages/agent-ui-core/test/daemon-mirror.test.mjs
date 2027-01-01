@@ -21,27 +21,6 @@ const operations = JSON.parse(operationsJson ?? "[]");
 const generatedRoutes = sorted(operations.map((operation) => `${operation.method} ${colon(operation.path)}`));
 
 const contract = readWithIncludes(from(`${server}/src/api_contract.rs`)).replace(/\r\n/g, "\n");
-const manifestRoutes = [
-  ...contract.matchAll(/ApiEndpoint\s*\{\s*method:\s*"([^"]+)",\s*path:\s*"([^"]+)",/g),
-  ...contract.matchAll(/endpoint!\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,/g),
-].map((match) => `${match[1]} ${colon(match[2])}`);
-const optionGated = new Set(
-  Object.values(JSON.parse(read(`${server}/data/option-gated-routes.json`)).options)
-    .flatMap((option) => option.routes)
-    .filter((route) => route.contract)
-    .map((route) => `${route.method} ${colon(route.path)}`),
-);
-
-const listsManifestRoutes = (manifestRoutes, generatedRoutes, apiContract) => {
-  const declaredRoutes = sorted(new Set(manifestRoutes));
-  assert.ok(declaredRoutes.length > 0, "expected Rust daemon API endpoint manifest");
-  assert.deepEqual(generatedRoutes.filter((route) => !declaredRoutes.includes(route)), []);
-  assert.deepEqual(declaredRoutes.filter((route) => !generatedRoutes.includes(route) && !optionGated.has(route)), []);
-  assert.deepEqual(duplicates(manifestRoutes), []);
-  assert.deepEqual(duplicates(generatedRoutes), []);
-  assert.match(apiContract, /DAEMON_OPENAPI_OPERATIONS\.map/);
-};
-
 test("every served daemon route has a contract or a host option and its request schema follows its handler", () => {
   const { served, published, optionGatedUnlisted, requestSchemas } = readServedRoutes({
     crate: from(server),
@@ -55,19 +34,6 @@ test("every served daemon route has a contract or a host option and its request 
     required: ["pattern", "effect"],
     closedProperties: ["effect", "pattern"],
   });
-});
-
-test("the generated client lists the routes of the Rust endpoint manifest", () => {
-  const apiContract = read("src/lib/api-contract.ts");
-  listsManifestRoutes(manifestRoutes, generatedRoutes, apiContract);
-  for (const inputs of [
-    [[], generatedRoutes, apiContract],
-    [manifestRoutes, [...generatedRoutes, "GET /invented"], apiContract],
-    [[...manifestRoutes, "GET /unlisted"], generatedRoutes, apiContract],
-    [[...manifestRoutes, manifestRoutes[0]], generatedRoutes, apiContract],
-    [manifestRoutes, [...generatedRoutes, generatedRoutes[0]], apiContract],
-    [manifestRoutes, generatedRoutes, ""],
-  ]) assert.throws(() => listsManifestRoutes(...inputs), assert.AssertionError);
 });
 
 const coversSchemas = (contract, generatedRoutes) => {

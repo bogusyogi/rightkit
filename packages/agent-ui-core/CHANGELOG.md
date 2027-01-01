@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** the Telegram and remote-channel client is removed: `getTelegramStatus`, `getTelegramTest`, `getTelegramUsers`, `getRemoteChannels`, `saveRemoteChannelProfile`, `fanoutRemoteChannelMessage`, `sendRemoteChannelOutbound`, `state/telegramStore`, `lib/remote/telegramUserName`, their types, the three Telegram fields of a settings save, `telegramTokenConfigured` and `telegramAllowedUsers` of `RemoteSettings`, and the `telegram_chat` delivery kind. The coding agent's server no longer serves messaging channels.
+- The generated daemon client is that of the server its owner builds today: eight `/remote` channel, Telegram and binding operations are gone (516 operations).
+- `readServedRoutes` takes `sourceOf` and `version` for a host that holds the server crates in folders of its own under package names of its own; every location is then written as `<name>-<version>/<file>`.
+- Removed two tests that compared the generated client with this repository's copy of the server; the server's owner checks the client against the server it builds.
+
 ## 0.2.2
 
 - Fixed: the generated daemon client is that of `rightkit-agent-server` 0.7.5 again. The CLI provider and delegation-policy operations name their schemas and have response types.

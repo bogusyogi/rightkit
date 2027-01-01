@@ -34,7 +34,6 @@ import type { useAppInteractionActions } from "@rightkit/agent-ui-hooks/hooks/ap
 import type { useAppAdminActions } from "../useAppAdminActions.js";
 import type { useAppSessionActions } from "@rightkit/agent-ui-hooks/hooks/app/useAppSessionActions";
 import type { useDiagnosticsStore } from "@rightkit/agent-ui-core/state/diagnosticsStore";
-import type { useTelegramStore } from "@rightkit/agent-ui-core/state/telegramStore";
 import type { useLocalModelStore } from "@rightkit/agent-ui-core/state/localModelStore";
 import type { useExecutionStore } from "@rightkit/agent-ui-core/state/executionStore";
 import type { useMcpStore } from "../../../state/mcpStore.js";
@@ -72,7 +71,7 @@ type InteractionActions = ReturnType<typeof useAppInteractionActions>;
 // Narrow per-slice selectors are forwarded from App.tsx via
 // storeSelectors WHERE THEY HELP. Composer is the only store where the
 // surface reads a small slice (typing/composer state) — the others
-// (diagnostics/localModel/execution/telegram/permissions/mcp) feed
+// (diagnostics/localModel/execution/permissions/mcp) feed
 // buildSettingsPaneProps which reads most fields, so we keep the full
 // store shape forwarded for them and let the surface helpers stay stable.
 import type { useComposerState } from "../../../state/storeSelectors.js";
@@ -92,7 +91,6 @@ export interface AppSurfaceInputs<
   lsp: ReturnType<typeof useLspSettings>;
   composerState: ComposerSel;
   diagnosticsState: ReturnType<typeof useDiagnosticsStore.getState>;
-  telegram: ReturnType<typeof useTelegramStore.getState>;
   localModel: ReturnType<typeof useLocalModelStore.getState>;
   execution: ReturnType<typeof useExecutionStore.getState>;
   mcp: ReturnType<typeof useMcpStore.getState>;

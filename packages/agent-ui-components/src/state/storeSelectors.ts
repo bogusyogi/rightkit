@@ -12,7 +12,6 @@ import { useExecutionStore } from "@rightkit/agent-ui-core/state/executionStore"
 import { useLocalModelStore } from "@rightkit/agent-ui-core/state/localModelStore";
 import { useMcpStore } from "./mcpStore.js";
 import { usePermissionsStore } from "./permissionsStore.js";
-import { useTelegramStore } from "@rightkit/agent-ui-core/state/telegramStore";
 
 /** Composer fields that App.tsx forwards. History navigation also needs the
  * `promptHistoryIndex` flag because the composer surfaces it as `historyActive`. */
@@ -152,25 +151,6 @@ export function usePermissionsState() {
       removePersistentRule: state.removePersistentRule,
       exportJson: state.exportJson,
       importJson: state.importJson,
-    })),
-  );
-}
-
-export function useTelegramState() {
-  return useTelegramStore(
-    useShallow((state) => ({
-      status: state.status,
-      test: state.test,
-      users: state.users,
-      remoteChannels: state.remoteChannels,
-      statusLoading: state.statusLoading,
-      usersLoading: state.usersLoading,
-      statusError: state.statusError,
-      usersError: state.usersError,
-      failures: state.failures,
-      loadStatus: state.loadStatus,
-      loadUsers: state.loadUsers,
-      reset: state.reset,
     })),
   );
 }

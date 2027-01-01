@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Depends on `@rightkit/agent-ui-core` 0.3. No other change.
+
 ## 0.2.0 (unpublished)
 - Fixed: `usePersistentTerminal` let each call cancel the others, so a process poll could drop a send, a launch or the loading state. Only the process list is latest-wins now; polling pauses while hidden and the log is polled too. Not compiled.
 - **Breaking:** the `TerminalPane` and `PersistentTerminal` views and the `TerminalSlot` component are removed (`components/TerminalPane`, `components/PersistentTerminal`); the host draws them from the hooks. `hooks/useTerminalPaneLayout` exports `TerminalPaneProps`. Not compiled.

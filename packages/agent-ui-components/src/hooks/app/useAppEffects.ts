@@ -68,7 +68,6 @@ export function useAppEffects(params: {
   loadDiagnostics: () => Promise<void>;
   loadLocalModels: () => Promise<void>;
   loadExecutionBackends: () => Promise<void>;
-  loadTelegramStatus: () => Promise<void>;
   loadTasks: () => Promise<void>;
   loadTerminalProcesses: () => Promise<void>;
   loadRuntime: () => Promise<void>;
@@ -135,7 +134,6 @@ export function useAppEffects(params: {
     loadDiagnostics,
     loadLocalModels,
     loadExecutionBackends,
-    loadTelegramStatus,
     loadTasks,
     loadTerminalProcesses,
     loadRuntime,
@@ -268,9 +266,6 @@ export function useAppEffects(params: {
       void loadExecutionBackends();
       void loadDiagnostics();
     }
-    if (settingsTab === "remote") {
-      void loadTelegramStatus();
-    }
   }, [
     config,
     health,
@@ -285,7 +280,6 @@ export function useAppEffects(params: {
     loadDiagnostics,
     loadLocalModels,
     loadExecutionBackends,
-    loadTelegramStatus,
   ]);
 
   // The cursor is how much of the open session the user has seen. It follows the transcript while they

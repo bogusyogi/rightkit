@@ -6,7 +6,6 @@ import { classifyShortcutConflicts, settleShortcutRecordingState, updateShortcut
 import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/shortcutOverrides.js";
 import { diagnosticsCardStatusClass, diagnosticsLabel, diagnosticsStatusClass } from "../dist/components/settings/tabs/shared.js";
 import { summarizeAppleSync } from "../dist/hooks/useAppleSync.js";
-import { readinessOrWarn, telegramReadiness } from "../dist/components/settings/tabs/remote/telegramRules.js";
 import CliUpdatePanel from "../dist/components/settings/cliUpdate/CliUpdatePanel.js";
 import { largestGpuMemoryMb, localModelVram } from "../dist/components/settings/tabs/models/localModelVram.js";
 import { executionBackendSummary } from "../dist/components/settings/tabs/execution/executionBackendSummary.js";
@@ -323,14 +322,6 @@ test("browser consent needs a profile and a domain, and no grant in flight", () 
   assert.equal(canGrantBrowserConsent(form), true);
   for (const over of [{ profile: "" }, { domains: [] }, { pending: true }]) assert.equal(canGrantBrowserConsent({ ...form, ...over }), false);
 });
-test("Telegram without a token is blocked, and bindings follow the store rather than their number", () => {
-  const status = { tokenConfigured: false, allowedUserCount: 0, longPollRequested: false, bindingStoreReadable: true, bindingCount: 0, runtime: null };
-  const readiness = telegramReadiness(status);
-  assert.deepEqual([readiness.bot, readiness.bindings, readiness.activeChats], ["block", "pass", "warn"]);
-  assert.equal(telegramReadiness({ ...status, tokenConfigured: true }).bot, "warn");
-  assert.equal(telegramReadiness({ ...status, tokenConfigured: true, allowedUserCount: 1 }).bot, "pass");
-});
-
 test("a registry is unknown until it answers", () => {
   assert.equal(registryHealthState(null), "unknown");
   assert.equal(registryHealthState(undefined), "unknown");
@@ -379,8 +370,4 @@ test("a probe and a chat smoke say what answered, or why not", () => {
   const chat = { passed: (model, reply) => `${model}: ${reply}`, emptyReply: "empty", failed: "failed" };
   assert.equal(chatSmokeResultMessage({ ok: true, model: "m", responsePreview: "" }, chat), "m: empty");
   assert.equal(chatSmokeResultMessage({ ok: false, model: "m", error: null }, chat), "failed");
-});
-
-test("a missing or unknown verdict reads as warn", () => {
-  assert.deepEqual(["pass", "warn", "block", "ready", undefined].map(readinessOrWarn), ["pass", "warn", "block", "warn", "warn"]);
 });

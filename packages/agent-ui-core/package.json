@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-core",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Coding-agent UI core: daemon client, session and transcript types, stores and helpers.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -577,10 +577,6 @@
       "types": "./dist/state/subagentsStore.d.ts",
       "import": "./dist/state/subagentsStore.js"
     },
-    "./state/telegramStore": {
-      "types": "./dist/state/telegramStore.d.ts",
-      "import": "./dist/state/telegramStore.js"
-    },
     "./state/themeStore": {
       "types": "./dist/state/themeStore.d.ts",
       "import": "./dist/state/themeStore.js"
@@ -721,10 +717,6 @@
     "./lib/questionPreview": {
       "types": "./dist/lib/questionPreview.d.ts",
       "import": "./dist/lib/questionPreview.js"
-    },
-    "./lib/remote/telegramUserName": {
-      "types": "./dist/lib/remote/telegramUserName.d.ts",
-      "import": "./dist/lib/remote/telegramUserName.js"
     },
     "./lib/storedString": {
       "types": "./dist/lib/storedString.d.ts",

@@ -37,7 +37,6 @@ import type {
   PersistentPermissionRuleRow,
   PluginManifest,
   PluginMarketplaceEntry,
-  RemoteChannelsSnapshot,
   SessionRow,
   SettingsConfigStatus,
   SettingsToolsetsResponse,
@@ -47,9 +46,6 @@ import type {
   SkillOptimizationRun,
   SkillProvenanceReviewResponse,
   SupportBundle,
-  TelegramRemoteStatus,
-  TelegramRemoteTest,
-  TelegramRemoteUsers,
   ToolGatewaySnapshot,
 } from "@rightkit/agent-ui-core/lib/types";
 import type {
@@ -95,14 +91,6 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   executionDoctorReports: Record<string, BackendDoctorReport>;
   executionActionPending: string | null;
   executionError: string | null;
-  telegramStatus: TelegramRemoteStatus | null;
-  telegramTest: TelegramRemoteTest | null;
-  telegramUsers: TelegramRemoteUsers | null;
-  remoteChannels: RemoteChannelsSnapshot | null;
-  telegramStatusLoading: boolean;
-  telegramUsersLoading: boolean;
-  telegramStatusError: string | null;
-  telegramUsersError: string | null;
   pluginDir: string;
   plugins: PluginManifest[];
   pluginActionPending: string | null;
@@ -221,8 +209,6 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
     },
   ) => void;
   onDeleteExecutionNetworkProfileDefinition: (profileId: string) => void;
-  onRefreshTelegramStatus: () => void;
-  onDiscoverTelegramUsers: () => void;
   onRefreshPlugins: () => void;
   onTogglePlugin: (plugin: PluginManifest) => void;
   onPluginInstallDraft: (draft: PluginInstallDraft) => void;

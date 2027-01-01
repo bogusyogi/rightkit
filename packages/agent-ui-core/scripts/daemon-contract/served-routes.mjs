@@ -111,7 +111,7 @@ function testOnlyFiles(files) {
     declared.has(file) || [...declared].some((d) => d.endsWith(path.sep) && file.startsWith(d));
 }
 
-function routesIn(file, root, isTestFile) {
+function routesIn(file, root, isTestFile, label) {
   const source = blankComments(fs.readFileSync(file, "utf8"));
   const testBlocks = [...source.matchAll(TEST_MOD)]
     .filter((m) => m[2] === "{")
@@ -134,7 +134,7 @@ function routesIn(file, root, isTestFile) {
         ),
       ),
     ];
-    const where = `${path.relative(root, file)}:${source.slice(0, m.index).split("\n").length}`;
+    const where = `${label ?? path.relative(root, file)}:${source.slice(0, m.index).split("\n").length}`;
     if (methods.length === 0) throw new Error(`no HTTP method found for route ${m[1]} at ${where}`);
     const test = isTestFile(file) || testBlocks.some(([a, b]) => m.index > a && m.index < b);
     for (const method of methods) found.push({ key: routeKey(method, m[1]), where, test });
@@ -194,15 +194,27 @@ function requestSchemas(files) {
   return Object.fromEntries(Object.entries(schemas).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-export function readServedRoutes({ crate, lockPath, lockName = "Cargo.lock" }) {
+/**
+ * `sourceOf` is for a host that holds the server crates in folders of its own, under package names
+ * of its own: given a crate's folder name it returns `{ dir, version }`, and `version` is then the
+ * server crate's own. Every location is written as `<name>-<version>/<file>`, as it is for a
+ * registry copy. Without it the lock at `lockPath` names the versions.
+ */
+export function readServedRoutes({ crate, lockPath, lockName = "Cargo.lock", sourceOf, version }) {
+  if (sourceOf && !version) throw new Error("readServedRoutes: sourceOf needs the server crate's version");
   const registry = path.dirname(crate);
-  const engineLock = fs.readFileSync(lockPath, "utf8");
+  const engineLock = sourceOf ? "" : fs.readFileSync(lockPath, "utf8");
+  const labels = new Map();
+  const label = (root, dir, sources) => {
+    for (const file of sources) labels.set(file, path.join(root, path.relative(dir, file)));
+  };
   const lockVersion = (name) => {
     const m = engineLock.match(new RegExp(`name = "${name}"\\r?\\nversion = "([^"]+)"`));
     if (!m) throw new Error(`${lockName} has no ${name}`);
     return m[1];
   };
   const own = rustFiles(path.join(crate, "src"));
+  if (sourceOf) label(`${path.basename(crate)}-${version}`, crate, own);
   const merged = new Set();
   for (const file of own)
     for (const m of fs.readFileSync(file, "utf8").matchAll(/\.merge\(\s*([a-z_][a-z0-9_]*)::/g))
@@ -213,15 +225,17 @@ export function readServedRoutes({ crate, lockPath, lockName = "Cargo.lock" }) {
   const files = [...own];
   const schemaFiles = [...own];
   for (const name of [...merged].sort()) {
-    const locked = `${name}-${lockVersion(name)}`;
+    const held = sourceOf?.(name);
+    const locked = `${name}-${held ? held.version : lockVersion(name)}`;
     mergedCrates.push(locked);
-    const sources = rustFiles(path.join(registry, workspace ? name : locked, "src"));
+    const sources = rustFiles(held ? path.join(held.dir, "src") : path.join(registry, workspace ? name : locked, "src"));
+    if (held) label(locked, held.dir, sources);
     files.push(...sources);
     // Request schemas move with their handlers. External routers keep their own schema catalog.
     if (name.startsWith("rightkit-agent-server-")) schemaFiles.push(...sources);
   }
   const isTestFile = testOnlyFiles(files);
-  const all = files.flatMap((file) => routesIn(file, registry, isTestFile));
+  const all = files.flatMap((file) => routesIn(file, registry, isTestFile, labels.get(file)));
   const contract = readWithIncludes(path.join(crate, "src", "api_contract.rs"));
   const published = [
     ...contract.matchAll(/ApiEndpoint\s*\{\s*method:\s*"([^"]+)",\s*path:\s*"([^"]+)",/g),
@@ -237,7 +251,7 @@ export function readServedRoutes({ crate, lockPath, lockName = "Cargo.lock" }) {
   const byKey = (rows) =>
     [...new Map(rows.map((r) => [r.key, r])).values()].sort((a, b) => a.key.localeCompare(b.key));
   return {
-    crate: path.basename(crate),
+    crate: sourceOf ? `${path.basename(crate)}-${version}` : path.basename(crate),
     requestSchemas: requestSchemas(schemaFiles),
     mergedCrates,
     served: byKey(all.filter((r) => !r.test)).map(({ key, where }) => ({ key, where })),

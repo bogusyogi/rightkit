@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Depends on `@rightkit/agent-ui-core` 0.3. No other change.
+
 ## 0.2.0 (unpublished)
 - `usePersistentTerminal` comes from `@rightkit/terminal-ui` (new dependency). Not compiled.
 - Added `hunkDecisionBlocked`, moved from the desktop app. Not compiled.

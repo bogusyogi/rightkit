@@ -9,21 +9,11 @@ import type {
   PluginMarketplaceListResponse,
   PluginMarketplaceSyncResponse,
   PluginListResponse,
-  RemoteChannelFanoutRequest,
-  RemoteChannelFanoutResponse,
-  RemoteChannelOutboundRequest,
-  RemoteChannelOutboundResponse,
-  RemoteChannelProfileRequest,
-  RemoteChannelProfileResponse,
-  RemoteChannelsSnapshot,
   SaveToolsetRequest,
   SettingsConfigStatus,
   SettingsReloadResponse,
   SettingsToolsetsResponse,
   TeamListResponse,
-  TelegramRemoteStatus,
-  TelegramRemoteTest,
-  TelegramRemoteUsers,
 } from "../types.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
 
@@ -35,9 +25,6 @@ export interface SaveOrchestrationSettingsBody {
   budget?: OrchestrationSettings["budget"];
   benchmarks?: OrchestrationSettings["benchmarks"];
   remote?: {
-    telegramToken?: string;
-    clearTelegramToken?: boolean;
-    telegramAllowedUsers?: number[];
     webEnabled?: boolean;
   };
   routing?: Pick<OrchestrationSettings["routing"], "capabilityRouter" | "aggressiveness">;
@@ -184,72 +171,6 @@ export async function addMemory(
     { added: boolean; entry: MemoryListResponse["entries"][number] },
     { content: string; keywords: string[] }
   >(config, "postMemory", { body: { content, keywords } });
-}
-
-const REMOTE_READ_TIMEOUT_MS = 30_000;
-
-export async function getTelegramStatus(config: DaemonConfig): Promise<TelegramRemoteStatus> {
-  return requestDaemonApi<TelegramRemoteStatus>(config, "getRemoteTelegramStatus", {
-    timeoutMs: REMOTE_READ_TIMEOUT_MS,
-  });
-}
-
-export async function getRemoteChannels(config: DaemonConfig): Promise<RemoteChannelsSnapshot> {
-  return requestDaemonApi<RemoteChannelsSnapshot>(config, "getRemoteChannels", {
-    timeoutMs: REMOTE_READ_TIMEOUT_MS,
-  });
-}
-
-export async function saveRemoteChannelProfile(
-  config: DaemonConfig,
-  channelId: string,
-  body: RemoteChannelProfileRequest,
-): Promise<RemoteChannelProfileResponse> {
-  return requestDaemonApi<RemoteChannelProfileResponse, RemoteChannelProfileRequest>(
-    config,
-    "postRemoteChannelsByIdProfile",
-    { pathParams: { id: channelId }, body },
-  );
-}
-
-export async function fanoutRemoteChannelMessage(
-  config: DaemonConfig,
-  channelId: string,
-  body: RemoteChannelFanoutRequest,
-): Promise<RemoteChannelFanoutResponse> {
-  return requestDaemonApi<RemoteChannelFanoutResponse, RemoteChannelFanoutRequest>(
-    config,
-    "postRemoteChannelsByIdFanout",
-    { pathParams: { id: channelId }, body },
-  );
-}
-
-export async function sendRemoteChannelOutbound(
-  config: DaemonConfig,
-  channelId: string,
-  body: RemoteChannelOutboundRequest,
-): Promise<RemoteChannelOutboundResponse> {
-  return requestDaemonApi<RemoteChannelOutboundResponse, RemoteChannelOutboundRequest>(
-    config,
-    "postRemoteChannelsByIdOutbound",
-    { pathParams: { id: channelId }, body },
-  );
-}
-
-export async function getTelegramTest(config: DaemonConfig): Promise<TelegramRemoteTest> {
-  return requestDaemonApi<TelegramRemoteTest>(config, "getRemoteTelegramTest", {
-    timeoutMs: REMOTE_READ_TIMEOUT_MS,
-  });
-}
-
-export async function getTelegramUsers(
-  config: DaemonConfig,
-  limit = 20,
-): Promise<TelegramRemoteUsers> {
-  return requestDaemonApi<TelegramRemoteUsers>(config, "getRemoteTelegramUsers", {
-    query: { limit },
-    timeoutMs: REMOTE_READ_TIMEOUT_MS,
-  });
 }
 
 export async function listNotifications(

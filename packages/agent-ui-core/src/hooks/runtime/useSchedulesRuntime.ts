@@ -45,7 +45,6 @@ export const SCHEDULE_DELIVERY_KINDS: readonly Exclude<RecipeScheduleDraft["deli
   "session_message",
   "webhook",
   "ntfy",
-  "telegram_chat",
 ];
 
 export function toScheduleMode(value: string | null | undefined): ScheduleDraft["mode"] {

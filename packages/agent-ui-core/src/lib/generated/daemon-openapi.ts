@@ -195,14 +195,6 @@ export type DaemonApiOperationId =
   | "getHooksList"
   | "postHooksTest"
   | "postHooksRevoke"
-  | "getRemoteChannels"
-  | "postRemoteChannelsByIdProfile"
-  | "postRemoteChannelsByIdFanout"
-  | "postRemoteChannelsByIdOutbound"
-  | "getRemoteTelegramStatus"
-  | "getRemoteTelegramTest"
-  | "getRemoteTelegramUsers"
-  | "postRemoteBindings"
   | "getCommands"
   | "postCommandsExecute"
   | "getSettingsOrchestration"
@@ -560,9 +552,9 @@ export type DaemonApiOperationId =
   | "getOpenapiJson";
 
 export const DAEMON_OPENAPI_GENERATED_AT = "source:rightkit-agent-server/src/api_contract.rs" as const;
-export const DAEMON_OPENAPI_OPERATION_COUNT = 528 as const;
-export const DAEMON_OPENAPI_REQUEST_SCHEMA_COUNT = 114 as const;
-export const DAEMON_OPENAPI_RESPONSE_SCHEMA_COUNT = 248 as const;
+export const DAEMON_OPENAPI_OPERATION_COUNT = 520 as const;
+export const DAEMON_OPENAPI_REQUEST_SCHEMA_COUNT = 110 as const;
+export const DAEMON_OPENAPI_RESPONSE_SCHEMA_COUNT = 240 as const;
 
 export const DAEMON_OPENAPI_OPERATIONS = [
   {
@@ -2049,78 +2041,6 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "operationId": "postHooksRevoke",
     "requestSchema": "HookRevokeRequest",
     "responseSchema": "HookRevokeResponse"
-  },
-  {
-    "method": "GET",
-    "path": "/remote/channels",
-    "summary": "List remote channel gateway status",
-    "openapiPath": "/remote/channels",
-    "operationId": "getRemoteChannels",
-    "requestSchema": null,
-    "responseSchema": "RemoteChannelsResponse"
-  },
-  {
-    "method": "POST",
-    "path": "/remote/channels/{id}/profile",
-    "summary": "Save remote channel gateway profile override",
-    "openapiPath": "/remote/channels/{id}/profile",
-    "operationId": "postRemoteChannelsByIdProfile",
-    "requestSchema": "RemoteChannelProfileRequest",
-    "responseSchema": "RemoteChannelProfileResponse"
-  },
-  {
-    "method": "POST",
-    "path": "/remote/channels/{id}/fanout",
-    "summary": "Fan out a remote channel message to bound sessions",
-    "openapiPath": "/remote/channels/{id}/fanout",
-    "operationId": "postRemoteChannelsByIdFanout",
-    "requestSchema": "RemoteChannelFanoutRequest",
-    "responseSchema": "RemoteChannelFanoutResponse"
-  },
-  {
-    "method": "POST",
-    "path": "/remote/channels/{id}/outbound",
-    "summary": "Fan out an outbound remote channel delivery to targets",
-    "openapiPath": "/remote/channels/{id}/outbound",
-    "operationId": "postRemoteChannelsByIdOutbound",
-    "requestSchema": "RemoteChannelOutboundRequest",
-    "responseSchema": "RemoteChannelOutboundResponse"
-  },
-  {
-    "method": "GET",
-    "path": "/remote/telegram/status",
-    "summary": "Read Telegram remote status",
-    "openapiPath": "/remote/telegram/status",
-    "operationId": "getRemoteTelegramStatus",
-    "requestSchema": null,
-    "responseSchema": "TelegramStatusResponse"
-  },
-  {
-    "method": "GET",
-    "path": "/remote/telegram/test",
-    "summary": "Run Telegram remote readiness checks",
-    "openapiPath": "/remote/telegram/test",
-    "operationId": "getRemoteTelegramTest",
-    "requestSchema": null,
-    "responseSchema": "TelegramTestResponse"
-  },
-  {
-    "method": "GET",
-    "path": "/remote/telegram/users",
-    "summary": "Discover Telegram users from redacted updates",
-    "openapiPath": "/remote/telegram/users",
-    "operationId": "getRemoteTelegramUsers",
-    "requestSchema": null,
-    "responseSchema": "TelegramUsersResponse"
-  },
-  {
-    "method": "POST",
-    "path": "/remote/bindings",
-    "summary": "Record a remote channel binding (SQL dual-write)",
-    "openapiPath": "/remote/bindings",
-    "operationId": "postRemoteBindings",
-    "requestSchema": "RemoteBindingRequest",
-    "responseSchema": "RemoteBindingResponse"
   },
   {
     "method": "GET",
