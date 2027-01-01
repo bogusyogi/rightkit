@@ -25,7 +25,9 @@ pub(crate) fn error_out(error: mesh::MeshError) -> journal::MeshError {
         mesh::MeshError::NotPaired => journal::MeshError::NotPaired,
         mesh::MeshError::Malformed(what) => journal::MeshError::Malformed(what),
         mesh::MeshError::Store(what) => journal::MeshError::Store(what),
-        other => journal::MeshError::Store(other.to_string()),
+        // Only a store failure is worth another try. A record that cannot be opened (no key yet, bad
+        // seal) or any other refusal counts against the journal's bounded strikes, as it did before.
+        other => journal::MeshError::Malformed(other.code()),
     }
 }
 
