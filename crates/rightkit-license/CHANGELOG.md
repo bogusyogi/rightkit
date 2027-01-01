@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.8
 
+- Fixed: when several processes of one app read the licence in the same second, the later ones were told the device clock needed repair, and their features were refused. The status view, the update authorization and both engine verifiers now let go of their locks, wait until that second has passed and read again by the unchanged rule, at most four times. A clock that is more than two seconds behind is refused at once, as before. `TrustedClock` has a new method with a default, `same_moment`.
 - Fixed, not compiled: a `seat_limit_reached` answer (a paid key on one device too many) showed "The licence server declined the request." It now shows the device-limit message. Not compiled.
 - Fixed, not compiled: a rate-limited refresh (HTTP 429 or `rate_limited`) was read as a revocation and dropped a paid licence's tokens. The cached licence now stays and the refresh is retried later. Not compiled.
 

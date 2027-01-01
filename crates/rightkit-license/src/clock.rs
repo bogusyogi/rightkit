@@ -24,7 +24,7 @@ use std::convert::Infallible;
 use std::fmt;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,11 @@ pub const CLOCK_WRITE_INTERVAL_SECS: i64 = 60;
 /// How many times a ledger write is re-planned against a concurrently changed ledger
 /// before it fails with [`ClockError::Contended`].
 pub const CLOCK_WRITE_ATTEMPTS: u32 = 16;
+/// How far ahead another process's mark may be and still be the same moment.
+const SAME_MOMENT_SECS: i64 = 2;
+/// How often a reader reads again after [`TrustedClock::same_moment`]. Of several processes that start together one gets
+/// through in each second.
+pub(crate) const SAME_MOMENT_TRIES: u32 = 4;
 
 /// Serialises every load/decide/write on a ledger by every [`AntiRollbackClock`] in this
 /// process. One lock for all clocks (not one per store) because two clocks may sit on the
@@ -570,6 +575,20 @@ impl<S: ClockStore> AntiRollbackClock<S> {
         }
     }
 
+    /// See [`TrustedClock::same_moment`].
+    pub(crate) fn moment_left(&self) -> Option<Duration> {
+        let known = effective_prior(self.load().ok()?, locked(&self.memory).clone())?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        let ahead = known
+            .highest_seen
+            .saturating_sub(i64::try_from(now.as_secs()).ok()?);
+        if known.trusted_process == self.anchor.id() || ahead > SAME_MOMENT_SECS {
+            return None;
+        }
+        let past_it = u64::try_from(known.highest_seen).ok()?.checked_add(1)?;
+        Some(Duration::from_secs(past_it).saturating_sub(now))
+    }
+
     /// Read the persisted ledger.
     pub fn load(&self) -> Result<Option<ClockState>, ClockError<S::Error>> {
         self.store.load().map_err(ClockError::Storage)
@@ -862,6 +881,13 @@ pub trait TrustedClock {
     /// `wall_now` is the current wall clock; `clock_was_initialized` is the license
     /// record's "clock initialised" flag (see [`AntiRollbackClock::reconcile`]).
     fn trusted_now(&self, wall_now: i64, clock_was_initialized: bool) -> Result<i64, ClockRefusal>;
+
+    /// After a rollback refusal: how long until the same question may be answered, when the refusal came only from
+    /// another process that wrote its mark in this very moment. `None` for a clock that is really behind. The caller
+    /// lets go of every lock before it waits, and then reads again by the unchanged rule.
+    fn same_moment(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// Wall-clock [`TrustedClock`]: no rollback protection.
@@ -890,6 +916,10 @@ where
             }
             ClockReading::Rollback { highest_seen } => Err(ClockRefusal::Rollback { highest_seen }),
         }
+    }
+
+    fn same_moment(&self) -> Option<Duration> {
+        self.moment_left()
     }
 }
 

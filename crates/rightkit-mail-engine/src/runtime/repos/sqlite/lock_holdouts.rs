@@ -30,6 +30,16 @@ impl SqliteMailWriteRepo {
             db::set_setting(conn, stamp_key, &db::now_ms().to_string())
         })
     }
+    /// Store what fetching the missing messages again brought (`db::apply_refetched`).
+    pub fn apply_refetched(
+        &self,
+        account_id: &str,
+        fetched: crate::gmail::Refetched,
+    ) -> Result<usize, String> {
+        with_writer(&self.app, |conn| {
+            db::apply_refetched(conn, account_id, fetched)
+        })
+    }
     /// The account's new unread inbox mail since the last call (`db::take_new_mail`).
     pub fn take_new_mail(&self, account_id: &str) -> Result<db::NewMail, String> {
         let app = &self.app;

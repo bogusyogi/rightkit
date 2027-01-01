@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-collaboration"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Session handoff, teams, peer coordination and workspace collaboration routes"
@@ -17,13 +17,12 @@ path = "src/lib.rs"
 route-sources = []
 
 [dependencies]
+rightkit-agent-server-log = { version = "0.1.1", path = "../rightkit-agent-server-log" }
+rightkit-agent-server-workspace = { version = "0.1.2", path = "../rightkit-agent-server-workspace" }
 rightkit-agent-server-state = { version = "0.1.6", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-live = { version = "0.1.1", path = "../rightkit-agent-server-live" }
-rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
-rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
-rightkit-agent-server-session = { version = "0.1.1", path = "../rightkit-agent-server-session" }
-rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
-rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
+rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
+rightkit-agent-server-contract = { version = "0.1.4", path = "../rightkit-agent-server-contract" }
+rightkit-agent-server-config = { version = "0.2.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-context = { version = "0.1.0", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-host = { version = "0.7.4", path = "../rightkit-agent-server-host" }

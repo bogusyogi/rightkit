@@ -3,6 +3,8 @@
 pub mod adopted_stop;
 mod bundled_app;
 mod bundled_helper;
+#[cfg(windows)]
+pub mod file_holders;
 mod git_read;
 mod health;
 mod launch;

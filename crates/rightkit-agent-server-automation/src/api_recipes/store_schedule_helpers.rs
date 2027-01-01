@@ -1,5 +1,5 @@
 use super::*;
-pub use rightkit_agent_server_launch::defaults::load_recipe_store;
+pub use rightkit_agent_server_session::defaults::load_recipe_store;
 
 pub(super) fn resolve_recipe(
     state: &AutomationCtx,

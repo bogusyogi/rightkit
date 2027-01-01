@@ -17,7 +17,7 @@ use rightkit_agent_engine_protocol::now_iso;
 use std::path::Path;
 
 use crate::api_permissions::enforce_trusted_source_authority;
-use rightkit_agent_server_live::session_reader::SessionReader;
+use rightkit_agent_server_session::session_reader::SessionReader;
 
 use super::entries::{
     post_workspace_entry_handler, post_workspace_entry_rename_handler,

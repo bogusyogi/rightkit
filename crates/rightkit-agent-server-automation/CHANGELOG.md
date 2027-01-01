@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+- Follows the merge of `rightkit-agent-server-stores` into `rightkit-agent-server-contract` 0.1.4.
+- `rightkit-agent-server-services` is dissolved: its modules now come from `session`, `contract`, `workspace` and `log`.
+
 ## 0.2.0
 
 - Breaking: routes, the scheduler and the workflow dispatcher take `ctx::AutomationCtx` in place of the daemon state.

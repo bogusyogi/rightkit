@@ -15,7 +15,7 @@
 //! gets one POST with the lifecycle data as JSON; the daemon hook sinks are fire-and-forget and
 //! never block the agent loop.
 
-pub use rightkit_agent_server_services::hooks::*;
+pub use rightkit_agent_server_workspace::hooks::*;
 #[cfg(test)]
 use rightkit_hooks::agent_hooks::ConfiguredHooks;
 use rightkit_hooks::agent_hooks::{HookBus, HookRegistry, IdentifiedHook};

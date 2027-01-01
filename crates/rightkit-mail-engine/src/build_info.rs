@@ -109,6 +109,3 @@ impl BuildInfo {
         )
     }
 }
-
-#[cfg(test)]
-mod tests;

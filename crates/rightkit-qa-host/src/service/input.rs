@@ -43,6 +43,8 @@ pub struct MouseEv {
 
 const TYPE_CHUNK_EVENTS: usize = 128;
 const MAX_PACE_MS: u64 = 5000;
+/// The Return key's virtual key code.
+const RETURN: u16 = 0x24;
 
 pub fn pause(ms: u64) {
     if ms == 0 {
@@ -51,7 +53,18 @@ pub fn pause(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
+/// The events that type `c`; a line break is the Return key.
 pub fn type_events(c: char) -> Vec<KeyEv> {
+    if c == '\n' {
+        return [true, false]
+            .map(|down| KeyEv::Key {
+                down,
+                code: RETURN,
+                chars: "\r".into(),
+                flags: 0,
+            })
+            .into();
+    }
     let s = c.to_string();
     #[cfg(windows)]
     if !c.is_ascii() {
@@ -524,6 +537,15 @@ mod tests {
         assert_eq!(evs.len(), 2);
         assert!(matches!(&evs[0], KeyEv::Key { down: true, chars, .. } if chars == "a"));
         assert!(matches!(&evs[1], KeyEv::Key { down: false, .. }));
+    }
+
+    #[test]
+    fn a_line_break_in_typed_text_is_the_return_key() {
+        let evs = type_events('\n');
+        assert_eq!(evs.len(), 2);
+        assert!(evs
+            .iter()
+            .all(|e| matches!(e, KeyEv::Key { code: 0x24, chars, flags: 0, .. } if chars == "\r")));
     }
 
     #[test]

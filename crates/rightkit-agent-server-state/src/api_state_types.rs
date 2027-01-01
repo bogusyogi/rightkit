@@ -1,10 +1,10 @@
 use super::*;
-pub use rightkit_agent_server_live::live_session::{
+pub use rightkit_agent_server_log::{lock_recover, SharedStorage};
+pub use rightkit_agent_server_session::live_session::{
     CacheWarmth, CompletionEvidence, DriverToolRequest, LiveSession, PendingElicitation,
     PendingElicitationCleanup, RouteOverrides, SessionIdentity, SessionSeed,
     SESSION_MSG_CHANNEL_CAPACITY,
 };
-pub use rightkit_agent_server_log::{lock_recover, SharedStorage};
 
 // ── ask_user questioner ─────────────────────────────────────────────────────
 

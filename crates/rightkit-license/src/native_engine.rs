@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::clock::SAME_MOMENT_TRIES;
 use crate::lifecycle::lease_capped;
 use crate::{
     evaluate_lifecycle, system_now_unix, AntiRollbackClock, ClockError, ClockState, ClockStore,
@@ -226,8 +227,20 @@ where
     }
 
     pub fn current(&self) -> Result<LifecycleReport, NativeEntitlementError> {
-        let wall = system_now_unix().map_err(NativeEntitlementError::Clock)?;
-        self.current_at(wall)
+        let mut tries = 0;
+        loop {
+            let wall = system_now_unix().map_err(NativeEntitlementError::Clock)?;
+            let report = self.current_at(wall)?;
+            let wait = (tries < SAME_MOMENT_TRIES
+                && report.lifecycle == Lifecycle::ClockRepairRequired)
+                .then(|| self.clock.moment_left())
+                .flatten();
+            let Some(wait) = wait else {
+                return Ok(report);
+            };
+            std::thread::sleep(wait);
+            tries += 1;
+        }
     }
 
     /// Native clock injection for deterministic hosts/tests, never IPC input.

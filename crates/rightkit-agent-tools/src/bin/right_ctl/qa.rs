@@ -12,7 +12,7 @@ use rightkit_agent_tools::ToolError;
 use rightkit_child_process::{
     AdoptedIdentity, CloseRequest, NoWindow, OwnedChild, OwnedCommand, StartToken,
 };
-use rightkit_daemon::{read_live_record, stop_identity, Client, StopOptions, Suite};
+use rightkit_daemon::{read_live_record, stop_identity, Client, ServiceError, StopOptions, Suite};
 use rightkit_fs::private::write_private_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -278,15 +278,20 @@ fn order(
         .as_object_mut()
         .ok_or_else(|| bad(format!("the params of {method} must be an object")))?;
     map.insert(TOKEN_PARAM.into(), json!(token));
-    client.call(method, params).map_err(|e| ToolError {
+    client.call(method, params).map_err(|e| told(method, &e))
+}
+
+/// An error of the door as this command answers it, with the door's own code: a tester shows the code alone.
+fn told(what: &str, e: &ServiceError) -> ToolError {
+    ToolError {
         retryable: e.retryable,
-        ..failed(format!("{method}: {e}"))
-    })
+        ..ToolError::new(e.code.clone(), format!("{what}: {e}"))
+    }
 }
 
 fn connect(suite: &Suite, app: &str) -> Result<Client, ToolError> {
     Client::connect_with(suite, &door(app), TESTER, Some(ORDER_WAIT))
-        .map_err(|e| failed(format!("cannot reach the dev app: {e}")))
+        .map_err(|e| told("cannot reach the dev app", &e))
 }
 
 fn log_tail(path: &Path) -> String {
@@ -486,9 +491,17 @@ fn launch(
 /// Runs `[{"method","params"}]` in order on one connection and stops at the first failure.
 fn drive(suite: &Suite, req: &Request, steps: &[Value]) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
-    let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    let session =
+        read_session(&dir)?.ok_or_else(|| ToolError::new("qa_no_session", "no session is open"))?;
     if !session.door_is_open(suite, &req.app) {
-        return Err(failed("the dev app of this session is not running"));
+        return Err(if session.process().confirmed_gone().unwrap_or(false) {
+            ToolError::new("qa_app_ended", "the dev app of this session has ended")
+        } else {
+            ToolError::new(
+                "qa_door_closed",
+                "the dev app of this session runs, but its door is closed",
+            )
+        });
     }
     let client = connect(suite, &req.app)?;
     let call = |method: &str, params: Value| order(&client, &session.token, method, params);
@@ -817,7 +830,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let suite = Suite::at(root.path().canonicalize().unwrap()).unwrap();
         let app = args("do --app heardright");
-        assert!(run(&suite, &app, || Some(json!([]))).is_err());
+        let error = run(&suite, &app, || Some(json!([]))).unwrap_err();
+        assert_eq!(error.code, "qa_no_session");
         assert!(run(&suite, &args("close --app heardright"), || None).is_err());
         assert!(run(
             &suite,
@@ -1034,6 +1048,50 @@ mod tests {
         let suite = Suite::at(root.path().canonicalize().unwrap()).unwrap();
         let error = run(&suite, &args("second --app heardright"), || None).unwrap_err();
         assert!(error.to_string().contains("no session is open"), "{error}");
+    }
+
+    /// A tester shows the code alone, so each cause has its own.
+    #[cfg(unix)]
+    #[test]
+    fn an_order_that_gets_no_answer_says_why_by_its_code() {
+        let root = tempfile::tempdir().unwrap();
+        let suite = Suite::at(root.path().canonicalize().unwrap()).unwrap();
+        let dir = session_dir(&suite, "heardright").unwrap();
+        let exe = PathBuf::from("/bin/sleep").canonicalize().unwrap();
+        let mut app = Command::new(&exe).arg("60").spawn().unwrap();
+        let pid = NonZeroU32::new(app.id()).unwrap();
+        let started = AdoptedIdentity::capture(pid)
+            .unwrap()
+            .unwrap()
+            .start_token();
+        let session = Session {
+            pid,
+            started: (started.major, started.minor),
+            exe,
+            token: String::new(),
+            visible: false,
+            helpers: Vec::new(),
+        };
+        session.record(&dir).unwrap();
+        let code = || {
+            run(&suite, &args("do --app heardright"), || Some(json!([])))
+                .unwrap_err()
+                .code
+        };
+        assert_eq!(code(), "qa_door_closed");
+        app.kill().unwrap();
+        app.wait().unwrap();
+        assert_eq!(code(), "qa_app_ended");
+
+        let late = told(
+            "dom",
+            &ServiceError::retryable("request_timeout", "too late"),
+        );
+        assert_eq!(
+            (late.code.as_str(), late.retryable),
+            ("request_timeout", true)
+        );
+        assert!(late.message.starts_with("dom: "), "{}", late.message);
     }
 
     #[cfg(unix)]

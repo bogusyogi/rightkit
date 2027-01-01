@@ -209,7 +209,7 @@ pub async fn detect_from_config_with_native_auth<
         .provider_routes
         .keys()
         .any(|id| id.eq_ignore_ascii_case("openai"))
-        && rightkit_agent_server_provider::provider_auth::has_provider_model_auth("openai").await
+        && rightkit_agent_server_config::provider_auth::has_provider_model_auth("openai").await
     {
         state.has_credential = true;
     }

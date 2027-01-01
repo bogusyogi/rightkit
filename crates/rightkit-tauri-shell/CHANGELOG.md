@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.13
+
+- Fixed (Windows): an app opened again while a WebView2 process of its last run still held the profile could not create its window and ended. After the wait of ten seconds the app now ends that process, and only that, and starts.
+
 ## 0.10.12
 
 - Add `set_badge_fill([r, g, b])`: the colour behind the unread count on the Windows taskbar button and the tray icon. The default stays red.

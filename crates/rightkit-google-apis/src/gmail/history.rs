@@ -216,6 +216,7 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
                     stale: true,
                     failed: 0,
                     failed_ids: vec![],
+                    throttled_ids: vec![],
                 });
             }
             Err(e) => return Err(e),
@@ -237,35 +238,18 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
 
     let new_history_id = prefix.checkpoint.or(mailbox_head_history_id);
     let (changed_ids, deleted) = collect_history_changes(&prefix.records);
-    let mut changed = Vec::with_capacity(changed_ids.len());
-    let mut failed = 0usize;
-    let mut failed_ids = Vec::new();
     let ids: Vec<String> = changed_ids.into_iter().collect();
-    let ordered = batch_fetch::fetch_with_concurrency(
-        &ids,
-        batch_fetch::INITIAL_CONCURRENCY,
-        |id| async move { g.message(&id).await },
-    )
-    .await;
-    for (_idx, id, res) in ordered {
-        match res {
-            Ok(m) => changed.push(m),
-            // 404: the message was removed between the history event and our
-            // fetch — correctly absent, safe to drop.
-            Err(GoogleError::Http { status: 404, .. }) => {}
-            // Any other failure (after retries) is unreconciled.
-            Err(e) => {
-                failed += 1;
-                // A rate-limited one is left out of `failed_ids`: it is never given up.
-                if !batch_fetch::is_throttled(&e) {
-                    failed_ids.push(id);
-                }
-            }
-        }
-    }
-    // Do NOT advance the cursor past changes we couldn't fetch: the next delta
-    // must re-attempt them (idempotent re-apply). There is no recurring full
-    // resync, so advancing here would lose an inbound message permanently.
+    // A message that is gone was removed between the history event and the fetch: safe to drop.
+    let Refetched {
+        messages: changed,
+        gone: _,
+        failed_ids,
+        throttled_ids,
+    } = refetch(g, &ids).await;
+    let failed = failed_ids.len() + throttled_ids.len();
+    // `new_history_id` does not advance past changes we couldn't fetch: there is no recurring full
+    // resync, so that would lose an inbound message permanently. A caller that records both lists
+    // of ids with the cursor may move to `latest_history_id` and fetch them by [`refetch_messages`].
     let latest_history_id = new_history_id.clone();
     let new_history_id = if failed > 0 { None } else { new_history_id };
     Ok(DeltaOutcome {
@@ -276,7 +260,48 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
         stale: false,
         failed,
         failed_ids,
+        throttled_ids,
     })
+}
+
+/// Fetch `ids` in full and sort the answers.
+async fn refetch<A: FullSyncApi>(g: &A, ids: &[String]) -> Refetched {
+    let ordered = batch_fetch::fetch_with_concurrency(
+        ids,
+        batch_fetch::INITIAL_CONCURRENCY,
+        |id| async move { g.message(&id).await },
+    )
+    .await;
+    let mut out = Refetched::default();
+    for (_idx, id, res) in ordered {
+        match res {
+            Ok(m) => out.messages.push(m),
+            Err(GoogleError::Http { status: 404, .. }) => out.gone.push(id),
+            Err(e) if batch_fetch::is_throttled(&e) => out.throttled_ids.push(id),
+            Err(_) => out.failed_ids.push(id),
+        }
+    }
+    out
+}
+
+/// Fetch messages an earlier delta could not, with the rate-limit figures of
+/// [`fetch_sync_reporting`]. Bounded by `REFETCH_DEADLINE`; on expiry nothing is returned.
+pub async fn refetch_messages(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    ids: &[String],
+) -> (Result<Refetched, String>, SyncStats) {
+    let g = Google::new(
+        client_id.to_string(),
+        client_secret.to_string(),
+        refresh_token.to_string(),
+    );
+    super::pass_stats::collect(super::sync_full::with_pass_deadline(
+        super::deadline::REFETCH_DEADLINE,
+        async { Ok(refetch(&g, ids).await) },
+    ))
+    .await
 }
 
 #[cfg(test)]
@@ -335,6 +360,78 @@ mod tests {
         };
         assert_eq!(cursor(600).await.as_deref(), Some("150"));
         assert_eq!(cursor(150).await.as_deref(), Some("head"));
+    }
+
+    /// `m1` arrives, `m2` is rate limited, `m3` is refused and `m4` is gone.
+    struct Mixed;
+
+    impl FullSyncApi for Mixed {
+        async fn profile_history_id(&self) -> Result<String, GoogleError> {
+            Ok(String::new())
+        }
+        async fn labels(&self) -> Result<Vec<LabelInfo>, GoogleError> {
+            Ok(Vec::new())
+        }
+        async fn label_ids(&self, _: &str, _: u32) -> Result<Vec<String>, GoogleError> {
+            Ok(Vec::new())
+        }
+        async fn message(&self, id: &str) -> Result<FetchedMessage, GoogleError> {
+            let http = |status, body: &str| {
+                Err(GoogleError::Http {
+                    status,
+                    body: body.into(),
+                })
+            };
+            match id {
+                "m2" => http(403, "userRateLimitExceeded"),
+                "m3" => http(400, "refused"),
+                "m4" => http(404, ""),
+                _ => Ok(FetchedMessage {
+                    id: id.into(),
+                    thread_id: id.into(),
+                    from_name: String::new(),
+                    from_addr: String::new(),
+                    to_addrs: String::new(),
+                    cc_addrs: String::new(),
+                    reply_to: None,
+                    list_unsubscribe: None,
+                    auth_results: None,
+                    subject: String::new(),
+                    snippet: String::new(),
+                    internal_date: 1,
+                    unread: false,
+                    label_ids: Vec::new(),
+                    body_plain: None,
+                    body_html: None,
+                    has_attachments: false,
+                    attachments: Vec::new(),
+                    size_estimate: None,
+                    rfc822_message_id: None,
+                }),
+            }
+        }
+    }
+
+    impl IncrementalSyncApi for Mixed {
+        async fn history_page(
+            &self,
+            start: &str,
+            token: Option<&str>,
+        ) -> Result<HistoryPage, GoogleError> {
+            Backlog(4).history_page(start, token).await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_delta_names_every_message_it_could_not_fetch() {
+        let out = run_delta_sync_typed(&Mixed, "0").await.unwrap();
+        let ids: Vec<_> = out.changed.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["m1"]);
+        assert_eq!(out.throttled_ids, ["m2"]);
+        assert_eq!(out.failed_ids, ["m3"]);
+        assert_eq!(out.failed, 2);
+        assert_eq!(out.new_history_id, None);
+        assert_eq!(out.latest_history_id.as_deref(), Some("head"));
     }
 
     /// Multi-page history stand-in that tracks page request count and starts after `start_history_id`.

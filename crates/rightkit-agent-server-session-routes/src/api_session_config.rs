@@ -1,5 +1,5 @@
 use super::*;
-pub use rightkit_agent_server_launch::session_config::*;
+pub use rightkit_agent_server_session::session_config::*;
 
 mod api_session_config_dtos_tools;
 mod api_session_config_license_dispatch;

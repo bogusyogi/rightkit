@@ -37,6 +37,11 @@ impl SqliteServiceStateRepo {
         r
     }
 
+    /// Messages an earlier sync could not fetch and that are due again (`db::missing_messages`).
+    pub fn missing_messages(&self, account_id: &str, limit: usize) -> Result<Vec<String>, String> {
+        with_reader(&self.app, |c| db::missing_messages(c, account_id, limit))
+    }
+
     pub fn try_acquire_sync_lease(
         &self,
         account_id: &str,

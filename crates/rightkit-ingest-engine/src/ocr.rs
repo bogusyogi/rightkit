@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Maps a rightkit-ocr error to the text the app has always returned.
+/// Open a picture for text recognition. A transparent one is laid on a background its text shows on.
+pub(crate) fn open_picture(path: &std::path::Path) -> image::ImageResult<RgbImage> {
+    image::open(path).map(rightkit_ocr::flatten_to_rgb)
+}
+
 fn ocr_error_text(error: rightkit_ocr::OcrError) -> String {
     match error {
         rightkit_ocr::OcrError::Runtime(message) => message,
@@ -207,5 +212,27 @@ impl OcrEngine {
             );
         }
         Ok(outcome.text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The canary's dark letters on a transparent page are read as they are on its white page.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dark_text_on_a_transparent_picture_is_read() {
+        let page = image::load_from_memory(rightkit_ocr::canary_png())
+            .unwrap()
+            .into_luma8();
+        let clear = image::RgbaImage::from_fn(page.width(), page.height(), |x, y| {
+            image::Rgba([0, 0, 0, 255 - page.get_pixel(x, y).0[0]])
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("clear.png");
+        clear.save(&file).unwrap();
+
+        let mut engine = super::OcrEngine::load_default().unwrap();
+        let read = engine.run(&super::open_picture(&file).unwrap()).unwrap();
+        assert!(!read.trim().is_empty());
     }
 }

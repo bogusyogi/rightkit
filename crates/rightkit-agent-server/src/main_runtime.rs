@@ -58,8 +58,8 @@ use main_runtime_remote_daemon::*;
 #[path = "main_runtime_skills.rs"]
 mod main_runtime_skills;
 use main_runtime_skills::*;
-pub use rightkit_agent_server_client::*;
-pub(crate) use rightkit_agent_server_run::*;
+pub use rightkit_agent_server_cli::client::*;
+pub(crate) use rightkit_agent_server_cli::run::*;
 pub(crate) use rightkit_agent_server_supervision::discovery::*;
 #[path = "main_runtime_daemon_status.rs"]
 mod main_runtime_daemon_status;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- `gmail::DeltaOutcome` gains `throttled_ids`, the messages Gmail refused for its rate limit; they were only counted. Code that builds one adds the field.
+- Added `gmail::refetch_messages` and `gmail::Refetched`: fetch messages by id that an earlier delta could not.
+
 ## 0.3.1
 
 - Added `discovery::CalendarEventRecord` and `discovery::events_with_deleted` (querying `showDeleted=true` and preserving Google Calendar's `status == "cancelled"` flag) so callers can retire cancelled calendar events explicitly without inferring deletions from omitted pages.

@@ -28,8 +28,8 @@ use std::sync::atomic::Ordering;
 use crate::api::lock_recover;
 use crate::api::ExtensionsCtx;
 use rightkit_agent_config::accounts::LinkedProfileStore;
-use rightkit_agent_server_launch::accounts::{accounts_err, os_keys, Ctx};
-pub use rightkit_agent_server_launch::accounts::{
+use rightkit_agent_server_session::accounts::{accounts_err, os_keys, Ctx};
+pub use rightkit_agent_server_session::accounts::{
     accounts_snapshot, record_new_session_account, validate_new_session_account, AccountView,
     AccountsSnapshot, ApiError, NewSessionAccount,
 };

@@ -47,7 +47,7 @@ fn release_unless_live(state: &DaemonState, session_id: &str) -> bool {
         crate::api::forget_session_context(session_id);
         crate::api::forget_told_session_state(session_id);
         crate::signals::forget_session_questions(session_id);
-        rightkit_agent_server_live::steering::retire_delivered_steering_queue(session_id);
+        rightkit_agent_server_session::steering::retire_delivered_steering_queue(session_id);
         crate::approval_binding::forget_session(session_id);
         crate::completion_tests::forget_session(session_id);
         lock_recover(
@@ -124,7 +124,7 @@ pub fn in_use(session: &Arc<LiveSession>) -> Option<&'static str> {
         return Some("a vendor driver runs it");
     }
     if rightkit_agent_coding_tools::async_inbox::pending_count(id) > 0
-        || rightkit_agent_server_live::steering::has_undelivered_steering(id)
+        || rightkit_agent_server_session::steering::has_undelivered_steering(id)
     {
         return Some("it has messages it has not read");
     }

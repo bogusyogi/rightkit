@@ -2,6 +2,7 @@
 
 ## 0.5.5
 
+- `right-ctl qa do` answers a failed order with the cause as its code: the door's own (`request_timeout`, `connection_closed`, a refusal by the app), `qa_no_session`, `qa_app_ended` or `qa_door_closed`. Every one of them was `qa_session`, which is all a tester shows.
 - Added: `right-ctl qa second --app <name>` starts the dev app once more beside the session's running one and answers `{"second": {"code": N}}`, for the test of a single-instance app. The start gets a launch file of its own and the argument `--qa-session-second`: the dev entry admits it as it admits `--qa-session`, takes no hold of its own, and runs the app. A start that has not ended in 30 seconds is stopped.
 
 ## 0.5.4

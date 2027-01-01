@@ -456,21 +456,13 @@
     {
       "package": "rightkit-agent-server-cli",
       "capability": "agent-server-cli",
-      "summary": "Agent CLI declarations, input options, command metadata and dry-run contract.",
+      "summary": "Agent CLI declarations, input options, command metadata and dry-run contract; agent daemon HTTP client, session replay, terminal streams, exports and remote actions; headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
-        "The command vocabulary and validation live here. The embedding server owns execution and process exit."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-client",
-      "capability": "agent-server-client",
-      "summary": "Agent daemon HTTP client, session replay, terminal streams, exports and remote actions.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The HTTP client depends on the daemon contract, startup discovery and headless run options. The server owns routing, live state and inline execution."
+        "The command vocabulary and validation live here. The embedding server owns execution and process exit.",
+        "The HTTP client depends on the daemon contract, startup discovery and headless run options. The server owns routing, live state and inline execution.",
+        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
       ]
     },
     {
@@ -496,11 +488,12 @@
     {
       "package": "rightkit-agent-server-config",
       "capability": "agent-server-config",
-      "summary": "Agent server model selection, provider authentication and governed process launch.",
+      "summary": "Agent server model selection, provider authentication and governed process launch; provider requests, inference routing, credential broker and background completions.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
-        "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners."
+        "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners.",
+        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
       ]
     },
     {
@@ -554,26 +547,6 @@
       ]
     },
     {
-      "package": "rightkit-agent-server-launch",
-      "capability": "agent-server-launch",
-      "summary": "Session preparation, skill discovery, execution defaults and system prompts.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The daemon and its configuration routes use the same session preparation code. Live session ownership, persistence and request authorization remain outside the setup path."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-live",
-      "capability": "agent-server-live",
-      "summary": "Live session ownership, run budgets and engine-side rewind commands.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Live sessions own admission, cancellation guards, budget counters and transcript changes. The daemon manages the roster and HTTP leases."
-      ]
-    },
-    {
       "package": "rightkit-agent-server-log",
       "capability": "agent-server-log",
       "summary": "Agent server event storage, audit trail, observations and transcript export.",
@@ -604,26 +577,6 @@
       ]
     },
     {
-      "package": "rightkit-agent-server-provider",
-      "capability": "agent-server-provider",
-      "summary": "Provider requests, inference routing, credential broker and background completions.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-run",
-      "capability": "agent-server-run",
-      "summary": "Headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
-      ]
-    },
-    {
       "package": "rightkit-agent-server-runtime",
       "capability": "agent-server-runtime",
       "summary": "Daemon health, diagnostics, skills and optional evaluation routes.",
@@ -634,23 +587,15 @@
       ]
     },
     {
-      "package": "rightkit-agent-server-services",
-      "capability": "agent-server-services",
-      "summary": "Daemon resource adapters for compaction, learning, notifications and workspace state.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The concrete daemon uses these adapters without depending on its HTTP handlers. Store formats, host policy and filesystem-watch registrations are shared with the routes."
-      ]
-    },
-    {
       "package": "rightkit-agent-server-session",
       "capability": "agent-server-session",
-      "summary": "Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands.",
+      "summary": "Sessions: transcript recovery, interrupted tool effects, reminders and turn commands; live session ownership, budgets and rewind; session preparation, skills, defaults and prompts.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
-        "Transcript reconstruction, reminders and cancellation replay serve live turns and startup recovery. Storage writes share the event authority. The server supplies plugin schemas, live permissions, transport and HTTP routes."
+        "Transcript reconstruction, reminders and cancellation replay serve live turns and startup recovery. Storage writes share the event authority. The server supplies plugin schemas, live permissions, transport and HTTP routes.",
+        "Live sessions own admission, cancellation guards, budget counters and transcript changes. The daemon manages the roster and HTTP leases.",
+        "The daemon and its configuration routes use the same session preparation code. Live session ownership, persistence and request authorization remain outside the setup path."
       ]
     },
     {
@@ -681,16 +626,6 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Owns the ACP and RPC transports and their request and event framing. The host selects the adapter and supplies connection options. The inline MCP server remains with the console because it shares a live execution host."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-stores",
-      "capability": "agent-server-stores",
-      "summary": "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The daemon and CLI share path selection, file locking, damaged-file handling and typed rows. The caller opts in to environment-selected paths."
       ]
     },
     {

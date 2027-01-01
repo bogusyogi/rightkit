@@ -2810,7 +2810,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "libc",
  "rightkit-child-process-core",
@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "blake3",
  "libc",
@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.12"
+version = "0.10.13"
 dependencies = [
  "block2",
  "libc",

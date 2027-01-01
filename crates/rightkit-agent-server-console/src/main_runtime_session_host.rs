@@ -1979,7 +1979,7 @@ impl SessionExecutionHost {
                 crate::api_side_question::answer(&sessions, session_id, question)
                     .await
                     .map_err(|status| {
-                        rightkit_agent_server_client::side_question_refusal(status.as_u16())
+                        rightkit_agent_server_cli::client::side_question_refusal(status.as_u16())
                     })
             }
             Self::Service(host) => host.client.side_question(session_id, question).await,

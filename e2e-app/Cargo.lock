@@ -6125,7 +6125,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "libc",
  "rightkit-child-process-core",
@@ -6475,7 +6475,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-license"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -6593,7 +6593,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ocr"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "image",
  "objc2",
@@ -6641,7 +6641,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.21"
+version = "0.4.22"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -6725,7 +6725,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "blake3",
  "cairo-rs",
@@ -6936,7 +6936,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.12"
+version = "0.10.13"
 dependencies = [
  "block2",
  "libc",

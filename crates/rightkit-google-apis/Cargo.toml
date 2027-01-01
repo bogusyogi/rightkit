@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-google-apis"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Async Google Workspace REST clients: Gmail (sync, history, batch fetch, MIME, compose, labels, filters, settings, drafts, attachments), Calendar, Drive, People, Tasks and Meet, with desktop OAuth and shared retry/backoff."
@@ -30,3 +30,6 @@ rightkit-oauth = { version = "0.11.1", default-features = false, features = ["go
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

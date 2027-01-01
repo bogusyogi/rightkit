@@ -17,10 +17,10 @@ use rightkit_agent_engine_core::conduit::{
     seq_of, ConduitReceive, ConduitReplay, ConduitSubscription,
 };
 use rightkit_agent_engine_protocol::{ProtocolEvent, ToolCall};
-use rightkit_agent_server_client::*;
+use rightkit_agent_server_cli::client::*;
+use rightkit_agent_server_cli::run::*;
 use rightkit_agent_server_config::*;
 use rightkit_agent_server_preferences::*;
-use rightkit_agent_server_run::*;
 use rightkit_agent_server_supervision::discovery::*;
 use rightkit_agents::driver_host::vendor_cli::VendorCli;
 use rightkit_agents::driver_host::{

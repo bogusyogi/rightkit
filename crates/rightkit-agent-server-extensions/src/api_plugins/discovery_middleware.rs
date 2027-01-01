@@ -16,7 +16,7 @@ pub(super) fn validate_plugin_id(id: &str) -> bool {
 /// Mutation routes call this after updating installed plugin state. Read-only
 /// middleware inspection must not trigger catalog rebuilds or revisions.
 pub(super) fn refresh_runtime_plugins(state: &ExtensionsCtx) -> usize {
-    let count = rightkit_agent_server_launch::plugin_middleware::sync_plugin_middleware(
+    let count = rightkit_agent_server_session::plugin_middleware::sync_plugin_middleware(
         &state.plugin_dir,
         &state.runtime_middleware,
     );

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-ingest-engine"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Engine process of a desktop app that ingests web pages, social posts, documents, audio and video: job queue, extraction, speech and OCR calls, history, sync and a headless command line, over a host-supplied identity."
@@ -35,7 +35,7 @@ rightkit-http = { version = "0.4.2", default-features = false, features = ["gzip
 rightkit-web-extract = { version = "0.1.2", path = "../rightkit-web-extract" }
 rightkit-logs = { version = "0.4.5", default-features = false, features = ["tracing"], path = "../rightkit-logs" }
 rightkit-sync = { version = "0.4.5", path = "../rightkit-sync" }
-rightkit-ocr = { version = "0.3.0", default-features = false, features = ["native"], path = "../rightkit-ocr" }
+rightkit-ocr = { version = "0.3.2", default-features = false, features = ["native"], path = "../rightkit-ocr" }
 serde = { version = "1.0.229", features = ["derive"] }
 # The command line rereads persisted f64 word timings; keep their exact values.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
@@ -55,7 +55,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 
 # PP-OCRv6 is a Windows-only lazy fallback (no OCR language pack). macOS compiles no ONNX code.
 [target.'cfg(windows)'.dependencies]
-rightkit-ocr = { version = "0.3.0", default-features = false, features = ["native", "onnx"], path = "../rightkit-ocr" }
+rightkit-ocr = { version = "0.3.2", default-features = false, features = ["native", "onnx"], path = "../rightkit-ocr" }
 rightkit-onnx = { version = "0.3.2", default-features = false, features = ["session"], path = "../rightkit-onnx" }
 
 [dev-dependencies]

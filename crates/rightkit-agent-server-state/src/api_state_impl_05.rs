@@ -958,7 +958,7 @@ impl DaemonState {
             .await;
         }
         if let Some(stored) = queued_messages {
-            rightkit_agent_server_live::steering::restore_queued_steering(
+            rightkit_agent_server_session::steering::restore_queued_steering(
                 self.storage.clone(),
                 &live,
                 &stored,
