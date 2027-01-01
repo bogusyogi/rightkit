@@ -145,10 +145,15 @@ func (v Screen) SaveLogin(s *rightctl.Session, title, username, origin, password
 
 // choose chooses label in the native select at css: the select takes focus from a click and the label is typed, so the
 // browser selects the matching option. On Windows the click opens the list and typing only moves inside it, so Return
-// takes the option. The option the select then holds must be label.
+// takes the option. On a Mac a click would open the system's menu on the screen, so Tab gives the focus. The option the
+// select then holds must be label.
 func choose(s *rightctl.Session, css, label string) error {
-	s.Click(css)
-	if _, err := s.Do("type", map[string]any{"text": label}); err != nil {
+	if runtime.GOOS == "darwin" {
+		s.FocusByTab(css)
+	} else {
+		s.Click(css)
+	}
+	if _, err := s.Do("type", map[string]any{"text": rightctl.OptionKeys(label)}); err != nil {
 		return fmt.Errorf("choose `%s` in %s: %w", label, css, err)
 	}
 	if runtime.GOOS == "windows" {
