@@ -1,8 +1,8 @@
 //! Now-playing and media-keys owner (rightkit#959).
 //!
-//! One place to publish what is playing and to hear the media keys, over `souvlaki`: SMTC on Windows,
-//! `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter` on macOS, MPRIS on Linux. The Linux backend of
-//! souvlaki is MPRIS itself (with volume), so `mpris-server` is not a second dependency.
+//! One place to publish what is playing and to hear the media keys: SMTC on Windows,
+//! `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter` on macOS, both called directly, and MPRIS on
+//! Linux through `souvlaki`, whose Linux backend is MPRIS itself (with volume).
 //!
 //! # The one-owner rule
 //!
@@ -27,15 +27,12 @@
 //! - `rightkit-automation::media_keys::send_media_key` is the opposite direction (it presses a key);
 //!   it does not publish state.
 
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use souvlaki::{
-    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
-    SeekDirection,
-};
+mod platform;
+use platform::Controls;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -150,33 +147,6 @@ pub enum Command {
     Quit,
 }
 
-fn direction(d: SeekDirection) -> Direction {
-    match d {
-        SeekDirection::Forward => Direction::Forward,
-        SeekDirection::Backward => Direction::Backward,
-    }
-}
-
-#[allow(unreachable_patterns)]
-fn command(event: MediaControlEvent) -> Option<Command> {
-    Some(match event {
-        MediaControlEvent::Play => Command::Play,
-        MediaControlEvent::Pause => Command::Pause,
-        MediaControlEvent::Toggle => Command::Toggle,
-        MediaControlEvent::Next => Command::Next,
-        MediaControlEvent::Previous => Command::Previous,
-        MediaControlEvent::Stop => Command::Stop,
-        MediaControlEvent::Seek(d) => Command::Seek(direction(d)),
-        MediaControlEvent::SeekBy(d, by) => Command::SeekBy(direction(d), by),
-        MediaControlEvent::SetPosition(MediaPosition(at)) => Command::SetPosition(at),
-        MediaControlEvent::SetVolume(v) => Command::SetVolume(v.clamp(0.0, 1.0)),
-        MediaControlEvent::OpenUri(uri) => Command::OpenUri(uri),
-        MediaControlEvent::Raise => Command::Raise,
-        MediaControlEvent::Quit => Command::Quit,
-        _ => return None,
-    })
-}
-
 /// `file://` URL of a local path (percent-encoded; a Windows drive path becomes `file:///C:/...`).
 pub fn file_url(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
@@ -217,12 +187,8 @@ impl Drop for Claim {
 
 /// The process's registration with the OS media session. Dropping it detaches.
 pub struct NowPlaying {
-    controls: MediaControls,
+    controls: Controls,
     _claim: Claim,
-}
-
-fn backend(error: impl std::fmt::Debug) -> Error {
-    Error::Backend(format!("{error:?}"))
 }
 
 impl NowPlaying {
@@ -240,19 +206,8 @@ impl NowPlaying {
             return Err(Error::MissingWindowHandle);
         }
         let claim = Claim::take()?;
-        let platform = PlatformConfig {
-            dbus_name: &config.dbus_name,
-            display_name: &config.display_name,
-            hwnd: config.window_handle.map(|h| h as *mut c_void),
-        };
-        let mut controls = MediaControls::new(platform).map_err(backend)?;
-        controls
-            .attach(move |event| {
-                if let Some(command) = command(event) {
-                    handler(command);
-                }
-            })
-            .map_err(backend)?;
+        let mut controls = Controls::new(&config)?;
+        controls.attach(handler)?;
         Ok(Self {
             controls,
             _claim: claim,
@@ -261,45 +216,17 @@ impl NowPlaying {
 
     /// Publishes the track shown in the OS media UI.
     pub fn set_track(&mut self, track: &Track) -> Result<(), Error> {
-        let cover = track.artwork.as_ref().map(Artwork::url);
-        self.controls
-            .set_metadata(MediaMetadata {
-                title: track.title.as_deref(),
-                album: track.album.as_deref(),
-                artist: track.artist.as_deref(),
-                cover_url: cover.as_deref(),
-                duration: track.duration,
-            })
-            .map_err(backend)
+        self.controls.set_track(track)
     }
 
     /// Publishes play, pause or stop with the playhead.
     pub fn set_state(&mut self, state: State) -> Result<(), Error> {
-        let playback = match state {
-            State::Stopped => MediaPlayback::Stopped,
-            State::Paused { position } => MediaPlayback::Paused {
-                progress: position.map(MediaPosition),
-            },
-            State::Playing { position } => MediaPlayback::Playing {
-                progress: position.map(MediaPosition),
-            },
-        };
-        self.controls.set_playback(playback).map_err(backend)
+        self.controls.set_state(state)
     }
 
     /// Publishes the volume (0.0..=1.0). Only MPRIS has a volume; elsewhere this does nothing.
     pub fn set_volume(&mut self, volume: f64) -> Result<(), Error> {
-        #[cfg(target_os = "linux")]
-        {
-            self.controls
-                .set_volume(volume.clamp(0.0, 1.0))
-                .map_err(backend)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = volume;
-            Ok(())
-        }
+        self.controls.set_volume(volume)
     }
 
     /// Clears the tile: playback `Stopped`, no track.

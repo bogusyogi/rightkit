@@ -1,6 +1,11 @@
 pub mod heap;
 pub mod host;
 pub mod process;
+#[cfg(all(
+    feature = "system",
+    any(windows, target_os = "macos", target_os = "linux")
+))]
+pub mod system;
 pub mod thread;
 
 #[cfg(unix)]

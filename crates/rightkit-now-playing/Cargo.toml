@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-now-playing"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -12,13 +12,46 @@ categories = ["multimedia", "os"]
 include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
-# One backend per OS behind souvlaki: SMTC (Windows), MPNowPlayingInfoCenter and MPRemoteCommandCenter
-# (macOS), MPRIS (Linux). The zbus backend avoids a system libdbus link on Linux.
-souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
 thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Foundation",
+  "Media",
+  "Storage",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_System_WinRT",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSGeometry",
+  "NSString",
+  "NSURL",
+  "NSValue",
+  "objc2-core-foundation",
+] }
+
+# MPRIS is a D-Bus service: Linux stays on souvlaki, with its zbus backend (no system libdbus link).
+[target.'cfg(target_os = "linux")'.dependencies]
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+
+# The parity tests run the library the Windows and macOS backends replaced.
+[target.'cfg(any(windows, target_os = "macos"))'.dev-dependencies]
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = [
+  "Win32_System_LibraryLoader",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "Registers once with the OS media session and forwards commands to a callback; no polling loop of its own, no network, spawns no thread of its own (the backend owns its event delivery)."
+continuous_reason = "Registers once with the OS media session and forwards commands to a callback; no polling loop of its own, no network, the only thread is a short one that loads artwork on macOS."
 
 # One Cargo workspace and lock per crate (rightkit#1285).

@@ -1,6 +1,6 @@
 use std::os::raw::c_int;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::OnceLock;
 
 static FLAG: OnceLock<&'static AtomicBool> = OnceLock::new();
 

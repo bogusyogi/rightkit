@@ -2,7 +2,7 @@
 
 The now-playing and media-keys owner of the suite: publish what is playing and hear the media keys, over `souvlaki` (SMTC on Windows, Now Playing on macOS, MPRIS on Linux). Needed by `@rightkit/media-ui`, CutRight, ViewRight and PlayRight's native player. `rightkit-automation::media_keys::send_media_key` only presses a key; nothing before this published state.
 
-Catalog capability: `now-playing`. Not yet published (0.1.0, unreleased). Rightkit#959.
+Catalog capability: `now-playing`. Rightkit#959.
 
 ```rust
 use rightkit_now_playing::{Artwork, Command, Config, NowPlaying, State, Track};
@@ -39,9 +39,9 @@ Exactly one thing owns the system media session of a process.
 
 - macOS: needs a running `NSApplication` main run loop (winit and Tauri have one); no window is needed.
 - Windows: pass the top-level window `HWND` (SMTC); without it `register` returns `Error::MissingWindowHandle`.
-- Linux: needs a session D-Bus; `dbus_name` follows the D-Bus bus-name rules. souvlaki's Linux backend is MPRIS (with volume), so `mpris-server` is not a second dependency; built with souvlaki's `use_zbus` backend, so no system libdbus is linked.
+- Linux: needs a session D-Bus; `dbus_name` follows the D-Bus bus-name rules. Linux is the one platform still on `souvlaki` (MPRIS with volume, its `use_zbus` backend, so no system libdbus is linked); Windows and macOS call the system directly.
 - Volume is published on Linux only; `set_volume` does nothing elsewhere.
 
-## Not verified here
+## Verification
 
-This crate was written against the souvlaki 0.8.3 docs and has not been compiled or run on a device. Acceptance needs one real run per OS: the OS media UI shows the track and the media keys reach the handler (macOS, Windows, Linux).
+`tests/parity.rs` publishes the same track with this crate and with `souvlaki` 0.9 on Windows and macOS and compares what the system holds. Media keys reaching the handler needs a person at an interactive desktop: that test is ignored by default.

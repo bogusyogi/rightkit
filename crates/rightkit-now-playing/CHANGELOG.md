@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Windows (SMTC) and macOS (Now Playing and remote commands) are our own code; `souvlaki` is now a dependency on Linux only.
+- Fix: on Windows, local artwork is opened by its path; a percent-encoded `file://` URL was handed on as a file name before.
+
 ## 0.1.0 (unpublished)
 
 Issue #959 (now-playing and media-keys owner).
