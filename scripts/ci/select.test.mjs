@@ -38,6 +38,19 @@ test("S33: units are selected from changed paths alone; CI harness gets bounded 
   for (const name of ["selectUnits", "parseLock", "changedLockNames", "reach", "pnpmBuildClosureArgs"]) assert.equal(typeof select[name], "function", name);
 });
 
+test("A workflow-only merge runs both native smoke units and keeps any changed products", () => {
+  for (const file of [".github/workflows/lost-runner.yml", ".github/workflows/crate-loop.yml", ".github/scripts/install-gate-release.sh", "scripts/ci/crate-loop.mjs"]) {
+    const changedPaths = [file, "docs/CI.md"];
+    assert.deepEqual(selectRust({ changedPaths, members }).test, ["rightkit-chat-bridge"], file);
+    assert.deepEqual(selectNpm({ changedPaths, packages }).test, ["packages/config"], file);
+    changedPaths.push("crates/other/src/lib.rs", "packages/other/index.js");
+    assert.deepEqual(selectRust({ changedPaths, members }).test, ["other", "rightkit-chat-bridge"], file);
+    assert.deepEqual(selectNpm({ changedPaths, packages }).test, ["packages/config", "packages/other"], file);
+  }
+  assert.deepEqual(selectRust({ changedPaths: ["docs/CI.md"], members }).test, []);
+  assert.deepEqual(selectNpm({ changedPaths: ["docs/CI.md"], packages }).test, []);
+});
+
 // A pnpm v9 lockfile in its fixed layout: a configDependencies document, then importers, packages and snapshots.
 const pnpmLock = ({ pm = "12.29.0", left = "4.0.0", leftIntegrity = "sha512-a", alias = "6.0.3" } = {}) => `---
 lockfileVersion: '9.0'
