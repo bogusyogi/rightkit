@@ -1083,8 +1083,14 @@ mod tests {
         app.wait().unwrap();
         assert_eq!(code(), "qa_app_ended");
 
-        let late = told("dom", &ServiceError::retryable("timeout", "too late"));
-        assert_eq!((late.code.as_str(), late.retryable), ("timeout", true));
+        let late = told(
+            "dom",
+            &ServiceError::retryable("request_timeout", "too late"),
+        );
+        assert_eq!(
+            (late.code.as_str(), late.retryable),
+            ("request_timeout", true)
+        );
         assert!(late.message.starts_with("dom: "), "{}", late.message);
     }
 
