@@ -5,8 +5,8 @@ use std::path::Path;
 use rightkit_timeline::Timeline;
 use rightkit_video_project::batch::{rel, BatchError, BatchQa};
 
-use crate::render_qa::receipt::receipt_path;
-use crate::render_qa::{qa_gate, verify_receipt, QaExpect, QaReport, QaSpec, QaTools};
+use rightkit_review::render_qa::receipt::receipt_path;
+use rightkit_review::render_qa::{qa_gate, verify_receipt, QaExpect, QaReport, QaSpec, QaTools};
 
 /// `report` as the batch state holds it, with the receipt's project-relative path.
 pub fn batch_qa(dir: &Path, report: &QaReport) -> BatchQa {

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-compose"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -21,9 +21,9 @@ default = []
 # template (`still_finish`). Adds `image` (PNG only) and `rightkit-crypto` (output digests).
 still-finish = ["dep:image", "dep:rightkit-crypto", "dep:rightkit-fs", "dep:rightkit-time"]
 # Native adapter (`native`): the immutable evaluated timeline snapshot, the frame mapper onto the wgpu compositor, frame
-# cache/scheduler/identity, ffmpeg frame decode and streamed PCM audio. Adds the compositor, timeline, video-project,
+# cache/scheduler/identity, ffmpeg frame decode and streamed PCM audio. Adds the compositor, timeline,
 # ffmpeg and fs crates; the pure composition model above stays dependency-light without it.
-native = ["dep:rightkit-compositor", "dep:rightkit-timeline", "dep:rightkit-video-project", "dep:rightkit-ffmpeg", "dep:rightkit-fs"]
+native = ["dep:rightkit-compositor", "dep:rightkit-timeline", "dep:rightkit-ffmpeg", "dep:rightkit-fs"]
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
@@ -33,12 +33,10 @@ serde_json = "1.0.154"
 thiserror = "2"
 rightkit-compositor = { version = "0.2.0", path = "../rightkit-compositor", optional = true }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline", optional = true }
-rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", optional = true }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", default-features = false, features = ["native"], optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"], optional = true }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time", optional = true }
 
-# Citationberg is pulled by rightkit-typeset through rightkit-captions (video-project); see the vendored fix.
 [package.metadata.rightkit]
 continuous = false
 continuous_reason = "pure composition model: one per-frame evaluation function over caller-provided state, no I/O loop; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs)"

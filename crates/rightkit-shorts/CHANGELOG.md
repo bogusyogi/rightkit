@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (unreleased)
+
+- `cmd::batch_evidence` holds the QA evidence of a batch output, moved here from `rightkit-review`, which no longer has its `engine-commands` feature.
+
 ## 0.3.0
 - **Breaking:** `Proposals` gains `windows_truncated`, set when the window cap ends the search; the command output reports it. Not compiled.
 

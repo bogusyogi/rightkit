@@ -11,12 +11,6 @@
 //!
 //! Ported from `video-project`'s `qa.rs`, `qa_probes.rs` and `package.rs`.
 
-#[cfg(feature = "engine-commands")]
-pub mod batch;
-#[cfg(feature = "engine-commands")]
-pub mod clip_gate;
-#[cfg(feature = "engine-commands")]
-pub mod cmd;
 pub mod critic;
 pub mod error;
 pub mod files;
@@ -27,13 +21,16 @@ pub mod receipt;
 pub mod report;
 pub mod retranscribe;
 pub mod run;
+mod spawn;
 pub mod spec;
 
+pub use crate::project_paths::link_leading_out;
 pub use critic::{CriticError, CriticInput, CriticLoop, CriticRunner, Span};
 pub use error::QaError;
 pub use package::{
-    package_render, requalify_package, verify_package, verify_package_report, PackageManifest,
-    PackageOutcome, PackageRequest, PackageVerification, Platform, PlatformRules, SocialMetadata,
+    package_render, package_render_with_timeline, requalify_package, verify_package,
+    verify_package_report, PackageManifest, PackageOutcome, PackageRequest, PackageVerification,
+    Platform, PlatformRules, SocialMetadata,
 };
 pub use probe::QaTools;
 pub use receipt::{qa_gate, verify_receipt, QaOutcome, QaReceipt, VerifiedQa};

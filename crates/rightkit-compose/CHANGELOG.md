@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- `native` no longer depends on `rightkit-video-project`: it starts ffmpeg through `rightkit-ffmpeg` itself, with the same approved-build check, arguments and streams. No API change.
+
 ## 0.2.5
 
 - A clock on a one-tick loop wraps in one step, so a long run no longer hangs. Not compiled.

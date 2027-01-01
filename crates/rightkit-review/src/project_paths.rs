@@ -33,9 +33,9 @@ pub(crate) fn link_below(root: &Path, target: &Path) -> io::Result<Option<PathBu
 }
 
 /// The first link on `path` that sits inside `project` and leads out of it, or nowhere. `path` may
-/// lie anywhere: links outside the project are the caller's own and are not judged.
-#[cfg(any(test, feature = "engine-commands"))]
-pub(crate) fn link_leading_out(project: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
+/// lie anywhere: links outside the project are the caller's own and are not judged. A host checks
+/// a captions file with this before it reads one into a request or a response.
+pub fn link_leading_out(project: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
     let project = std::path::absolute(project)?;
     let mut at = PathBuf::new();
     for part in std::path::absolute(path)?.components() {

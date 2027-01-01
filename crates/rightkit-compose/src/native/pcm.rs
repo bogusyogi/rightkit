@@ -7,9 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::native::spawn::{spawn_ffmpeg, StdioMode, StdioPolicy};
 use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_timeline::{MilliDb, SourceId, Ticks};
-use rightkit_video_project::worker::{spawn_ffmpeg, StdioMode, StdioPolicy};
 use thiserror::Error;
 
 use crate::native::audio::{AudioMixDescriptor, AudioSegment};

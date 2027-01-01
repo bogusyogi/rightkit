@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-privileged-helper"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Elevation broker for root-owned uninstall moves: parks paths for a trusted UI that asks the owner and the privileged helper, with bounded waits and in-memory state."
@@ -15,6 +15,3 @@ path = "src/lib.rs"
 
 [dependencies]
 serde_json = { version = "1" }
-
-[target.'cfg(unix)'.dependencies]
-rightkit-app-manager = { version = "0.4.0", path = "../rightkit-app-manager" }

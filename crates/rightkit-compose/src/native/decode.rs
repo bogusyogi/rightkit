@@ -15,10 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::native::spawn::{spawn_ffmpeg, OwnedChild, StdioMode, StdioPolicy};
 use rightkit_compositor::gpu::{wgpu, GpuContext};
 use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_timeline::{Fps, SourceId, Ticks};
-use rightkit_video_project::worker::{spawn_ffmpeg, OwnedChild, StdioMode, StdioPolicy};
 use thiserror::Error;
 
 use crate::native::executor::texture_from_rgba;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3
+
+- `render-qa` no longer depends on `rightkit-video-project`: it starts ffmpeg and ffprobe through `rightkit-ffmpeg` itself, with the same approved-build check.
+- Changed: `package_render` no longer opens the project file. A render with a render record beside it packages as before. One without is held to the timeline given to the new `package_render_with_timeline`; `package_render` refuses it.
+- The `engine-commands` feature is gone, with `render_qa::cmd`, `clip_gate` and `batch`. They serve CutRight's engine and project file and belong to CutRight; the source is at RightKit commit `320c20fe78`. Cargo keeps a consumer that asks for the feature on 0.6.2.
+- Additive: `render_qa::link_leading_out`, the check those commands made before reading a captions file, is public for the host that now owns them.
+
 ## 0.6.2 (unreleased)
 
 - Additive: `ladder::Ladder` serializes (with the schema tag, checked on the way back) and gains `set_level` and `set_policy`. Not compiled. (RightKit audit, autonomy ladder)

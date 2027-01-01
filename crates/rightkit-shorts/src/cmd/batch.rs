@@ -8,9 +8,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::cmd::batch_evidence::{batch_qa, gate_timeline};
 use rightkit_autoedit::variants::{self, Variant};
 use rightkit_engine_host::env::Env;
-use rightkit_review::render_qa::batch::{batch_qa, gate_timeline};
 use rightkit_review::render_qa::{QaReport, QaTools};
 use rightkit_timeline::{Preset, Timeline};
 use rightkit_video_project::batch::{BatchError, BatchQa, BatchRender};

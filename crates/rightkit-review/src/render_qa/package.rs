@@ -14,8 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rightkit_ffmpeg::FfmpegCommand;
-use rightkit_video_project::worker::{spawn_ffmpeg, wait_with_output, StdioMode, StdioPolicy};
-use rightkit_video_project::{Access, Project};
+use rightkit_timeline::Timeline;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -27,6 +26,7 @@ use crate::render_qa::receipt::{
 };
 use crate::render_qa::report::QaReport;
 use crate::render_qa::run::run_qa;
+use crate::render_qa::spawn::{spawn_ffmpeg, wait_with_output, StdioMode, StdioPolicy};
 use crate::render_qa::spec::{QaExpect, QaSpec};
 use rightkit_fs::digest::blake3_file;
 use rightkit_fs::zip::write_zip;
@@ -333,24 +333,27 @@ fn recorded_duration_ms(render: &Path, render_hash: &str) -> Result<Option<i64>,
 }
 
 /// The length the render must have: its record's, which differs from the main timeline's for a
-/// variant or short. A render without a record is held to the project's main timeline, so
-/// removing the record never lifts the check.
-fn expected_duration_ms(req: &PackageRequest, render_hash: &str) -> Result<i64, QaError> {
+/// variant or short. A render without a record is held to the main `timeline`, and refused when
+/// the caller gave none, so removing the record never lifts the check.
+fn expected_duration_ms(
+    req: &PackageRequest,
+    timeline: Option<&Timeline>,
+    render_hash: &str,
+) -> Result<i64, QaError> {
     if let Some(ms) = recorded_duration_ms(&req.render, render_hash)? {
         return Ok(ms);
     }
-    let refused = |why: String| {
+    let refused = |why: &str| {
         QaError::ReceiptInvalid(format!(
             "{} has no render record and {why}",
             req.render.display()
         ))
     };
-    let project = Project::open(&req.project_dir, Access::Read)
-        .map_err(|e| refused(format!("the project timeline cannot be read: {e}")))?;
-    QaExpect::from_timeline(project.timeline())
+    let timeline = timeline.ok_or_else(|| refused("no timeline was given to hold it to"))?;
+    QaExpect::from_timeline(timeline)
         .duration_ms
         .filter(|ms| *ms > 0)
-        .ok_or_else(|| refused("the project timeline is empty".into()))
+        .ok_or_else(|| refused("the project timeline is empty"))
 }
 
 /// Judges the render again from its own bytes. The report and receipt are files that anyone
@@ -359,11 +362,12 @@ fn expected_duration_ms(req: &PackageRequest, render_hash: &str) -> Result<i64, 
 fn remeasure(
     tools: &QaTools,
     req: &PackageRequest,
+    timeline: Option<&Timeline>,
     render_hash: &str,
     claimed: &QaReport,
 ) -> Result<(), QaError> {
     let expect = QaExpect {
-        duration_ms: Some(expected_duration_ms(req, render_hash)?),
+        duration_ms: Some(expected_duration_ms(req, timeline, render_hash)?),
         captions_srt: req.captions_srt.clone(),
         ..QaExpect::default()
     };
@@ -410,8 +414,28 @@ fn remeasure(
 }
 
 /// Builds the package for one platform. Refuses unless the render's QA verified and passed, and
-/// the render still passes when measured again.
+/// the render still passes when measured again. Its length is held to the record the renderer
+/// left beside it; a render without one is refused here. Use [`package_render_with_timeline`]
+/// for it.
 pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOutcome, QaError> {
+    package(tools, req, None)
+}
+
+/// [`package_render`] that holds a render without a record to the length of `timeline`, the
+/// project's main one.
+pub fn package_render_with_timeline(
+    tools: &QaTools,
+    req: &PackageRequest,
+    timeline: &Timeline,
+) -> Result<PackageOutcome, QaError> {
+    package(tools, req, Some(timeline))
+}
+
+fn package(
+    tools: &QaTools,
+    req: &PackageRequest,
+    timeline: Option<&Timeline>,
+) -> Result<PackageOutcome, QaError> {
     // 1. The gate: receipt for these exact bytes, verified, passing.
     let render_hash = blake3_file(&req.render)
         .map_err(|e| QaError::io(format!("hashing {}", req.render.display()), e))?;
@@ -444,7 +468,7 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
     check_platform(&rules, req.platform, report)?;
     check_metadata(&rules, req.platform, &req.metadata)?;
     // After the cheap refusals: this decodes the whole render.
-    remeasure(tools, req, &render_hash, report)?;
+    remeasure(tools, req, timeline, &render_hash, report)?;
 
     // 4. Build the folder.
     let out_root = req
