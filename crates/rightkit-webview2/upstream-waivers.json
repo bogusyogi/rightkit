@@ -1,0 +1,26 @@
+{
+  "upstream": {
+    "name": "webview2-com",
+    "version": "0.39.1"
+  },
+  "waivers": [
+    {
+      "file": "src/lib.rs",
+      "lints": [
+        "clippy::all",
+        "non_camel_case_types",
+        "non_snake_case"
+      ],
+      "count": 1,
+      "reason": "generated WebView2 bindings, kept byte for byte from upstream; the type keeps the spelling the operating system gives it; the name is fixed by the operating system or by the public API callers use"
+    },
+    {
+      "file": "src/options.rs",
+      "lints": [
+        "clippy::not_unsafe_ptr_arg_deref"
+      ],
+      "count": 9,
+      "reason": "the generated COM trait requires a safe function that writes through a raw pointer"
+    }
+  ]
+}
