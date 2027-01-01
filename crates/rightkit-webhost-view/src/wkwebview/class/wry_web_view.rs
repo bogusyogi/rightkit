@@ -51,7 +51,6 @@ define_class!(
     fn accept_first_mouse(&self, _event: &NSEvent) -> Bool {
       self.ivars().accept_first_mouse
     }
-
   }
   unsafe impl NSObjectProtocol for WryWebView {}
 

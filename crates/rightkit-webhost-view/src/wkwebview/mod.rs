@@ -12,7 +12,6 @@ mod proxy;
 mod synthetic_mouse_events;
 mod util;
 
-
 mod class;
 pub use class::wry_web_view::WryWebView;
 #[cfg(target_os = "macos")]
@@ -53,7 +52,6 @@ use objc2_foundation::{
 use objc2_app_kit::NSWindow;
 // #[cfg(target_os = "ios")]
 // use objc2_ui_kit::UIWindow as NSWindow;
-
 
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
@@ -392,7 +390,6 @@ impl InnerWebView {
         web_page_preferences.setAllowsContentJavaScript(false);
       }
 
-
       if attributes.autoplay {
         // <https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/mediatypesrequiringuseractionforplayback>
         // Available: macOS 10.12+, iOS 10+
@@ -714,7 +711,6 @@ impl InnerWebView {
         }
       }
 
-
       Ok(w)
     }
   }
@@ -980,7 +976,6 @@ impl InnerWebView {
   }
 
   pub fn set_background_color(&self, _background_color: RGBA) -> Result<()> {
-
     #[cfg(target_os = "macos")]
     unsafe {
       let (red, green, blue, alpha) = _background_color;

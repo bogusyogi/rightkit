@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
-
 use std::{
   collections::HashSet,
   path::{Path, PathBuf},
@@ -46,12 +45,10 @@ impl WebContext {
     }
   }
 
-
   /// A reference to the data directory the context was created with.
   pub fn data_directory(&self) -> Option<&Path> {
     self.data_directory.as_deref()
   }
-
 
   /// Check if a custom protocol has been registered on this context.
   pub fn is_custom_protocol_registered(&self, name: &str) -> bool {
