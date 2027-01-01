@@ -46,7 +46,8 @@ export function useHtmlInframeTarget({
     }
     const resolve = () => {
       const doc = safeIframeRef.current?.contentDocument;
-      if (!doc) return null;
+      // Chromium shows the new document for a moment before it has a body; the poll below tries again.
+      if (!doc?.body) return null;
       if (safeDocumentRef.current !== doc) {
         safeDocumentRef.current = doc;
         setSafeDocumentGeneration((generation) => generation + 1);

@@ -410,7 +410,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/document-workspace` | npm | 0.4.10 | 0.4.9 | not yet published |  | document-workspace-ui | The logic of a multi-format document workspace (tabs, sidebar, document router, loaders, savers, commands, settings) and its document viewers and editors; the host brings screens, words and styles. |
 | `@rightkit/docx-editor` | npm | 0.2.6 | 0.2.5 | not yet published |  | docx-editor | DOCX editing pane with a host-owned toolbar, find, print and Markdown export, over a patched @eigenpal/docx-editor React adapter. |
 | `@rightkit/hooks` | npm | 0.1.3 | 0.1.3 | ok | rightkit-hooks | lifecycle-hooks | Neutral lifecycle runtime shared by independently installable agent systems. |
-| `@rightkit/html-editor` | npm | 0.3.11 | 0.3.10 | not yet published |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
+| `@rightkit/html-editor` | npm | 0.3.12 | 0.3.11 | not yet published |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
 | `@rightkit/i18n` | npm | 0.2.3 | 0.2.3 | ok |  | localization | Shared locale catalog and React provider for Right Suite apps. |
 | `@rightkit/issues-tracker` | npm | 0.1.0 | 0.1.0 | ok | right-issues | issues-tracker | Writes issues.html at a repository root from its GitHub issues: grouped by feature, status chips from labels, offline, light and dark. |
 | `@rightkit/legal` | npm | 0.6.7 | 0.6.7 | ok | legal-snapshot, generate-npm-license-appendix, rightkit-legal | legal-assent | Legal manifest, assent receipt, and release-contract primitives for proprietary Right Suite desktop apps. |
