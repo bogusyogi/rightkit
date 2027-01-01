@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- For whoever makes this release: tell Ward's chat its tag. Ward waits for it to take the four unpublished server crates (`rightkit-account-service`, `-vault-sync-server`, `-vault-sync-server-core`, `-vault-sync-worker`, on `rightkit-vault-sync` 0.4.0) for two test suites it reports as NOT RUN until then (Adrian, 1 January 2027: save the tag for the next release). Remove this line when done.
+
 ## 0.25.1 - 2026-12-31
 
 - Changed (`RightKitVaultProvider`): the device's encryption seed moves from the Keychain into the vault, sealed under the root key, at the first pass that says so. `VaultPersistedDeviceState.encSeed` is empty from then on; a host that stores the state needs no change.
