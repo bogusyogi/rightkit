@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7 (unreleased)
+
+- Needs `rightkit-passkeys` 0.3.0.
+
 ## 0.2.6
 
 - `commit::DetailedPlan` names the rows behind `already_present` and `other_password` (`present_rows`, `other_rows`).

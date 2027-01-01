@@ -164,7 +164,7 @@ pub struct WebOrigin {
 
 impl WebOrigin {
     /// Parse and normalise a URL or bare origin. Path, query and fragment are dropped. Anything the module
-    /// documentation lists as refused returns its [`Refusal`]. To bring in an [`crate::Origin`], parse its
+    /// documentation lists as refused returns its [`Refusal`]. To bring in a vault's own origin type, parse its
     /// `to_string()` here so it passes the same checks.
     pub fn parse(input: &str, policy: &MatchPolicy) -> Result<WebOrigin, Refusal> {
         if input.is_empty()

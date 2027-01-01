@@ -18,7 +18,7 @@
 //!
 //! ## Rules this core enforces
 //!
-//! * **Caller and RP ID** go through the credential matcher of `rightkit-password-vault`
+//! * **Caller and RP ID** go through the credential matcher, [`matcher`]
 //!   ([`WebOrigin::parse`], `validate_rp_id`): https only (loopback http only under the policy), the RP ID
 //!   is the origin's host or a dotted suffix of it, never a public suffix, a single label or an IP. A
 //!   native app must be one of the relying party's verified app bindings. This runs before any key is
@@ -55,6 +55,7 @@ mod credential;
 mod error;
 mod exchange;
 mod extensions;
+pub mod matcher;
 pub mod plugin;
 mod webauthn_json;
 
@@ -76,4 +77,4 @@ pub use extensions::{
     MAX_LARGE_BLOB_LEN,
 };
 /// The matcher types the context is built from, re-exported so a consumer links exactly one copy.
-pub use rightkit_password_vault::{AppId, MatchPolicy, PublicSuffixList, Refusal, WebOrigin};
+pub use matcher::{AppId, MatchPolicy, PublicSuffixList, Refusal, WebOrigin};

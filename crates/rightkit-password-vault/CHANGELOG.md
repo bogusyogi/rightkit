@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9 (unreleased)
+
+- The credential matcher is `rightkit-passkeys`'s `matcher` and is re-exported here under the same names.
+
 ## 0.4.8
 
 - `Vault::compare_heads`, and `fields` in each entry of `vault.conflicts`: which fields differ between the versions. A secret field says only whether it changed.

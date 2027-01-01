@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8 (unreleased)
+
+- Needs `rightkit-passkeys` 0.3.0.
+
 ## 0.2.7
 
 - `phone::seeds_kept`: the vault keeps the device's encryption seed in a local record, sealed under the root key and moved with it. A host that still holds the seed gives it once and may then remove it.

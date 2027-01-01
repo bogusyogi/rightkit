@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.6 (unreleased)
+
+- Needs `rightkit-passkeys` 0.3.0.
+
 ## 0.8.5
 
 - A plain update names the login it showed: `popup.offer` answers `{kind: "update", title, offer, id}` and `popup.keep {offer, id}` changes that login only, unchanged since. An extension that sends no `id` is refused with `conflict` where the decision would now change another login, or another revision, than the one offered.
