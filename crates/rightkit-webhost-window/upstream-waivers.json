@@ -1,0 +1,121 @@
+{
+  "upstream": {
+    "name": "tao",
+    "version": "0.38.1"
+  },
+  "waivers": [
+    {
+      "file": "src/event_loop.rs",
+      "lints": [
+        "non_upper_case_globals"
+      ],
+      "count": 1,
+      "reason": "the constant keeps the spelling the operating system gives it"
+    },
+    {
+      "file": "src/platform_impl/macos/app_state.rs",
+      "lints": [
+        "deprecated"
+      ],
+      "count": 1,
+      "reason": "a deprecated macOS call with no like-for-like replacement"
+    },
+    {
+      "file": "src/platform_impl/macos/dock.rs",
+      "lints": [
+        "non_snake_case",
+        "non_upper_case_globals"
+      ],
+      "count": 1,
+      "reason": "the name is fixed by the operating system or by the public API callers use; the constant keeps the spelling the operating system gives it"
+    },
+    {
+      "file": "src/platform_impl/macos/ffi.rs",
+      "lints": [
+        "non_snake_case"
+      ],
+      "count": 2,
+      "reason": "the name is fixed by the operating system or by the public API callers use"
+    },
+    {
+      "file": "src/platform_impl/macos/ffi.rs",
+      "lints": [
+        "non_upper_case_globals"
+      ],
+      "count": 1,
+      "reason": "the constant keeps the spelling the operating system gives it"
+    },
+    {
+      "file": "src/platform_impl/macos/monitor.rs",
+      "lints": [
+        "deprecated"
+      ],
+      "count": 1,
+      "reason": "a deprecated macOS call with no like-for-like replacement"
+    },
+    {
+      "file": "src/platform_impl/macos/util/cursor.rs",
+      "lints": [
+        "deprecated"
+      ],
+      "count": 1,
+      "reason": "a deprecated macOS call with no like-for-like replacement"
+    },
+    {
+      "file": "src/platform_impl/macos/window_delegate.rs",
+      "lints": [
+        "deprecated"
+      ],
+      "count": 2,
+      "reason": "a deprecated macOS call with no like-for-like replacement"
+    },
+    {
+      "file": "src/platform_impl/windows/dark_mode.rs",
+      "lints": [
+        "non_snake_case"
+      ],
+      "count": 1,
+      "reason": "the name is fixed by the operating system or by the public API callers use"
+    },
+    {
+      "file": "src/platform_impl/windows/dpi.rs",
+      "lints": [
+        "non_snake_case"
+      ],
+      "count": 1,
+      "reason": "the name is fixed by the operating system or by the public API callers use"
+    },
+    {
+      "file": "src/platform_impl/windows/drop_handler.rs",
+      "lints": [
+        "non_snake_case"
+      ],
+      "count": 1,
+      "reason": "the name is fixed by the operating system or by the public API callers use"
+    },
+    {
+      "file": "src/platform_impl/windows/event_loop.rs",
+      "lints": [
+        "non_snake_case"
+      ],
+      "count": 1,
+      "reason": "the name is fixed by the operating system or by the public API callers use"
+    },
+    {
+      "file": "src/platform_impl/windows/icon.rs",
+      "lints": [
+        "clippy::arc_with_non_send_sync"
+      ],
+      "count": 1,
+      "reason": "WinIcon is Send but not Sync; either alternative changes what the public Icon promises"
+    },
+    {
+      "file": "src/platform_impl/windows/util.rs",
+      "lints": [
+        "non_snake_case"
+      ],
+      "count": 15,
+      "reason": "the name is fixed by the operating system or by the public API callers use"
+    }
+  ]
+}
