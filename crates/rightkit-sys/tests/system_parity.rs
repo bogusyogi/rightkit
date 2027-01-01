@@ -219,6 +219,12 @@ fn cpu_use_and_disk_counters_of_a_busy_process_match() {
     refresh();
     std::thread::sleep(Duration::from_secs(2));
     refresh();
+    // sysinfo on Windows fills its second reading with the average since boot; the third is the first
+    // that covers only the time between two readings.
+    if cfg!(windows) {
+        std::thread::sleep(Duration::from_secs(2));
+        refresh();
+    }
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     busy.join().unwrap();
     let a = theirs.process(a_pid).unwrap();

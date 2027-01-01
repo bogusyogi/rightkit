@@ -95,6 +95,8 @@ pub enum Artwork {
 }
 
 impl Artwork {
+    /// Windows opens a file by its path instead.
+    #[cfg(not(windows))]
     fn url(&self) -> String {
         match self {
             Artwork::Url(url) => url.clone(),

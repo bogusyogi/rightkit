@@ -73,5 +73,6 @@ Each file changes its `use sysinfo::...` (or `sysinfo::` paths) to `rightkit_sys
 - Windows: `exe` is None where sysinfo gave an empty path, and paths longer than 260 characters are whole.
 - Windows: `environ` is read by 64-bit builds only.
 - `current_pid` cannot fail.
+- Windows: `cpu_usage` covers the time between readings from the second one; sysinfo's second is an average since boot.
 - Linux: `cpu_usage` is given from the second reading even when the first found no CPU time used; sysinfo leaves 0 there.
 - `global_cpu_usage` on Windows comes from `GetSystemTimes`, not a performance counter.

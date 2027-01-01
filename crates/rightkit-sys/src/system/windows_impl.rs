@@ -338,7 +338,11 @@ fn update(process: &mut Process, handle: &Handle, kind: ProcessRefreshKind, full
     {
         process.user_id = Some(user);
     }
-    // Arguments, environment and path need the right to read the process.
+    // The path needs no right to read the process: protected processes give it too.
+    if kind.exe.needs(process.exe.is_none()) {
+        process.exe = exe_of(handle);
+    }
+    // Arguments and environment do.
     if !full {
         return;
     }
@@ -347,9 +351,6 @@ fn update(process: &mut Process, handle: &Handle, kind: ProcessRefreshKind, full
     }
     if kind.environ.needs(process.environ.is_empty()) {
         process.environ = environment(handle).unwrap_or_default();
-    }
-    if kind.exe.needs(process.exe.is_none()) {
-        process.exe = exe_of(handle);
     }
 }
 
