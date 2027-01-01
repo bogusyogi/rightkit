@@ -62,6 +62,8 @@ struct JsonRequest {
     timeout_min: Option<u64>,
     media: Option<rightkit_ingest_protocol::MediaSpec>,
     limit: Option<u32>,
+    /// One platform's sign-in for this request. Read from standard input only.
+    auth: Option<AuthStateSnapshot>,
 }
 
 /// Return true for headless invocations. Zero arguments must continue into
@@ -778,6 +780,7 @@ fn run_media_cli_with_options(
     dry_run: bool,
     machine: bool,
     aggregate: bool,
+    auth: AuthStateSnapshot,
 ) -> i32 {
     let mut args = match parse_args(args) {
         Ok(a) => a,
@@ -853,7 +856,7 @@ fn run_media_cli_with_options(
         rightkit_ingest_protocol::pin_app_data_root(Path::new(&paths.app_data_dir));
     }
     if args.images {
-        let lister = crate::browser_lister(&AuthStateSnapshot::default());
+        let lister = crate::browser_lister(&auth);
         match expand_profile_inputs(&args.inputs, args.limit, &lister, entitlements.source_auth) {
             Ok(inputs) => args.inputs = inputs,
             Err((code, message)) => {
@@ -880,7 +883,7 @@ fn run_media_cli_with_options(
     let eng = match Engine::new_with_state(
         settings,
         paths,
-        AuthStateSnapshot::default(),
+        auth,
         entitlements.clone(),
         state_path.clone(),
         false,
@@ -1317,8 +1320,40 @@ fn wire_name(choice: impl serde::Serialize) -> Result<String, String> {
     }
 }
 
-fn run_request(payload: &str, global_dry_run: bool) -> i32 {
-    let request = match serde_json::from_str::<JsonRequest>(payload) {
+/// The sign-in of a request, checked. A payload given as an argument shows in the process list, so a
+/// sign-in there is refused.
+fn request_sign_in(
+    auth: Option<AuthStateSnapshot>,
+    from_stdin: bool,
+) -> Result<AuthStateSnapshot, String> {
+    let Some(mut auth) = auth else {
+        return Ok(AuthStateSnapshot::default());
+    };
+    if !from_stdin {
+        return Err("auth is read from standard input only: use --request -".into());
+    }
+    if auth.platform.as_deref().is_none_or(str::is_empty) {
+        return Err("auth needs a platform".into());
+    }
+    if auth.profile_dir.is_none() && auth.exported_cookies_path.is_none() {
+        return Err("auth needs profile_dir or exported_cookies_path".into());
+    }
+    let present = |path: &Option<String>, name: &str, found: fn(&Path) -> bool| match path {
+        None => Ok(false),
+        Some(path) if Path::new(path).is_absolute() && found(Path::new(path)) => Ok(true),
+        Some(_) => Err(format!("auth {name} must be an absolute path that exists")),
+    };
+    auth.profile_present = present(&auth.profile_dir, "profile_dir", Path::is_dir)?;
+    auth.exported_cookies_present = present(
+        &auth.exported_cookies_path,
+        "exported_cookies_path",
+        Path::is_file,
+    )?;
+    Ok(auth)
+}
+
+fn run_request(payload: &str, global_dry_run: bool, from_stdin: bool) -> i32 {
+    let mut request = match serde_json::from_str::<JsonRequest>(payload) {
         Ok(request) => request,
         Err(err) => {
             print_error(true, "invalid_request", err.to_string());
@@ -1338,15 +1373,24 @@ fn run_request(payload: &str, global_dry_run: bool) -> i32 {
             };
             run_doctor_cli(dry_run, workspace.as_deref())
         }
-        Some(name @ ("transcribe" | "extract")) => match request_args(request) {
-            Ok((args, request_dry_run)) => {
-                run_media_cli_with_options(name, &args, dry_run || request_dry_run, true, true)
+        Some(name @ ("transcribe" | "extract")) => {
+            match request_sign_in(request.auth.take(), from_stdin)
+                .and_then(|auth| request_args(request).map(|(args, dry)| (auth, args, dry)))
+            {
+                Ok((auth, args, request_dry_run)) => run_media_cli_with_options(
+                    name,
+                    &args,
+                    dry_run || request_dry_run,
+                    true,
+                    true,
+                    auth,
+                ),
+                Err(message) => {
+                    print_error(true, "invalid_request", message);
+                    2
+                }
             }
-            Err(message) => {
-                print_error(true, "invalid_request", message);
-                2
-            }
-        },
+        }
         Some(command) => {
             print_error(true, "unknown_command", command.to_string());
             2
@@ -1389,7 +1433,7 @@ pub(super) fn run_cli(args: &[String]) -> i32 {
         } else {
             source.clone()
         };
-        return run_request(&payload, global_dry_run);
+        return run_request(&payload, global_dry_run, source == "-");
     }
 
     let mut filtered: Vec<String> = args
@@ -1426,6 +1470,7 @@ pub(super) fn run_cli(args: &[String]) -> i32 {
             global_dry_run,
             filtered.iter().any(|arg| arg == "--json"),
             false,
+            AuthStateSnapshot::default(),
         ),
         other => {
             print_error(true, "unknown_command", other);

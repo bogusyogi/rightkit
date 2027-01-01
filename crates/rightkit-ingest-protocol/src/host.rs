@@ -37,7 +37,8 @@ pub struct LicenceNames {
     pub credential_service: &'static str,
     /// The account that holds the device id in that service.
     pub device_account: &'static str,
-    /// The argument with which the engine asks the app's own executable for its entitlements.
+    /// The argument with which the engine asks the app's own executable for its entitlements. Empty:
+    /// the app has no paid features, so nobody is asked and everything is open.
     pub entitlements_arg: &'static str,
 }
 

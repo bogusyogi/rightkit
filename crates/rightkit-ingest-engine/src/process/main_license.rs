@@ -7,9 +7,17 @@ use rightkit_ingest_protocol::{entitlements_snapshot_for_tier, EntitlementsSnaps
 use std::time::Duration;
 
 pub(super) fn load_verified_entitlements() -> EntitlementsSnapshot {
-    let tier = ask_desktop_app().map_or(LicenseTier::Free, |snapshot| snapshot.tier);
+    let tier = tier_for(host().licence.entitlements_arg, ask_desktop_app);
     // Rebuild canonical capabilities from the freshly verified tier.
     entitlements_snapshot_for_tier(tier)
+}
+
+/// A host that names no question has no paid features: nobody is asked and everything is open.
+fn tier_for(question: &str, ask: impl FnOnce() -> Option<EntitlementsSnapshot>) -> LicenseTier {
+    if question.is_empty() {
+        return LicenseTier::Pro;
+    }
+    ask().map_or(LicenseTier::Free, |snapshot| snapshot.tier)
 }
 
 fn ask_desktop_app() -> Option<EntitlementsSnapshot> {

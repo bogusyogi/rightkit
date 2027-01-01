@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- A JSON request can carry one platform's sign-in: `auth`, an `AuthStateSnapshot`, on standard input (`--request -`). One-shot runs always dropped it, so X, TikTok and private posts failed. The paths must be absolute and exist; a sign-in inside a command-line payload is refused.
+- A host with an empty `licence.entitlements_arg` has no paid features: a headless run asks no desktop app and everything is open.
+
 ## 0.1.2
 
 - Fixed: a picture or slide with a transparent background and dark text was reported as having no text.

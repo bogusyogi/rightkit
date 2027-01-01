@@ -292,6 +292,46 @@ fn json_request_images_action_becomes_the_flag() {
     assert_eq!(args[at + 1], "5");
 }
 
+fn sign_in(profile_dir: Option<String>, cookies: Option<String>) -> Option<AuthStateSnapshot> {
+    Some(AuthStateSnapshot {
+        platform: Some("x".into()),
+        profile_dir,
+        exported_cookies_path: cookies,
+        ..Default::default()
+    })
+}
+
+#[test]
+fn a_request_on_standard_input_can_carry_a_sign_in() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let request: JsonRequest = serde_json::from_value(serde_json::json!({
+        "command": "transcribe",
+        "input": "https://x.com/a/status/1",
+        "auth": { "platform": "x", "profile_dir": folder },
+    }))
+    .unwrap();
+    let auth = request_sign_in(request.auth, true).unwrap();
+    assert_eq!(auth.platform.as_deref(), Some("x"));
+    assert_eq!(auth.profile_dir.as_deref(), Some(folder.as_str()));
+    assert!(auth.profile_present && !auth.exported_cookies_present);
+}
+
+#[test]
+fn a_sign_in_is_refused_in_an_argument_and_with_a_path_that_is_not_there() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    assert!(request_sign_in(sign_in(Some(folder.clone()), None), false).is_err());
+    assert!(request_sign_in(sign_in(Some("profile".into()), None), true).is_err());
+    assert!(request_sign_in(sign_in(Some(absolute("no-such-profile")), None), true).is_err());
+    assert!(request_sign_in(sign_in(None, Some(folder)), true).is_err());
+    assert!(request_sign_in(sign_in(None, None), true).is_err());
+}
+
+#[test]
+fn a_request_without_a_sign_in_runs_signed_out() {
+    let auth = request_sign_in(None, false).unwrap();
+    assert!(auth.platform.is_none() && auth.profile_dir.is_none());
+}
+
 #[test]
 fn engine_duplicate_rejection_is_recognised_so_it_is_not_a_failure() {
     install_host();
