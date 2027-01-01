@@ -7,6 +7,10 @@ use crate::{pwstr::string_from_pcwstr, Microsoft::Web::WebView2::Win32::*};
 
 /// Replaces upstream's `#[completed_callback]` attribute (`webview2-com-macros` 0.8.1). The names the
 /// proc macro derived from the struct name are passed in, because `macro_rules!` cannot join identifiers.
+///
+/// Each handler's `#[implement]` struct is written beside its call, not inside these macros:
+/// `windows-implement` spells a `'found` label and its `break`s with different spans, which label
+/// hygiene rejects when the attribute comes from a `macro_rules!` body.
 macro_rules! completed_callback {
     (
         $name:ident, $name_impl:ident, $closure:ident, $interface:ident, $interface_impl:ident,
@@ -14,7 +18,7 @@ macro_rules! completed_callback {
     ) => {
         type $closure = CompletedClosure<$arg_1, $arg_2>;
 
-        completed_callback!(@common $name, $closure, $interface, $interface_impl, (arg_1, arg_2));
+        completed_callback!(@common $name, $closure, $interface, (arg_1, arg_2));
 
         impl $interface_impl for $name_impl {
             fn Invoke<'a>(
@@ -39,7 +43,7 @@ macro_rules! completed_callback {
         type $closure =
             Box<dyn FnOnce(<$arg_1 as ClosureArg>::Output) -> ::windows::core::Result<()>>;
 
-        completed_callback!(@common $name, $closure, $interface, $interface_impl, (arg_1));
+        completed_callback!(@common $name, $closure, $interface, (arg_1));
 
         impl $interface_impl for $name_impl {
             fn Invoke<'a>(
@@ -53,11 +57,7 @@ macro_rules! completed_callback {
             }
         }
     };
-    (@common $name:ident, $closure:ident, $interface:ident, $interface_impl:ident, ($($arg:ident),+)) => {
-        #[doc = concat!("Implementation of [`", stringify!($interface_impl), "`].")]
-        #[implement($interface)]
-        pub struct $name(::std::cell::UnsafeCell<Option<$closure>>);
-
+    (@common $name:ident, $closure:ident, $interface:ident, ($($arg:ident),+)) => {
         impl $name {
             pub fn create(closure: $closure) -> $interface {
                 Self(Some(closure).into()).into()
@@ -90,10 +90,6 @@ macro_rules! event_callback {
         $arg_1:ty, $arg_2:ty
     ) => {
         type $closure = EventClosure<$arg_1, $arg_2>;
-
-        #[doc = concat!("Implementation of [`", stringify!($interface_impl), "`].")]
-        #[implement($interface)]
-        pub struct $name(::std::cell::UnsafeCell<$closure>);
 
         impl $name {
             pub fn create(closure: $closure) -> $interface {
@@ -194,6 +190,11 @@ pub type EventClosure<Arg1, Arg2> = Box<
     ) -> windows::core::Result<()>,
 >;
 
+/// Implementation of [`ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler_Impl`].
+#[implement(ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler)]
+pub struct IsDefaultDownloadDialogOpenChangedEventHandler(
+    ::std::cell::UnsafeCell<IsDefaultDownloadDialogOpenChangedEventHandlerClosure>,
+);
 event_callback!(
     IsDefaultDownloadDialogOpenChangedEventHandler,
     IsDefaultDownloadDialogOpenChangedEventHandler_Impl,
@@ -204,6 +205,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2IsDocumentPlayingAudioChangedEventHandler_Impl`].
+#[implement(ICoreWebView2IsDocumentPlayingAudioChangedEventHandler)]
+pub struct IsDocumentPlayingAudioChangedEventHandler(
+    ::std::cell::UnsafeCell<IsDocumentPlayingAudioChangedEventHandlerClosure>,
+);
 event_callback!(
     IsDocumentPlayingAudioChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler_Impl,
@@ -214,6 +220,9 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2IsMutedChangedEventHandler_Impl`].
+#[implement(ICoreWebView2IsMutedChangedEventHandler)]
+pub struct IsMutedChangedEventHandler(::std::cell::UnsafeCell<IsMutedChangedEventHandlerClosure>);
 event_callback!(
     IsMutedChangedEventHandler,
     IsMutedChangedEventHandler_Impl,
@@ -224,6 +233,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler_Impl`].
+#[implement(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler)]
+pub struct CreateCoreWebView2EnvironmentCompletedHandler(
+    ::std::cell::UnsafeCell<Option<CreateCoreWebView2EnvironmentCompletedHandlerClosure>>,
+);
 completed_callback!(
     CreateCoreWebView2EnvironmentCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler_Impl,
@@ -234,6 +248,11 @@ completed_callback!(
     Option<ICoreWebView2Environment>
 );
 
+/// Implementation of [`ICoreWebView2CreateCoreWebView2ControllerCompletedHandler_Impl`].
+#[implement(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler)]
+pub struct CreateCoreWebView2ControllerCompletedHandler(
+    ::std::cell::UnsafeCell<Option<CreateCoreWebView2ControllerCompletedHandlerClosure>>,
+);
 completed_callback!(
     CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2ControllerCompletedHandler_Impl,
@@ -244,6 +263,11 @@ completed_callback!(
     Option<ICoreWebView2Controller>
 );
 
+/// Implementation of [`ICoreWebView2NewBrowserVersionAvailableEventHandler_Impl`].
+#[implement(ICoreWebView2NewBrowserVersionAvailableEventHandler)]
+pub struct NewBrowserVersionAvailableEventHandler(
+    ::std::cell::UnsafeCell<NewBrowserVersionAvailableEventHandlerClosure>,
+);
 event_callback!(
     NewBrowserVersionAvailableEventHandler,
     NewBrowserVersionAvailableEventHandler_Impl,
@@ -254,6 +278,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler_Impl`].
+#[implement(ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler)]
+pub struct CreateCoreWebView2CompositionControllerCompletedHandler(
+    ::std::cell::UnsafeCell<Option<CreateCoreWebView2CompositionControllerCompletedHandlerClosure>>,
+);
 completed_callback!(
     CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2CompositionControllerCompletedHandler_Impl,
@@ -264,6 +293,9 @@ completed_callback!(
     Option<ICoreWebView2CompositionController>
 );
 
+/// Implementation of [`ICoreWebView2CursorChangedEventHandler_Impl`].
+#[implement(ICoreWebView2CursorChangedEventHandler)]
+pub struct CursorChangedEventHandler(::std::cell::UnsafeCell<CursorChangedEventHandlerClosure>);
 event_callback!(
     CursorChangedEventHandler,
     CursorChangedEventHandler_Impl,
@@ -274,6 +306,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2ZoomFactorChangedEventHandler_Impl`].
+#[implement(ICoreWebView2ZoomFactorChangedEventHandler)]
+pub struct ZoomFactorChangedEventHandler(
+    ::std::cell::UnsafeCell<ZoomFactorChangedEventHandlerClosure>,
+);
 event_callback!(
     ZoomFactorChangedEventHandler,
     ZoomFactorChangedEventHandler_Impl,
@@ -284,6 +321,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2MoveFocusRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2MoveFocusRequestedEventHandler)]
+pub struct MoveFocusRequestedEventHandler(
+    ::std::cell::UnsafeCell<MoveFocusRequestedEventHandlerClosure>,
+);
 event_callback!(
     MoveFocusRequestedEventHandler,
     MoveFocusRequestedEventHandler_Impl,
@@ -294,6 +336,9 @@ event_callback!(
     Option<ICoreWebView2MoveFocusRequestedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FocusChangedEventHandler_Impl`].
+#[implement(ICoreWebView2FocusChangedEventHandler)]
+pub struct FocusChangedEventHandler(::std::cell::UnsafeCell<FocusChangedEventHandlerClosure>);
 event_callback!(
     FocusChangedEventHandler,
     FocusChangedEventHandler_Impl,
@@ -304,6 +349,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2AcceleratorKeyPressedEventHandler_Impl`].
+#[implement(ICoreWebView2AcceleratorKeyPressedEventHandler)]
+pub struct AcceleratorKeyPressedEventHandler(
+    ::std::cell::UnsafeCell<AcceleratorKeyPressedEventHandlerClosure>,
+);
 event_callback!(
     AcceleratorKeyPressedEventHandler,
     AcceleratorKeyPressedEventHandler_Impl,
@@ -314,6 +364,11 @@ event_callback!(
     Option<ICoreWebView2AcceleratorKeyPressedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2ProcessInfosChangedEventHandler_Impl`].
+#[implement(ICoreWebView2ProcessInfosChangedEventHandler)]
+pub struct ProcessInfosChangedEventHandler(
+    ::std::cell::UnsafeCell<ProcessInfosChangedEventHandlerClosure>,
+);
 event_callback!(
     ProcessInfosChangedEventHandler,
     ProcessInfosChangedEventHandler_Impl,
@@ -324,6 +379,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2RasterizationScaleChangedEventHandler_Impl`].
+#[implement(ICoreWebView2RasterizationScaleChangedEventHandler)]
+pub struct RasterizationScaleChangedEventHandler(
+    ::std::cell::UnsafeCell<RasterizationScaleChangedEventHandlerClosure>,
+);
 event_callback!(
     RasterizationScaleChangedEventHandler,
     RasterizationScaleChangedEventHandler_Impl,
@@ -334,6 +394,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2NavigationStartingEventHandler_Impl`].
+#[implement(ICoreWebView2NavigationStartingEventHandler)]
+pub struct NavigationStartingEventHandler(
+    ::std::cell::UnsafeCell<NavigationStartingEventHandlerClosure>,
+);
 event_callback!(
     NavigationStartingEventHandler,
     NavigationStartingEventHandler_Impl,
@@ -344,6 +409,9 @@ event_callback!(
     Option<ICoreWebView2NavigationStartingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2ContentLoadingEventHandler_Impl`].
+#[implement(ICoreWebView2ContentLoadingEventHandler)]
+pub struct ContentLoadingEventHandler(::std::cell::UnsafeCell<ContentLoadingEventHandlerClosure>);
 event_callback!(
     ContentLoadingEventHandler,
     ContentLoadingEventHandler_Impl,
@@ -354,6 +422,9 @@ event_callback!(
     Option<ICoreWebView2ContentLoadingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2SourceChangedEventHandler_Impl`].
+#[implement(ICoreWebView2SourceChangedEventHandler)]
+pub struct SourceChangedEventHandler(::std::cell::UnsafeCell<SourceChangedEventHandlerClosure>);
 event_callback!(
     SourceChangedEventHandler,
     SourceChangedEventHandler_Impl,
@@ -364,6 +435,11 @@ event_callback!(
     Option<ICoreWebView2SourceChangedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2DOMContentLoadedEventHandler_Impl`].
+#[implement(ICoreWebView2DOMContentLoadedEventHandler)]
+pub struct DOMContentLoadedEventHandler(
+    ::std::cell::UnsafeCell<DOMContentLoadedEventHandlerClosure>,
+);
 event_callback!(
     DOMContentLoadedEventHandler,
     DOMContentLoadedEventHandler_Impl,
@@ -374,6 +450,9 @@ event_callback!(
     Option<ICoreWebView2DOMContentLoadedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2HistoryChangedEventHandler_Impl`].
+#[implement(ICoreWebView2HistoryChangedEventHandler)]
+pub struct HistoryChangedEventHandler(::std::cell::UnsafeCell<HistoryChangedEventHandlerClosure>);
 event_callback!(
     HistoryChangedEventHandler,
     HistoryChangedEventHandler_Impl,
@@ -384,6 +463,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2NavigationCompletedEventHandler_Impl`].
+#[implement(ICoreWebView2NavigationCompletedEventHandler)]
+pub struct NavigationCompletedEventHandler(
+    ::std::cell::UnsafeCell<NavigationCompletedEventHandlerClosure>,
+);
 event_callback!(
     NavigationCompletedEventHandler,
     NavigationCompletedEventHandler_Impl,
@@ -394,6 +478,11 @@ event_callback!(
     Option<ICoreWebView2NavigationCompletedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2ScriptDialogOpeningEventHandler_Impl`].
+#[implement(ICoreWebView2ScriptDialogOpeningEventHandler)]
+pub struct ScriptDialogOpeningEventHandler(
+    ::std::cell::UnsafeCell<ScriptDialogOpeningEventHandlerClosure>,
+);
 event_callback!(
     ScriptDialogOpeningEventHandler,
     ScriptDialogOpeningEventHandler_Impl,
@@ -404,6 +493,11 @@ event_callback!(
     Option<ICoreWebView2ScriptDialogOpeningEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2PermissionRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2PermissionRequestedEventHandler)]
+pub struct PermissionRequestedEventHandler(
+    ::std::cell::UnsafeCell<PermissionRequestedEventHandlerClosure>,
+);
 event_callback!(
     PermissionRequestedEventHandler,
     PermissionRequestedEventHandler_Impl,
@@ -414,6 +508,11 @@ event_callback!(
     Option<ICoreWebView2PermissionRequestedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2GetNonDefaultPermissionSettingsCompletedHandler_Impl`].
+#[implement(ICoreWebView2GetNonDefaultPermissionSettingsCompletedHandler)]
+pub struct GetNonDefaultPermissionSettingsCompletedHandler(
+    ::std::cell::UnsafeCell<Option<GetNonDefaultPermissionSettingsCompletedHandlerClosure>>,
+);
 completed_callback!(
     GetNonDefaultPermissionSettingsCompletedHandler,
     GetNonDefaultPermissionSettingsCompletedHandler_Impl,
@@ -424,6 +523,11 @@ completed_callback!(
     Option<ICoreWebView2PermissionSettingCollectionView>
 );
 
+/// Implementation of [`ICoreWebView2SetPermissionStateCompletedHandler_Impl`].
+#[implement(ICoreWebView2SetPermissionStateCompletedHandler)]
+pub struct SetPermissionStateCompletedHandler(
+    ::std::cell::UnsafeCell<Option<SetPermissionStateCompletedHandlerClosure>>,
+);
 completed_callback!(
     SetPermissionStateCompletedHandler,
     SetPermissionStateCompletedHandler_Impl,
@@ -433,6 +537,9 @@ completed_callback!(
     HRESULT
 );
 
+/// Implementation of [`ICoreWebView2ProcessFailedEventHandler_Impl`].
+#[implement(ICoreWebView2ProcessFailedEventHandler)]
+pub struct ProcessFailedEventHandler(::std::cell::UnsafeCell<ProcessFailedEventHandlerClosure>);
 event_callback!(
     ProcessFailedEventHandler,
     ProcessFailedEventHandler_Impl,
@@ -455,6 +562,9 @@ impl InvokeArg<'_> for COREWEBVIEW2_PRINT_STATUS {
     }
 }
 
+/// Implementation of [`ICoreWebView2PrintCompletedHandler_Impl`].
+#[implement(ICoreWebView2PrintCompletedHandler)]
+pub struct PrintCompletedHandler(::std::cell::UnsafeCell<Option<PrintCompletedHandlerClosure>>);
 completed_callback!(
     PrintCompletedHandler,
     PrintCompletedHandler_Impl,
@@ -465,6 +575,11 @@ completed_callback!(
     COREWEBVIEW2_PRINT_STATUS
 );
 
+/// Implementation of [`ICoreWebView2PrintToPdfCompletedHandler_Impl`].
+#[implement(ICoreWebView2PrintToPdfCompletedHandler)]
+pub struct PrintToPdfCompletedHandler(
+    ::std::cell::UnsafeCell<Option<PrintToPdfCompletedHandlerClosure>>,
+);
 completed_callback!(
     PrintToPdfCompletedHandler,
     PrintToPdfCompletedHandler_Impl,
@@ -475,6 +590,11 @@ completed_callback!(
     BOOL
 );
 
+/// Implementation of [`ICoreWebView2PrintToPdfStreamCompletedHandler_Impl`].
+#[implement(ICoreWebView2PrintToPdfStreamCompletedHandler)]
+pub struct PrintToPdfStreamCompletedHandler(
+    ::std::cell::UnsafeCell<Option<PrintToPdfStreamCompletedHandlerClosure>>,
+);
 completed_callback!(
     PrintToPdfStreamCompletedHandler,
     PrintToPdfStreamCompletedHandler_Impl,
@@ -485,6 +605,11 @@ completed_callback!(
     Option<IStream>
 );
 
+/// Implementation of [`ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler_Impl`].
+#[implement(ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler)]
+pub struct AddScriptToExecuteOnDocumentCreatedCompletedHandler(
+    ::std::cell::UnsafeCell<Option<AddScriptToExecuteOnDocumentCreatedCompletedHandlerClosure>>,
+);
 completed_callback!(
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     AddScriptToExecuteOnDocumentCreatedCompletedHandler_Impl,
@@ -495,6 +620,11 @@ completed_callback!(
     PCWSTR
 );
 
+/// Implementation of [`ICoreWebView2ExecuteScriptCompletedHandler_Impl`].
+#[implement(ICoreWebView2ExecuteScriptCompletedHandler)]
+pub struct ExecuteScriptCompletedHandler(
+    ::std::cell::UnsafeCell<Option<ExecuteScriptCompletedHandlerClosure>>,
+);
 completed_callback!(
     ExecuteScriptCompletedHandler,
     ExecuteScriptCompletedHandler_Impl,
@@ -505,6 +635,11 @@ completed_callback!(
     PCWSTR
 );
 
+/// Implementation of [`ICoreWebView2CapturePreviewCompletedHandler_Impl`].
+#[implement(ICoreWebView2CapturePreviewCompletedHandler)]
+pub struct CapturePreviewCompletedHandler(
+    ::std::cell::UnsafeCell<Option<CapturePreviewCompletedHandlerClosure>>,
+);
 completed_callback!(
     CapturePreviewCompletedHandler,
     CapturePreviewCompletedHandler_Impl,
@@ -514,6 +649,11 @@ completed_callback!(
     HRESULT
 );
 
+/// Implementation of [`ICoreWebView2WebMessageReceivedEventHandler_Impl`].
+#[implement(ICoreWebView2WebMessageReceivedEventHandler)]
+pub struct WebMessageReceivedEventHandler(
+    ::std::cell::UnsafeCell<WebMessageReceivedEventHandlerClosure>,
+);
 event_callback!(
     WebMessageReceivedEventHandler,
     WebMessageReceivedEventHandler_Impl,
@@ -524,6 +664,11 @@ event_callback!(
     Option<ICoreWebView2WebMessageReceivedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl`].
+#[implement(ICoreWebView2CallDevToolsProtocolMethodCompletedHandler)]
+pub struct CallDevToolsProtocolMethodCompletedHandler(
+    ::std::cell::UnsafeCell<Option<CallDevToolsProtocolMethodCompletedHandlerClosure>>,
+);
 completed_callback!(
     CallDevToolsProtocolMethodCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler_Impl,
@@ -534,6 +679,11 @@ completed_callback!(
     PCWSTR
 );
 
+/// Implementation of [`ICoreWebView2NewWindowRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2NewWindowRequestedEventHandler)]
+pub struct NewWindowRequestedEventHandler(
+    ::std::cell::UnsafeCell<NewWindowRequestedEventHandlerClosure>,
+);
 event_callback!(
     NewWindowRequestedEventHandler,
     NewWindowRequestedEventHandler_Impl,
@@ -544,6 +694,11 @@ event_callback!(
     Option<ICoreWebView2NewWindowRequestedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2DocumentTitleChangedEventHandler_Impl`].
+#[implement(ICoreWebView2DocumentTitleChangedEventHandler)]
+pub struct DocumentTitleChangedEventHandler(
+    ::std::cell::UnsafeCell<DocumentTitleChangedEventHandlerClosure>,
+);
 event_callback!(
     DocumentTitleChangedEventHandler,
     DocumentTitleChangedEventHandler_Impl,
@@ -554,6 +709,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2ContainsFullScreenElementChangedEventHandler_Impl`].
+#[implement(ICoreWebView2ContainsFullScreenElementChangedEventHandler)]
+pub struct ContainsFullScreenElementChangedEventHandler(
+    ::std::cell::UnsafeCell<ContainsFullScreenElementChangedEventHandlerClosure>,
+);
 event_callback!(
     ContainsFullScreenElementChangedEventHandler,
     ContainsFullScreenElementChangedEventHandler_Impl,
@@ -564,6 +724,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2WebResourceRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2WebResourceRequestedEventHandler)]
+pub struct WebResourceRequestedEventHandler(
+    ::std::cell::UnsafeCell<WebResourceRequestedEventHandlerClosure>,
+);
 event_callback!(
     WebResourceRequestedEventHandler,
     WebResourceRequestedEventHandler_Impl,
@@ -574,6 +739,11 @@ event_callback!(
     Option<ICoreWebView2WebResourceRequestedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2WebResourceResponseReceivedEventHandler_Impl`].
+#[implement(ICoreWebView2WebResourceResponseReceivedEventHandler)]
+pub struct WebResourceResponseReceivedEventHandler(
+    ::std::cell::UnsafeCell<WebResourceResponseReceivedEventHandlerClosure>,
+);
 event_callback!(
     WebResourceResponseReceivedEventHandler,
     WebResourceResponseReceivedEventHandler_Impl,
@@ -584,6 +754,11 @@ event_callback!(
     Option<ICoreWebView2WebResourceResponseReceivedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2WebResourceResponseViewGetContentCompletedHandler_Impl`].
+#[implement(ICoreWebView2WebResourceResponseViewGetContentCompletedHandler)]
+pub struct WebResourceResponseViewGetContentCompletedHandler(
+    ::std::cell::UnsafeCell<Option<WebResourceResponseViewGetContentCompletedHandlerClosure>>,
+);
 completed_callback!(
     WebResourceResponseViewGetContentCompletedHandler,
     WebResourceResponseViewGetContentCompletedHandler_Impl,
@@ -594,6 +769,11 @@ completed_callback!(
     Option<IStream>
 );
 
+/// Implementation of [`ICoreWebView2WindowCloseRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2WindowCloseRequestedEventHandler)]
+pub struct WindowCloseRequestedEventHandler(
+    ::std::cell::UnsafeCell<WindowCloseRequestedEventHandlerClosure>,
+);
 event_callback!(
     WindowCloseRequestedEventHandler,
     WindowCloseRequestedEventHandler_Impl,
@@ -604,6 +784,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2DownloadStartingEventHandler_Impl`].
+#[implement(ICoreWebView2DownloadStartingEventHandler)]
+pub struct DownloadStartingEventHandler(
+    ::std::cell::UnsafeCell<DownloadStartingEventHandlerClosure>,
+);
 event_callback!(
     DownloadStartingEventHandler,
     DownloadStartingEventHandler_Impl,
@@ -614,6 +799,11 @@ event_callback!(
     Option<ICoreWebView2DownloadStartingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2BytesReceivedChangedEventHandler_Impl`].
+#[implement(ICoreWebView2BytesReceivedChangedEventHandler)]
+pub struct BytesReceivedChangedEventHandler(
+    ::std::cell::UnsafeCell<BytesReceivedChangedEventHandlerClosure>,
+);
 event_callback!(
     BytesReceivedChangedEventHandler,
     BytesReceivedChangedEventHandler_Impl,
@@ -624,6 +814,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2BrowserProcessExitedEventHandler_Impl`].
+#[implement(ICoreWebView2BrowserProcessExitedEventHandler)]
+pub struct BrowserProcessExitedEventHandler(
+    ::std::cell::UnsafeCell<BrowserProcessExitedEventHandlerClosure>,
+);
 event_callback!(
     BrowserProcessExitedEventHandler,
     BrowserProcessExitedEventHandler_Impl,
@@ -634,6 +829,11 @@ event_callback!(
     Option<ICoreWebView2BrowserProcessExitedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2EstimatedEndTimeChangedEventHandler_Impl`].
+#[implement(ICoreWebView2EstimatedEndTimeChangedEventHandler)]
+pub struct EstimatedEndTimeChangedEventHandler(
+    ::std::cell::UnsafeCell<EstimatedEndTimeChangedEventHandlerClosure>,
+);
 event_callback!(
     EstimatedEndTimeChangedEventHandler,
     EstimatedEndTimeChangedEventHandler_Impl,
@@ -644,6 +844,9 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2StateChangedEventHandler_Impl`].
+#[implement(ICoreWebView2StateChangedEventHandler)]
+pub struct StateChangedEventHandler(::std::cell::UnsafeCell<StateChangedEventHandlerClosure>);
 event_callback!(
     StateChangedEventHandler,
     StateChangedEventHandler_Impl,
@@ -654,6 +857,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2DevToolsProtocolEventReceivedEventHandler_Impl`].
+#[implement(ICoreWebView2DevToolsProtocolEventReceivedEventHandler)]
+pub struct DevToolsProtocolEventReceivedEventHandler(
+    ::std::cell::UnsafeCell<DevToolsProtocolEventReceivedEventHandlerClosure>,
+);
 event_callback!(
     DevToolsProtocolEventReceivedEventHandler,
     DevToolsProtocolEventReceivedEventHandler_Impl,
@@ -664,6 +872,11 @@ event_callback!(
     Option<ICoreWebView2DevToolsProtocolEventReceivedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameContentLoadingEventHandler_Impl`].
+#[implement(ICoreWebView2FrameContentLoadingEventHandler)]
+pub struct FrameContentLoadingEventHandler(
+    ::std::cell::UnsafeCell<FrameContentLoadingEventHandlerClosure>,
+);
 event_callback!(
     FrameContentLoadingEventHandler,
     FrameContentLoadingEventHandler_Impl,
@@ -674,6 +887,9 @@ event_callback!(
     Option<ICoreWebView2ContentLoadingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameCreatedEventHandler_Impl`].
+#[implement(ICoreWebView2FrameCreatedEventHandler)]
+pub struct FrameCreatedEventHandler(::std::cell::UnsafeCell<FrameCreatedEventHandlerClosure>);
 event_callback!(
     FrameCreatedEventHandler,
     FrameCreatedEventHandler_Impl,
@@ -684,6 +900,11 @@ event_callback!(
     Option<ICoreWebView2FrameCreatedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameDOMContentLoadedEventHandler_Impl`].
+#[implement(ICoreWebView2FrameDOMContentLoadedEventHandler)]
+pub struct FrameDOMContentLoadedEventHandler(
+    ::std::cell::UnsafeCell<FrameDOMContentLoadedEventHandlerClosure>,
+);
 event_callback!(
     FrameDOMContentLoadedEventHandler,
     FrameDOMContentLoadedEventHandler_Impl,
@@ -694,6 +915,9 @@ event_callback!(
     Option<ICoreWebView2DOMContentLoadedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameDestroyedEventHandler_Impl`].
+#[implement(ICoreWebView2FrameDestroyedEventHandler)]
+pub struct FrameDestroyedEventHandler(::std::cell::UnsafeCell<FrameDestroyedEventHandlerClosure>);
 event_callback!(
     FrameDestroyedEventHandler,
     FrameDestroyedEventHandler_Impl,
@@ -704,6 +928,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2FrameNameChangedEventHandler_Impl`].
+#[implement(ICoreWebView2FrameNameChangedEventHandler)]
+pub struct FrameNameChangedEventHandler(
+    ::std::cell::UnsafeCell<FrameNameChangedEventHandlerClosure>,
+);
 event_callback!(
     FrameNameChangedEventHandler,
     FrameNameChangedEventHandler_Impl,
@@ -714,6 +943,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2ClientCertificateRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2ClientCertificateRequestedEventHandler)]
+pub struct ClientCertificateRequestedEventHandler(
+    ::std::cell::UnsafeCell<ClientCertificateRequestedEventHandlerClosure>,
+);
 event_callback!(
     ClientCertificateRequestedEventHandler,
     ClientCertificateRequestedEventHandler_Impl,
@@ -724,6 +958,11 @@ event_callback!(
     Option<ICoreWebView2ClientCertificateRequestedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameNavigationCompletedEventHandler_Impl`].
+#[implement(ICoreWebView2FrameNavigationCompletedEventHandler)]
+pub struct FrameNavigationCompletedEventHandler(
+    ::std::cell::UnsafeCell<Option<FrameNavigationCompletedEventHandlerClosure>>,
+);
 completed_callback!(
     FrameNavigationCompletedEventHandler,
     FrameNavigationCompletedEventHandler_Impl,
@@ -734,6 +973,11 @@ completed_callback!(
     Option<ICoreWebView2NavigationCompletedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameNavigationStartingEventHandler_Impl`].
+#[implement(ICoreWebView2FrameNavigationStartingEventHandler)]
+pub struct FrameNavigationStartingEventHandler(
+    ::std::cell::UnsafeCell<FrameNavigationStartingEventHandlerClosure>,
+);
 event_callback!(
     FrameNavigationStartingEventHandler,
     FrameNavigationStartingEventHandler_Impl,
@@ -744,6 +988,11 @@ event_callback!(
     Option<ICoreWebView2NavigationStartingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameWebMessageReceivedEventHandler_Impl`].
+#[implement(ICoreWebView2FrameWebMessageReceivedEventHandler)]
+pub struct FrameWebMessageReceivedEventHandler(
+    ::std::cell::UnsafeCell<FrameWebMessageReceivedEventHandlerClosure>,
+);
 event_callback!(
     FrameWebMessageReceivedEventHandler,
     FrameWebMessageReceivedEventHandler_Impl,
@@ -754,6 +1003,11 @@ event_callback!(
     Option<ICoreWebView2WebMessageReceivedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2GetCookiesCompletedHandler_Impl`].
+#[implement(ICoreWebView2GetCookiesCompletedHandler)]
+pub struct GetCookiesCompletedHandler(
+    ::std::cell::UnsafeCell<Option<GetCookiesCompletedHandlerClosure>>,
+);
 completed_callback!(
     GetCookiesCompletedHandler,
     GetCookiesCompletedHandler_Impl,
@@ -764,6 +1018,11 @@ completed_callback!(
     Option<ICoreWebView2CookieList>
 );
 
+/// Implementation of [`ICoreWebView2TrySuspendCompletedHandler_Impl`].
+#[implement(ICoreWebView2TrySuspendCompletedHandler)]
+pub struct TrySuspendCompletedHandler(
+    ::std::cell::UnsafeCell<Option<TrySuspendCompletedHandlerClosure>>,
+);
 completed_callback!(
     TrySuspendCompletedHandler,
     TrySuspendCompletedHandler_Impl,
@@ -774,6 +1033,11 @@ completed_callback!(
     BOOL
 );
 
+/// Implementation of [`ICoreWebView2BasicAuthenticationRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2BasicAuthenticationRequestedEventHandler)]
+pub struct BasicAuthenticationRequestedEventHandler(
+    ::std::cell::UnsafeCell<BasicAuthenticationRequestedEventHandlerClosure>,
+);
 event_callback!(
     BasicAuthenticationRequestedEventHandler,
     BasicAuthenticationRequestedEventHandler_Impl,
@@ -784,6 +1048,11 @@ event_callback!(
     Option<ICoreWebView2BasicAuthenticationRequestedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2ContextMenuRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2ContextMenuRequestedEventHandler)]
+pub struct ContextMenuRequestedEventHandler(
+    ::std::cell::UnsafeCell<ContextMenuRequestedEventHandlerClosure>,
+);
 event_callback!(
     ContextMenuRequestedEventHandler,
     ContextMenuRequestedEventHandler_Impl,
@@ -794,6 +1063,11 @@ event_callback!(
     Option<ICoreWebView2ContextMenuRequestedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2CustomItemSelectedEventHandler_Impl`].
+#[implement(ICoreWebView2CustomItemSelectedEventHandler)]
+pub struct CustomItemSelectedEventHandler(
+    ::std::cell::UnsafeCell<CustomItemSelectedEventHandlerClosure>,
+);
 event_callback!(
     CustomItemSelectedEventHandler,
     CustomItemSelectedEventHandler_Impl,
@@ -804,6 +1078,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2FramePermissionRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2FramePermissionRequestedEventHandler)]
+pub struct FramePermissionRequestedEventHandler(
+    ::std::cell::UnsafeCell<FramePermissionRequestedEventHandlerClosure>,
+);
 event_callback!(
     FramePermissionRequestedEventHandler,
     FramePermissionRequestedEventHandler_Impl,
@@ -814,6 +1093,11 @@ event_callback!(
     Option<ICoreWebView2PermissionRequestedEventArgs2>
 );
 
+/// Implementation of [`ICoreWebView2StatusBarTextChangedEventHandler_Impl`].
+#[implement(ICoreWebView2StatusBarTextChangedEventHandler)]
+pub struct StatusBarTextChangedEventHandler(
+    ::std::cell::UnsafeCell<StatusBarTextChangedEventHandlerClosure>,
+);
 event_callback!(
     StatusBarTextChangedEventHandler,
     StatusBarTextChangedEventHandler_Impl,
@@ -824,6 +1108,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2ClearBrowsingDataCompletedHandler_Impl`].
+#[implement(ICoreWebView2ClearBrowsingDataCompletedHandler)]
+pub struct ClearBrowsingDataCompletedHandler(
+    ::std::cell::UnsafeCell<Option<ClearBrowsingDataCompletedHandlerClosure>>,
+);
 completed_callback!(
     ClearBrowsingDataCompletedHandler,
     ClearBrowsingDataCompletedHandler_Impl,
@@ -833,6 +1122,11 @@ completed_callback!(
     HRESULT
 );
 
+/// Implementation of [`ICoreWebView2ClearServerCertificateErrorActionsCompletedHandler_Impl`].
+#[implement(ICoreWebView2ClearServerCertificateErrorActionsCompletedHandler)]
+pub struct ClearServerCertificateErrorActionsCompletedHandler(
+    ::std::cell::UnsafeCell<Option<ClearServerCertificateErrorActionsCompletedHandlerClosure>>,
+);
 completed_callback!(
     ClearServerCertificateErrorActionsCompletedHandler,
     ClearServerCertificateErrorActionsCompletedHandler_Impl,
@@ -842,6 +1136,11 @@ completed_callback!(
     HRESULT
 );
 
+/// Implementation of [`ICoreWebView2ServerCertificateErrorDetectedEventHandler_Impl`].
+#[implement(ICoreWebView2ServerCertificateErrorDetectedEventHandler)]
+pub struct ServerCertificateErrorDetectedEventHandler(
+    ::std::cell::UnsafeCell<ServerCertificateErrorDetectedEventHandlerClosure>,
+);
 event_callback!(
     ServerCertificateErrorDetectedEventHandler,
     ServerCertificateErrorDetectedEventHandler_Impl,
@@ -852,6 +1151,9 @@ event_callback!(
     Option<ICoreWebView2ServerCertificateErrorDetectedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FaviconChangedEventHandler_Impl`].
+#[implement(ICoreWebView2FaviconChangedEventHandler)]
+pub struct FaviconChangedEventHandler(::std::cell::UnsafeCell<FaviconChangedEventHandlerClosure>);
 event_callback!(
     FaviconChangedEventHandler,
     FaviconChangedEventHandler_Impl,
@@ -862,6 +1164,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2GetFaviconCompletedHandler_Impl`].
+#[implement(ICoreWebView2GetFaviconCompletedHandler)]
+pub struct GetFaviconCompletedHandler(
+    ::std::cell::UnsafeCell<Option<GetFaviconCompletedHandlerClosure>>,
+);
 completed_callback!(
     GetFaviconCompletedHandler,
     GetFaviconCompletedHandler_Impl,
@@ -872,6 +1179,11 @@ completed_callback!(
     Option<IStream>
 );
 
+/// Implementation of [`ICoreWebView2LaunchingExternalUriSchemeEventHandler_Impl`].
+#[implement(ICoreWebView2LaunchingExternalUriSchemeEventHandler)]
+pub struct LaunchingExternalUriSchemeEventHandler(
+    ::std::cell::UnsafeCell<LaunchingExternalUriSchemeEventHandlerClosure>,
+);
 event_callback!(
     LaunchingExternalUriSchemeEventHandler,
     LaunchingExternalUriSchemeEventHandler_Impl,
@@ -882,6 +1194,11 @@ event_callback!(
     Option<ICoreWebView2LaunchingExternalUriSchemeEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2BrowserExtensionEnableCompletedHandler_Impl`].
+#[implement(ICoreWebView2BrowserExtensionEnableCompletedHandler)]
+pub struct BrowserExtensionEnableCompletedHandler(
+    ::std::cell::UnsafeCell<Option<BrowserExtensionEnableCompletedHandlerClosure>>,
+);
 completed_callback!(
     BrowserExtensionEnableCompletedHandler,
     BrowserExtensionEnableCompletedHandler_Impl,
@@ -891,6 +1208,11 @@ completed_callback!(
     HRESULT
 );
 
+/// Implementation of [`ICoreWebView2BrowserExtensionRemoveCompletedHandler_Impl`].
+#[implement(ICoreWebView2BrowserExtensionRemoveCompletedHandler)]
+pub struct BrowserExtensionRemoveCompletedHandler(
+    ::std::cell::UnsafeCell<Option<BrowserExtensionRemoveCompletedHandlerClosure>>,
+);
 completed_callback!(
     BrowserExtensionRemoveCompletedHandler,
     BrowserExtensionRemoveCompletedHandler_Impl,
@@ -900,6 +1222,11 @@ completed_callback!(
     HRESULT
 );
 
+/// Implementation of [`ICoreWebView2ExecuteScriptWithResultCompletedHandler_Impl`].
+#[implement(ICoreWebView2ExecuteScriptWithResultCompletedHandler)]
+pub struct ExecuteScriptWithResultCompletedHandler(
+    ::std::cell::UnsafeCell<Option<ExecuteScriptWithResultCompletedHandlerClosure>>,
+);
 completed_callback!(
     ExecuteScriptWithResultCompletedHandler,
     ExecuteScriptWithResultCompletedHandler_Impl,
@@ -910,6 +1237,11 @@ completed_callback!(
     Option<ICoreWebView2ExecuteScriptResult>
 );
 
+/// Implementation of [`ICoreWebView2GetProcessExtendedInfosCompletedHandler_Impl`].
+#[implement(ICoreWebView2GetProcessExtendedInfosCompletedHandler)]
+pub struct GetProcessExtendedInfosCompletedHandler(
+    ::std::cell::UnsafeCell<Option<GetProcessExtendedInfosCompletedHandlerClosure>>,
+);
 completed_callback!(
     GetProcessExtendedInfosCompletedHandler,
     GetProcessExtendedInfosCompletedHandler_Impl,
@@ -920,6 +1252,11 @@ completed_callback!(
     Option<ICoreWebView2ProcessExtendedInfoCollection>
 );
 
+/// Implementation of [`ICoreWebView2ProfileAddBrowserExtensionCompletedHandler_Impl`].
+#[implement(ICoreWebView2ProfileAddBrowserExtensionCompletedHandler)]
+pub struct ProfileAddBrowserExtensionCompletedHandler(
+    ::std::cell::UnsafeCell<Option<ProfileAddBrowserExtensionCompletedHandlerClosure>>,
+);
 completed_callback!(
     ProfileAddBrowserExtensionCompletedHandler,
     ProfileAddBrowserExtensionCompletedHandler_Impl,
@@ -930,6 +1267,9 @@ completed_callback!(
     Option<ICoreWebView2BrowserExtension>
 );
 
+/// Implementation of [`ICoreWebView2ProfileDeletedEventHandler_Impl`].
+#[implement(ICoreWebView2ProfileDeletedEventHandler)]
+pub struct ProfileDeletedEventHandler(::std::cell::UnsafeCell<ProfileDeletedEventHandlerClosure>);
 event_callback!(
     ProfileDeletedEventHandler,
     ProfileDeletedEventHandler_Impl,
@@ -940,6 +1280,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler_Impl`].
+#[implement(ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler)]
+pub struct ProfileGetBrowserExtensionsCompletedHandler(
+    ::std::cell::UnsafeCell<Option<ProfileGetBrowserExtensionsCompletedHandlerClosure>>,
+);
 completed_callback!(
     ProfileGetBrowserExtensionsCompletedHandler,
     ProfileGetBrowserExtensionsCompletedHandler_Impl,
@@ -950,6 +1295,11 @@ completed_callback!(
     Option<ICoreWebView2BrowserExtensionList>
 );
 
+/// Implementation of [`ICoreWebView2NonClientRegionChangedEventHandler_Impl`].
+#[implement(ICoreWebView2NonClientRegionChangedEventHandler)]
+pub struct NonClientRegionChangedEventHandler(
+    ::std::cell::UnsafeCell<NonClientRegionChangedEventHandlerClosure>,
+);
 event_callback!(
     NonClientRegionChangedEventHandler,
     NonClientRegionChangedEventHandler_Impl,
@@ -960,6 +1310,11 @@ event_callback!(
     Option<ICoreWebView2NonClientRegionChangedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameScreenCaptureStartingEventHandler_Impl`].
+#[implement(ICoreWebView2FrameScreenCaptureStartingEventHandler)]
+pub struct FrameScreenCaptureStartingEventHandler(
+    ::std::cell::UnsafeCell<FrameScreenCaptureStartingEventHandlerClosure>,
+);
 event_callback!(
     FrameScreenCaptureStartingEventHandler,
     FrameScreenCaptureStartingEventHandler_Impl,
@@ -970,6 +1325,11 @@ event_callback!(
     Option<ICoreWebView2ScreenCaptureStartingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2NotificationCloseRequestedEventHandler_Impl`].
+#[implement(ICoreWebView2NotificationCloseRequestedEventHandler)]
+pub struct NotificationCloseRequestedEventHandler(
+    ::std::cell::UnsafeCell<NotificationCloseRequestedEventHandlerClosure>,
+);
 event_callback!(
     NotificationCloseRequestedEventHandler,
     NotificationCloseRequestedEventHandler_Impl,
@@ -980,6 +1340,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2NotificationReceivedEventHandler_Impl`].
+#[implement(ICoreWebView2NotificationReceivedEventHandler)]
+pub struct NotificationReceivedEventHandler(
+    ::std::cell::UnsafeCell<NotificationReceivedEventHandlerClosure>,
+);
 event_callback!(
     NotificationReceivedEventHandler,
     NotificationReceivedEventHandler_Impl,
@@ -990,6 +1355,9 @@ event_callback!(
     Option<ICoreWebView2NotificationReceivedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2SaveAsUIShowingEventHandler_Impl`].
+#[implement(ICoreWebView2SaveAsUIShowingEventHandler)]
+pub struct SaveAsUIShowingEventHandler(::std::cell::UnsafeCell<SaveAsUIShowingEventHandlerClosure>);
 event_callback!(
     SaveAsUIShowingEventHandler,
     SaveAsUIShowingEventHandler_Impl,
@@ -1000,6 +1368,11 @@ event_callback!(
     Option<ICoreWebView2SaveAsUIShowingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2SaveFileSecurityCheckStartingEventHandler_Impl`].
+#[implement(ICoreWebView2SaveFileSecurityCheckStartingEventHandler)]
+pub struct SaveFileSecurityCheckStartingEventHandler(
+    ::std::cell::UnsafeCell<SaveFileSecurityCheckStartingEventHandlerClosure>,
+);
 event_callback!(
     SaveFileSecurityCheckStartingEventHandler,
     SaveFileSecurityCheckStartingEventHandler_Impl,
@@ -1010,6 +1383,11 @@ event_callback!(
     Option<ICoreWebView2SaveFileSecurityCheckStartingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2ScreenCaptureStartingEventHandler_Impl`].
+#[implement(ICoreWebView2ScreenCaptureStartingEventHandler)]
+pub struct ScreenCaptureStartingEventHandler(
+    ::std::cell::UnsafeCell<ScreenCaptureStartingEventHandlerClosure>,
+);
 event_callback!(
     ScreenCaptureStartingEventHandler,
     ScreenCaptureStartingEventHandler_Impl,
@@ -1020,6 +1398,11 @@ event_callback!(
     Option<ICoreWebView2ScreenCaptureStartingEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FrameChildFrameCreatedEventHandler_Impl`].
+#[implement(ICoreWebView2FrameChildFrameCreatedEventHandler)]
+pub struct FrameChildFrameCreatedEventHandler(
+    ::std::cell::UnsafeCell<FrameChildFrameCreatedEventHandlerClosure>,
+);
 event_callback!(
     FrameChildFrameCreatedEventHandler,
     FrameChildFrameCreatedEventHandler_Impl,
@@ -1030,6 +1413,11 @@ event_callback!(
     Option<ICoreWebView2FrameCreatedEventArgs>
 );
 
+/// Implementation of [`ICoreWebView2FindActiveMatchIndexChangedEventHandler_Impl`].
+#[implement(ICoreWebView2FindActiveMatchIndexChangedEventHandler)]
+pub struct FindActiveMatchIndexChangedEventHandler(
+    ::std::cell::UnsafeCell<FindActiveMatchIndexChangedEventHandlerClosure>,
+);
 event_callback!(
     FindActiveMatchIndexChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler_Impl,
@@ -1040,6 +1428,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2FindMatchCountChangedEventHandler_Impl`].
+#[implement(ICoreWebView2FindMatchCountChangedEventHandler)]
+pub struct FindMatchCountChangedEventHandler(
+    ::std::cell::UnsafeCell<FindMatchCountChangedEventHandlerClosure>,
+);
 event_callback!(
     FindMatchCountChangedEventHandler,
     FindMatchCountChangedEventHandler_Impl,
@@ -1050,6 +1443,11 @@ event_callback!(
     Option<IUnknown>
 );
 
+/// Implementation of [`ICoreWebView2FindStartCompletedHandler_Impl`].
+#[implement(ICoreWebView2FindStartCompletedHandler)]
+pub struct FindStartCompletedHandler(
+    ::std::cell::UnsafeCell<Option<FindStartCompletedHandlerClosure>>,
+);
 completed_callback!(
     FindStartCompletedHandler,
     FindStartCompletedHandler_Impl,
@@ -1071,6 +1469,11 @@ impl InvokeArg<'_> for COREWEBVIEW2_SAVE_AS_UI_RESULT {
     }
 }
 
+/// Implementation of [`ICoreWebView2ShowSaveAsUICompletedHandler_Impl`].
+#[implement(ICoreWebView2ShowSaveAsUICompletedHandler)]
+pub struct ShowSaveAsUICompletedHandler(
+    ::std::cell::UnsafeCell<Option<ShowSaveAsUICompletedHandlerClosure>>,
+);
 completed_callback!(
     ShowSaveAsUICompletedHandler,
     ShowSaveAsUICompletedHandler_Impl,
@@ -1081,6 +1484,9 @@ completed_callback!(
     COREWEBVIEW2_SAVE_AS_UI_RESULT
 );
 
+/// Implementation of [`ICoreWebView2DragStartingEventHandler_Impl`].
+#[implement(ICoreWebView2DragStartingEventHandler)]
+pub struct DragStartingEventHandler(::std::cell::UnsafeCell<DragStartingEventHandlerClosure>);
 event_callback!(
     DragStartingEventHandler,
     DragStartingEventHandler_Impl,

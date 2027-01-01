@@ -38,6 +38,8 @@ All 88 handlers are kept.
 ## Changed
 
 - The three crates are one: `webview2_com_sys` paths are `crate` paths.
+- Each handler's `#[implement]` struct is written out in `src/callback.rs`; inside a `macro_rules!` body,
+  `windows-implement`'s `'found` label does not resolve.
 - `#[completed_callback]` and `#[event_callback]` are `macro_rules!` of the same names; each call spells out the
   `_Impl` and `Closure` names the proc macro derived.
 - `declared_interfaces` was public in `webview2-com-sys` (never re-exported by `webview2-com`); it is now private and
