@@ -5,12 +5,15 @@
 //! than the last this device took, and the header's integrity value opens under the root key the record seals to this
 //! device. So the server can hold a record back but cannot write one, and a revoked device cannot either.
 //!
+//! The vault itself is the host's: this module reads and writes it only through [`HeaderVault`], in the order the checks
+//! need.
+//!
 //! No I/O: the host fetches (`GET /v2/auth/header`, field `record`), calls [`SyncClient::sync_header`], sends what it
 //! asks to publish (`POST /v2/auth/header`), and then calls [`published`].
 
-use rightkit_password_vault::Vault;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::client::SyncClient;
 use crate::codec::{hex_decode, hex_encode, hex_vec, sha256, Enc};
@@ -26,6 +29,47 @@ const SEEN: &str = "synced-header";
 /// Fingerprints of headers superseded across adopted SignedHeaders (32 bytes each, capped at 64).
 const SEEN_REPLACES: &str = "synced-header-replaces";
 const MAX_REPLACES: usize = 64;
+
+/// An unlocked vault as [`SyncClient::sync_header`] uses it. Implement it by handing each call to the vault's own method
+/// of that name; any failure of the vault is an error here, and nothing is decided in the implementation.
+pub trait HeaderVault {
+    fn account(&self) -> &str;
+    /// The master password was changed here and the server has not said whether it took the change.
+    fn password_change_pending(&self) -> bool;
+    /// The vault file with its header and no collections or items.
+    fn skeleton_bytes(&self) -> Result<Vec<u8>>;
+    /// A record this vault keeps for itself, sealed in its file.
+    fn local_record(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>>;
+    fn set_local_record(&mut self, name: &str, record: Option<&[u8]>) -> Result<()>;
+    /// Fingerprints of the headers this vault replaced itself.
+    fn replaced_headers(&self) -> Result<Vec<[u8; 32]>>;
+    fn export_root_key(&self) -> Result<Zeroizing<[u8; 32]>>;
+    /// Takes the header of `skeleton`, which must open under `root`.
+    fn adopt_header(&mut self, skeleton: &[u8], root: &[u8; 32]) -> Result<()>;
+    fn forget_password_keys(&mut self) -> Result<()>;
+    /// Runs `work` and writes the file once; when `work` or the write fails the vault is as it was before.
+    fn in_one_write(
+        &mut self,
+        work: &mut dyn FnMut(&mut dyn HeaderVault) -> Result<()>,
+    ) -> Result<()>;
+}
+
+/// A record [`SyncClient::check_record`] accepted, with its header. Only that check makes one.
+#[derive(Debug, Clone)]
+pub struct CheckedHeader {
+    record: SignedHeader,
+    header: Header,
+}
+
+impl CheckedHeader {
+    pub fn record(&self) -> &SignedHeader {
+        &self.record
+    }
+
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+}
 
 /// The root key sealed to one device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,34 +143,29 @@ fn digest(header: &Header) -> [u8; 32] {
     sha256(header.stable_value().to_string().as_bytes())
 }
 
-fn seen(vault: &Vault) -> Result<Option<(u64, Vec<u8>)>> {
-    let record = vault.local_record(SEEN).map_err(|_| Error::BadKey)?;
+fn seen(vault: &dyn HeaderVault) -> Result<Option<(u64, Vec<u8>)>> {
+    let record = vault.local_record(SEEN)?;
     Ok(record.and_then(|bytes| {
         let version = u64::from_be_bytes(bytes.get(..8)?.try_into().ok()?);
         Some((version, bytes.get(8..)?.to_vec()))
     }))
 }
 
-fn mark(vault: &mut Vault, version: u64, header: &Header) -> Result<()> {
+fn mark(vault: &mut dyn HeaderVault, version: u64, header: &Header) -> Result<()> {
     let mut record = version.to_be_bytes().to_vec();
     record.extend_from_slice(&digest(header));
-    vault
-        .set_local_record(SEEN, Some(&record))
-        .map_err(|_| Error::BadKey)
+    vault.set_local_record(SEEN, Some(&record))
 }
 
-fn collect_replaces(vault: &Vault) -> Result<Vec<String>> {
+fn collect_replaces(vault: &dyn HeaderVault) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    for fp in vault.replaced_headers().map_err(|_| Error::BadKey)? {
+    for fp in vault.replaced_headers()? {
         let h = hex_encode(&fp);
         if !out.contains(&h) && out.len() < MAX_REPLACES {
             out.push(h);
         }
     }
-    if let Some(bytes) = vault
-        .local_record(SEEN_REPLACES)
-        .map_err(|_| Error::BadKey)?
-    {
+    if let Some(bytes) = vault.local_record(SEEN_REPLACES)? {
         for chunk in bytes.as_chunks::<32>().0 {
             let h = hex_encode(chunk);
             if !out.contains(&h) && out.len() < MAX_REPLACES {
@@ -137,7 +176,11 @@ fn collect_replaces(vault: &Vault) -> Result<Vec<String>> {
     Ok(out)
 }
 
-fn remember_replaces(vault: &mut Vault, extra: &[String], previous_fp: [u8; 32]) -> Result<()> {
+fn remember_replaces(
+    vault: &mut dyn HeaderVault,
+    extra: &[String],
+    previous_fp: [u8; 32],
+) -> Result<()> {
     let mut list: Vec<[u8; 32]> = Vec::new();
     list.push(previous_fp);
     for raw in extra {
@@ -149,10 +192,7 @@ fn remember_replaces(vault: &mut Vault, extra: &[String], previous_fp: [u8; 32])
             }
         }
     }
-    if let Some(existing) = vault
-        .local_record(SEEN_REPLACES)
-        .map_err(|_| Error::BadKey)?
-    {
+    if let Some(existing) = vault.local_record(SEEN_REPLACES)? {
         for &arr in existing.as_chunks::<32>().0 {
             if !list.contains(&arr) && list.len() < MAX_REPLACES {
                 list.push(arr);
@@ -163,13 +203,11 @@ fn remember_replaces(vault: &mut Vault, extra: &[String], previous_fp: [u8; 32])
     for arr in list {
         flat.extend_from_slice(&arr);
     }
-    vault
-        .set_local_record(SEEN_REPLACES, Some(&flat))
-        .map_err(|_| Error::BadKey)
+    vault.set_local_record(SEEN_REPLACES, Some(&flat))
 }
 
-fn header_of(vault: &Vault) -> Result<Header> {
-    let skeleton = vault.skeleton_bytes().map_err(|_| Error::BadKey)?;
+fn header_of(vault: &dyn HeaderVault) -> Result<Header> {
+    let skeleton = vault.skeleton_bytes()?;
     Header::from_file(&skeleton).ok_or(Error::BadKey)
 }
 
@@ -183,12 +221,12 @@ fn supersedes(known: Option<u64>, record: &SignedHeader, mine: &Header) -> bool 
 }
 
 /// The server took `record`.
-pub fn published(vault: &mut Vault, record: &SignedHeader) -> Result<()> {
+pub fn published(vault: &mut dyn HeaderVault, record: &SignedHeader) -> Result<()> {
     let header = Header::from_value(&record.header).ok_or(Error::BadSignature)?;
     mark(vault, record.version, &header)?;
     // The server has this vault's own header, so a changed password is known there.
     if digest(&header) == digest(&header_of(vault)?) {
-        vault.forget_password_keys().map_err(|_| Error::BadKey)?;
+        vault.forget_password_keys()?;
     }
     Ok(())
 }
@@ -197,7 +235,7 @@ impl SyncClient {
     /// Compare the unlocked vault's header with the server's `record`: take a newer one, or say what to publish.
     pub fn sync_header(
         &mut self,
-        vault: &mut Vault,
+        vault: &mut dyn HeaderVault,
         record: Option<&SignedHeader>,
     ) -> Result<HeaderSync> {
         // Neither taken nor published while the Worker has not said which password this vault has.
@@ -210,7 +248,7 @@ impl SyncClient {
         let mut found = HeaderSync::default();
         let mut server_version = 0;
         if let Some(record) = record {
-            let header = self.check_record(record)?;
+            let header = self.checked_header_of(record)?;
             server_version = record.version;
             if digest(&header) == digest(&mine) {
                 if record.version > known_version {
@@ -254,12 +292,17 @@ impl SyncClient {
         Ok(found)
     }
 
-    fn signed_header(&self, vault: &Vault, header: &Header, version: u64) -> Result<SignedHeader> {
+    fn signed_header(
+        &self,
+        vault: &dyn HeaderVault,
+        header: &Header,
+        version: u64,
+    ) -> Result<SignedHeader> {
         if !self.is_member() {
             return Err(Error::NotEnrolled);
         }
         let account = vault.account().to_string();
-        let root = vault.export_root_key().map_err(|_| Error::BadKey)?;
+        let root = vault.export_root_key()?;
         let roster = self.roster();
         let mut roots = Vec::new();
         for device in roster.active() {
@@ -270,7 +313,7 @@ impl SyncClient {
                 &device.enc_key,
                 ROOT_INFO,
                 &root_aad(&account, version, &device.id),
-                root.expose(),
+                root.as_slice(),
             )?;
             roots.push(RootWrap {
                 recipient: device.id.clone(),
@@ -292,16 +335,14 @@ impl SyncClient {
         Ok(record)
     }
 
-    /// Takes `header`, which [`SyncClient::check_record`] returned for `record`, because the person gave the password
-    /// that opens it. `vault` is unlocked with the same root key the header is sealed under. False, and nothing
-    /// written, when the vault's own header is the newer one.
-    #[cfg(feature = "driver")]
-    pub(crate) fn take_checked_header(
+    /// Takes `checked`, because the person gave the password that opens its header. `vault` is unlocked with the same root
+    /// key the header is sealed under. False, and nothing written, when the vault's own header is the newer one.
+    pub fn take_checked_header(
         &self,
-        vault: &mut Vault,
-        record: &SignedHeader,
-        header: &Header,
+        vault: &mut dyn HeaderVault,
+        checked: &CheckedHeader,
     ) -> Result<bool> {
+        let CheckedHeader { record, header } = checked;
         let mine = header_of(vault)?;
         if digest(header) == digest(&mine) {
             return Ok(true);
@@ -310,20 +351,25 @@ impl SyncClient {
         if !supersedes(known, record, &mine) {
             return Ok(false);
         }
-        let root = vault.export_root_key().map_err(|_| Error::BadKey)?;
+        let root = vault.export_root_key()?;
         // One write: the file has the new header with the record of having taken it, or is as it was.
-        vault
-            .in_one_write(|vault| {
-                vault.adopt_header(&header.to_file(), root.expose())?;
-                remember_replaces(vault, &record.replaces, mine.fingerprint())
-                    .and_then(|()| mark(vault, record.version, header))
-                    .map_err(|_| rightkit_password_vault::Error::Format("header record"))
-            })
-            .map_err(|_: rightkit_password_vault::Error| Error::BadKey)?;
+        vault.in_one_write(&mut |vault| {
+            vault.adopt_header(&header.to_file(), &root)?;
+            remember_replaces(vault, &record.replaces, mine.fingerprint())?;
+            mark(vault, record.version, header)
+        })?;
         Ok(true)
     }
 
-    pub(crate) fn check_record(&self, record: &SignedHeader) -> Result<Header> {
+    /// `record` when an active member device of this account's device list signed it and its header is this account's.
+    pub fn check_record(&self, record: &SignedHeader) -> Result<CheckedHeader> {
+        Ok(CheckedHeader {
+            header: self.checked_header_of(record)?,
+            record: record.clone(),
+        })
+    }
+
+    fn checked_header_of(&self, record: &SignedHeader) -> Result<Header> {
         if record.suite != SUITE_HYBRID || record.account != self.account() {
             return Err(Error::BadSignature);
         }
@@ -346,7 +392,7 @@ impl SyncClient {
 
     fn adopt_record(
         &self,
-        vault: &mut Vault,
+        vault: &mut dyn HeaderVault,
         record: &SignedHeader,
         header: &Header,
         previous_fp: [u8; 32],
@@ -363,9 +409,7 @@ impl SyncClient {
             &wrap.sealed,
         )?;
         let root: &[u8; 32] = root.as_slice().try_into().map_err(|_| Error::BadKey)?;
-        vault
-            .adopt_header(&header.to_file(), root)
-            .map_err(|_| Error::BadKey)?;
+        vault.adopt_header(&header.to_file(), root)?;
         remember_replaces(vault, &record.replaces, previous_fp)?;
         mark(vault, record.version, header)
     }

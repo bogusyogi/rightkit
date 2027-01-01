@@ -369,7 +369,7 @@ impl<S: SyncStore> Worker<S> {
     ) -> Result<String, Box<dyn std::error::Error>> {
         let proved = self.sign_in(key, ticket_id)?;
         assert_eq!(proved.status, 200, "{}", text(&proved));
-        Ok(rightkit_vault_sync::worker_auth::parse_session(&proved.body)?.session)
+        field(&proved, "session")
     }
 
     /// Ticket, challenge, proof. Returns the response to `prove`.
@@ -468,7 +468,7 @@ fn a_ticket_gets_a_challenge_and_only_the_proof_gets_sealed_data() -> Outcome {
 
     let proved = worker.sign_in(&key, 2)?;
     assert_eq!(proved.status, 200, "{}", text(&proved));
-    let session = rightkit_vault_sync::worker_auth::parse_session(&proved.body)?.session;
+    let session = field(&proved, "session")?;
     for path in ["/v2/sync/log", "/v2/sync/roster", "/v2/sync/checkpoints"] {
         let res = worker.get(path, None, &session);
         assert_eq!(res.status, 200, "{path} {}", text(&res));
@@ -928,7 +928,7 @@ fn a_local_worker_keeps_the_same_contract() -> Outcome {
 
     let proved = worker.sign_in(&key, 2)?;
     assert_eq!(proved.status, 200, "{}", text(&proved));
-    let session = rightkit_vault_sync::worker_auth::parse_session(&proved.body)?.session;
+    let session = field(&proved, "session")?;
     for path in [
         "/v2/sync/log",
         "/v2/sync/roster",
@@ -1096,37 +1096,27 @@ fn strangers_cannot_lock_the_owner_out_and_addresses_cannot_dodge_the_account_li
 
 // ---- with the format crate's own client (lane L2) ----
 
-/// A password alone opens the way in: L2's challenge parser, proof and session parser against this
-/// Worker, then a new browser enrolled by the sign-in device, then compaction with that device on
-/// the roster.
+/// A proved password opens the way in: the header state read with the format crate's own types, then a new browser
+/// enrolled by the sign-in device, then compaction with that device on the roster. Ward runs the same with its vault.
 #[test]
-fn l2s_client_proves_reads_the_vault_and_enrols_a_browser() -> Outcome {
-    use rightkit_password_vault::{KdfParams, Vault};
+fn a_proved_password_reads_the_vault_and_enrols_a_browser() -> Outcome {
     use rightkit_vault_sync::account_device::{enroll_body, header_body, SignInState};
-    use rightkit_vault_sync::worker_auth::{parse_session, registration, Challenge, WorkerTarget};
     use rightkit_vault_sync::{
         enroll_with_sign_in, sign_in_device_keys, Config, Roster, SyncClient,
     };
 
     let (_dir, store) = sqlite("l2-client")?;
     let worker = Worker::new(store, 500);
-    let vault =
-        Vault::create_in_memory_for_account(ACCOUNT, PASSWORD, "Personal", KdfParams::minimum())?;
-    let mut member = SyncClient::create(
-        ACCOUNT,
-        DeviceKeys::from_seeds(&[1; 32], &[2; 32])?,
-        Config::default(),
-    )?;
+    let key = proof_key(PASSWORD, &SALT)?;
+    let first = || DeviceKeys::from_seeds(&[1; 32], &[2; 32]);
+    let device_token = worker.claim(&first()?, Some(&key))?;
+    let mut member = SyncClient::create(ACCOUNT, first()?, Config::default())?;
     let root_entry = member
         .roster()
         .entries()
         .first()
         .cloned()
         .ok_or("no root")?;
-    let claim = json!({"app": APP, "entry": root_entry, "worker_auth": registration(&vault)?});
-    let res = worker.post("/v2/owner/claim", Some(format!("Claim {CLAIM}")), &claim);
-    assert_eq!(res.status, 201, "{}", text(&res));
-    let device_token = field(&res, "token")?;
     let member_auth = Some(format!("Bearer {device_token}"));
 
     let sign_in = sign_in_device_keys(&[9; 32], ACCOUNT)?;
@@ -1145,19 +1135,13 @@ fn l2s_client_proves_reads_the_vault_and_enrols_a_browser() -> Outcome {
     assert_eq!(res.status, 200, "{}", text(&res));
 
     // The new browser: ticket, challenge, the password, a session.
-    let answer = worker.challenge(&worker.access(1));
-    let challenge = Challenge::parse(&answer.body)?;
-    let keys = challenge.derive_keys(PASSWORD, ACCOUNT)?;
-    let target = WorkerTarget {
-        account_id: ACCOUNT,
-        origin: ORIGIN,
-    };
-    let proved = worker.post("/v2/auth/prove", None, &challenge.prove_body(&keys, target));
+    let proved = worker.sign_in(&key, 1)?;
     assert_eq!(proved.status, 200, "{}", text(&proved));
-    let session = parse_session(&proved.body)?;
-    assert_eq!(session.expires_at, u64::try_from(NOW / 1000)? + 600);
+    let expires_at = at(&json_of(&proved)?, "/expires_at").as_u64();
+    assert_eq!(expires_at, Some(u64::try_from(NOW / 1000)? + 600));
+    let session = field(&proved, "session")?;
 
-    let res = worker.get("/v2/auth/header", None, &session.session);
+    let res = worker.get("/v2/auth/header", None, &session);
     assert_eq!(res.status, 200, "{}", text(&res));
     let state: SignInState = serde_json::from_slice(&res.body)?;
     assert_eq!(at(&state.header, "/format"), "made-up");
@@ -1168,7 +1152,7 @@ fn l2s_client_proves_reads_the_vault_and_enrols_a_browser() -> Outcome {
     }
 
     let browser = DeviceKeys::from_seeds(&[3; 32], &[4; 32])?;
-    let auth = Some(format!("Bearer {}", session.session));
+    let auth = Some(format!("Bearer {session}"));
     // A proof session writes nothing but this enrolment.
     let entry = enroll_with_sign_in(&roster, &sign_in_device_keys(&[9; 32], ACCOUNT)?, &browser)?;
     let res = worker.post("/v2/sync/roster", auth.clone(), &json!({"entry": entry}));

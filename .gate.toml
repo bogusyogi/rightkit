@@ -227,14 +227,8 @@ features = "remote,relay"
 [workspace.rightkit-pipeline]
 features = "channel-recipe"
 
-[workspace.rightkit-password-vault]
-features = "engine,os-keystore,broker,client,protected-unlock,root-key,record-store-libtomcrypt"
-# Other apps ship without record-store by default: keep one run with that feature off.
-extra_b = ["cargo test -p rightkit-password-vault --locked --release --features engine,os-keystore,broker,client,protected-unlock,root-key --lib --tests --no-run"]
-extra_tests = ["cargo test -p rightkit-password-vault --locked --release --features engine,os-keystore,broker,client,protected-unlock,root-key --lib --tests"]
-
 [workspace.rightkit-vault-sync]
-features = "driver,sync-store,record-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
+features = "sync-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-vault-sync-server]
 features = "selfhost,rightkit-db/bundled"
@@ -244,15 +238,6 @@ features = "selfhost,rightkit-db/bundled"
 extra_build = [
   { cmd = "cargo build --locked --release -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
 ]
-
-[workspace.rightkit-vault-workload]
-features = "owner,broker"
-
-[workspace.rightkit-vault-cli]
-features = "client"
-
-[workspace.rightkit-vault-native-host]
-features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
 [workspace.rightkit-agent-llm-providers]
@@ -367,7 +352,7 @@ features = "driver_host"
 features = "driver_host,session,agent_acp,agent_host"
 
 [workspace.rightkit-android]
-features = "models,vault-jni"
+features = "models"
 
 # Kotlin of the Android module's default part (models and credentials off), run on the Windows Dell:
 #   gate build --workspace rightkit-android-kotlin
@@ -472,18 +457,6 @@ features = "extract,forms,host,optimize,raster,redact"
 
 [workspace.rightkit-pdf-core]
 features = "forms,optimize,redact"
-
-[workspace.rightkit-vault-engine]
-features = "assembly,record-store,rightkit-password-vault/record-store-libtomcrypt"
-
-[workspace.rightkit-vault-health]
-features = "pwned-http"
-
-[workspace.rightkit-vault-provider]
-features = "record-store-libtomcrypt,sync"
-
-[workspace.rightkit-vault-provider-ffi]
-features = "record-store,rightkit-vault-provider/record-store-libtomcrypt"
 
 [workspace.rightkit-app-settings]
 features = "bridge,sql"
@@ -596,9 +569,6 @@ features = "history,live-window-test"
 
 [workspace.rightkit-tts]
 features = "engine"
-
-[workspace.rightkit-vault-mcp]
-features = "broker"
 
 [workspace.rightkit-scheduler]
 features = "sync,jobs"

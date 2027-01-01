@@ -22,8 +22,7 @@ Status: written without compiling or running anything (design: heardright `docs/
 | Provider | `android/.../provider/` | `AssetLinks` (the relying party's assetlinks file: https, no redirect, size cap, no cache), `CallerPreparation` (the early refusal before a prompt), `CallerFacts` and `CallingApp` (the caller and target JSON Rust reads), `NativeCall` (the native answer envelope; anything unreadable is a refusal) and `CredentialListing` (the passkeys and logins a get request may list). |
 | Dictation | `android/.../dictation/` | `PcmRecorder` (16 kHz mono capture), `DictationEngine` and `DictationEngineHolder` (the host adapts its generated `DictationCore`; one engine, model loaded on demand) and `ProcessDictationEngine` (one holder per process) and `DictationController` (record, then transcribe, with the permission, launch-request, lifecycle and self-ended-capture rules; the host maps `DictationStatus` to its wording and declares `RECORD_AUDIO`), with `hasRecordPermission`, `copyPlainText`, `requestRecordFrom` and `follow` for the screen that drives it. |
 | Unlock | `android/.../unlock/` | `DeviceUnlockKey` (a Keystore key around a root key, opened by a strong biometric and, when `allowDeviceCredential` is set, by the screen lock; the app supplies alias, blob location and associated data as `DeviceUnlockConfig`), `VerifiedRunner` (prompt, one call with the root key, wipe). `androidx.biometric` brings its own biometric permissions into the app's merged manifest. |
-| Phone vault | `src/phone.rs`, `src/account.rs` | Feature `vault-jni`: signs up or in to the level-1 account (`rightkit-account-client`'s client over `HttpTransport`: no redirects, bundled roots), creates the vault under the account's id with a recovery code (kept sealed under the root key until confirmed), opens it with the master password and lists it. Key derivation, format and the recovery wrap are `rightkit-password-vault`'s. |
-| Launcher | `src/launcher.rs`, `src/screen.rs`, `android/.../launcher/` | The launcher screen's state, rows and search are Rust (`nativeLauncher*`); `LauncherDriver` shows the prompts, wipes keys and carries the view; the app draws it. |
+| Launcher | `android/.../launcher/` | The launcher screen's state, rows and search are the app's Rust (`nativeLauncher*`); `LauncherDriver` shows the prompts, wipes keys and carries the view; the app draws it. |
 | Scripts | `scripts/` | Toolchain bootstrap and build, both PowerShell and sh, one pins file. See `TOOLCHAIN.md`. |
 
 ## Using it from an app
@@ -99,9 +98,9 @@ Step (b), not written: `models/**` and `credentials/**` with the generated Kotli
 
 The app subclasses the base classes, names its subclasses in its manifest, and supplies its strings, layouts, theme and
 allowlist asset. Its `Application` extends `RightKitApplication` and implements `provider.VaultBound`, which says the
-device unlock values, the asset, the shared strings and the Autofill row once. Its cdylib invokes
-`rightkit_android::export_vault_jni!(layout)` (feature `vault-jni`), which exports the functions behind
-`vault.NativeVaultEngine`. An app may still supply its own `provider.VaultEngine`.
+device unlock values, the asset, the shared strings and the Autofill row once. Its cdylib exports
+the functions behind `vault.NativeVaultEngine`, named in `vault/NativeVault.kt`; Ward's are in its crate `ward-vault-jni`, which
+compares them with that file, so tell Ward of a change to it. An app may still supply its own `provider.VaultEngine`.
 
 The library's activities keep their windows out of screenshots. A dialog the app draws has a window of its own: show it
 with `unlock.ScreenProtection.show`.
@@ -112,7 +111,7 @@ with `unlock.ScreenProtection.show`.
 - Credential Manager (Android 14+), package `credentials`, built only with `-Prightkit.credentials=true`:
   `RoutingCredentialProviderService`, `ProviderCreateActivity`, `ProviderGetActivity`, `ProviderUnlockActivity`.
 - Release gates: `android/release-gates.gradle.kts`.
-- Rust, feature `vault-jni`: `vault_jni` (argument reading, vault path, envelope answers) and `proof::user_verified`.
+- Rust: `proof::user_verified`.
 
 Device checks not yet run: a get, a create and a password save through Credential Manager; a fill and a save through
 Autofill; a cancel and a not-enrolled prompt in each.

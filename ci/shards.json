@@ -34,7 +34,6 @@
     "rightkit-oauth": 1.6,
     "rightkit-qa": 4.5,
     "rightkit-scheduler": 0.8,
-    "rightkit-tauri-shell": 8.3,
-    "rightkit-vault-workload": 3.8
+    "rightkit-tauri-shell": 8.3
   }
 }

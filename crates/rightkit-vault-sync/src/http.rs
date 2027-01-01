@@ -60,8 +60,8 @@ pub enum ServerTrouble {
 }
 
 /// First-party HTTP client paired with a device-key session cache and bounded 1x retry when a
-/// deviceless fallback account token receives `401 device_token_needed`.
-pub(crate) struct DeviceSession {
+/// deviceless fallback account token receives `401 device_token_needed`. It hands out neither the keys nor a token.
+pub struct DeviceSession {
     client: Client,
     base: String,
     audience: String,
@@ -75,7 +75,7 @@ pub(crate) struct DeviceSession {
 }
 
 impl DeviceSession {
-    pub(crate) fn first_party(
+    pub fn first_party(
         host: &str,
         account: &str,
         keys: impl Into<DeviceSigner>,
@@ -125,7 +125,7 @@ impl DeviceSession {
         })
     }
 
-    pub(crate) fn base(&self) -> &str {
+    pub fn base(&self) -> &str {
         &self.base
     }
 
@@ -256,7 +256,7 @@ impl DeviceSession {
     /// Sends a request built by `build`, retrying once with a freshly signed-in device token if
     /// the request used the fallback token and received `401 device_token_needed`.
     /// Returns `None` if no non-empty bearer token is available.
-    pub(crate) fn send(
+    pub fn send(
         &self,
         build: impl Fn() -> Request,
         cap: usize,
