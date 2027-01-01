@@ -404,7 +404,6 @@ pub struct SupportedStreamConfigRange {
 /// Common iterator types used by backend implementations.
 ///
 /// All backends use these same concrete iterator types for supported stream configurations.
-#[allow(dead_code)]
 pub(crate) mod iter {
     use super::SupportedStreamConfigRange;
 
@@ -487,9 +486,6 @@ impl SupportedStreamConfig {
     }
 }
 
-// Note: Data does not implement `is_empty()` because it always contains a valid audio buffer
-// by design. The buffer may contain silence, but it is never structurally empty.
-#[allow(clippy::len_without_is_empty)]
 impl Data {
     /// Constructor for host implementations to use.
     ///
@@ -519,6 +515,11 @@ impl Data {
     /// [`as_slice`](Self::as_slice) given a sample type that matches the inner sample format.
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    /// Whether the buffer holds no samples.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// The raw slice of memory representing the underlying audio data as a slice of bytes.
@@ -789,7 +790,6 @@ impl From<SupportedStreamConfig> for StreamConfig {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn validate_stream_config(config: &StreamConfig) -> Result<(), Error> {
     if config.channels == 0 {
         return Err(Error::with_message(
@@ -814,7 +814,7 @@ pub(crate) fn validate_stream_config(config: &StreamConfig) -> Result<(), Error>
 
 // If a backend does not provide an API for retrieving supported formats, we query it with a bunch
 // of commonly used rates. This is always the case for WASAPI and is sometimes the case for ALSA.
-#[allow(dead_code)]
+#[cfg(not(target_os = "macos"))]
 pub(crate) const COMMON_SAMPLE_RATES: &[SampleRate] = &[
     // Standard PCM rates and DSD sample rates through DSD512
     5512, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000, 176400,

@@ -6,13 +6,7 @@ use std::io::Error as IoError;
 
 use windows::Win32::Media::Audio;
 
-#[allow(unused_imports)]
-pub use self::device::{
-    default_input_device, default_output_device, Device, Devices, SupportedInputConfigs,
-    SupportedOutputConfigs,
-};
-#[allow(unused_imports)]
-pub use self::stream::Stream;
+use self::device::{default_input_device, default_output_device, Device, Devices};
 use crate::{traits::HostTrait, Error, ErrorKind};
 
 mod device;

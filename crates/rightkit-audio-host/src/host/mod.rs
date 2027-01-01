@@ -1,4 +1,11 @@
-#[cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "windows", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "windows",
+    target_os = "macos"
+))]
 pub(crate) mod equilibrium;
 
 #[cfg(windows)]
@@ -18,11 +25,18 @@ pub(crate) mod coreaudio;
 #[cfg(windows)]
 pub(crate) mod wasapi;
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd"
+))]
 pub(crate) mod latch;
 
 /// Shared error-callback type that hands the callback across thread boundaries.
-#[allow(dead_code)]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) type ErrorCallbackArc = std::sync::Arc<std::sync::Mutex<dyn FnMut(crate::Error) + Send>>;
 
 /// Error-delivery helpers shared by backends that hold an `ErrorCallbackArc`.
@@ -37,7 +51,14 @@ pub(crate) use error_emit::emit_error;
 pub(crate) use error_emit::try_emit_error;
 
 /// Convert a frame count at a given sample rate to a [`std::time::Duration`].
-#[cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "windows", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "windows",
+    target_os = "macos"
+))]
 #[inline]
 pub(crate) fn frames_to_duration(
     frames: crate::FrameCount,
@@ -56,7 +77,6 @@ pub(crate) fn frames_to_duration(
 }
 
 /// Clamps a timestamp so it never precedes one we've already returned.
-#[allow(dead_code)]
 fn non_decreasing(floor: &mut u64, instant: crate::StreamInstant) -> crate::StreamInstant {
     // u64 nanos covers ~585 years of runtime.
     let nanos = instant.as_nanos().min(u64::MAX as u128) as u64;
@@ -65,7 +85,12 @@ fn non_decreasing(floor: &mut u64, instant: crate::StreamInstant) -> crate::Stre
 }
 
 /// Wraps an input data callback so the `capture` timestamp never regresses across callbacks.
-#[allow(dead_code)]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd"
+))]
 pub(crate) fn monotonic_input_callback<D>(
     mut data_callback: D,
 ) -> impl FnMut(&crate::Data, &crate::InputCallbackInfo) + Send + 'static
@@ -82,7 +107,6 @@ where
 }
 
 /// Wraps an output data callback so the `playback` timestamp never regresses across callbacks.
-#[allow(dead_code)]
 pub(crate) fn monotonic_output_callback<D>(
     mut data_callback: D,
 ) -> impl FnMut(&mut crate::Data, &crate::OutputCallbackInfo) + Send + 'static

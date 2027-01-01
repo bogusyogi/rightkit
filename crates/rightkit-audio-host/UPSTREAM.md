@@ -31,9 +31,14 @@
 - A target other than Windows, macOS, Linux, DragonFly, FreeBSD or NetBSD is a `compile_error!`. Upstream gave it a host that finds no device.
 - `windows` comes from the RightKit workspace (0.62) with upstream's features added.
 - Doc comments and doc examples name `rightkit_audio_host`; mentions of removed hosts were edited only in part.
+- Upstream's lint waivers are removed and their causes fixed: items used on only some systems are `cfg`-gated to them; the unused `AudioObjectPropertyListener::remove` and unused WASAPI re-exports are deleted; `Data::is_empty` is added; the two CoreAudio scope checks are `if` instead of `match`; the ALSA timestamp conversion widens through `i128`; the unreachable `_` arm of device equality is gone.
 - Runtime names are unchanged: thread names (`cpal_alsa_in` and others) and the macOS loopback device identifier.
 
-For Windows, macOS and Linux with default features, the code is upstream's.
+Apart from the lint fixes above, the code for Windows, macOS and Linux with default features is upstream's.
+
+## Lint waivers kept from upstream
+
+None.
 
 ## Linux
 

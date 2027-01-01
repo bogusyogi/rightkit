@@ -187,13 +187,14 @@ impl From<ErrorKind> for Error {
 
 /// Extension trait for attaching a context message to a [`Result`] whose error converts into
 /// [`rightkit_audio_host::Error`].
-#[allow(dead_code)]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) trait ResultExt<T> {
     /// Converts the error via [`Into<rightkit_audio_host::Error>`] and prepends `msg`, yielding
     /// `"<msg>: <original error>"` as the message.
     fn context(self, msg: impl Display) -> Result<T, Error>;
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl<T, E: Into<Error>> ResultExt<T> for Result<T, E> {
     fn context(self, msg: impl Display) -> Result<T, Error> {
         self.map_err(|e| {

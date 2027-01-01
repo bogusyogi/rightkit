@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+#[cfg(target_os = "macos")]
 use crate::ChannelCount;
 
 /// Describes an audio device with structured metadata.
@@ -389,7 +390,7 @@ pub(crate) fn direction_from_caps(has_input: bool, has_output: bool) -> DeviceDi
 }
 
 /// Determines device direction from input/output channel counts.
-#[allow(dead_code)]
+#[cfg(target_os = "macos")]
 pub(crate) fn direction_from_counts(
     input_channels: Option<ChannelCount>,
     output_channels: Option<ChannelCount>,

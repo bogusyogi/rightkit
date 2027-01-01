@@ -123,7 +123,6 @@ macro_rules! impl_platform_host {
         /// Contains a platform-specific [`Device`] implementation.
         #[doc(hidden)]
         #[derive(Clone)]
-        #[allow(clippy::large_enum_variant)]
         pub enum DeviceInner {
             $(
                 $(#[cfg($feat)])?
@@ -595,14 +594,12 @@ macro_rules! impl_platform_host {
         use std::hash::{Hash, Hasher};
 
         impl PartialEq for DeviceInner {
-            #[allow(unreachable_patterns)]
             fn eq(&self, other: &DeviceInner) -> bool {
                 match (self, other) {
                     $(
                         $(#[cfg($feat)])?
                         (DeviceInner::$HostVariant(a), DeviceInner::$HostVariant(b)) => a == b,
                     )*
-                    _ => false,
                 }
             }
         }

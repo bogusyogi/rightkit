@@ -468,7 +468,6 @@ impl Device {
     }
 
     // Logic re-used between `supported_input_configs` and `supported_output_configs`.
-    #[allow(clippy::cast_ptr_alignment)]
     fn supported_configs(
         &self,
         scope: AudioObjectPropertyScope,
@@ -561,15 +560,11 @@ impl Device {
 
             ranges.set_len(n_ranges);
 
-            #[allow(non_upper_case_globals)]
-            match scope {
-                kAudioObjectPropertyScopeInput | kAudioObjectPropertyScopeOutput => {}
-                _ => {
-                    return Err(Error::with_message(
-                        ErrorKind::UnsupportedOperation,
-                        "Unexpected audio property scope",
-                    ))
-                }
+            if scope != kAudioObjectPropertyScopeInput && scope != kAudioObjectPropertyScopeOutput {
+                return Err(Error::with_message(
+                    ErrorKind::UnsupportedOperation,
+                    "Unexpected audio property scope",
+                ));
             }
             let buffer_size = get_io_buffer_frame_size_range(self.audio_device_id)?;
 
@@ -651,15 +646,11 @@ impl Device {
                 }
             };
 
-            #[allow(non_upper_case_globals)]
-            match scope {
-                kAudioObjectPropertyScopeInput | kAudioObjectPropertyScopeOutput => {}
-                _ => {
-                    return Err(Error::with_message(
-                        ErrorKind::UnsupportedOperation,
-                        "Unexpected audio property scope",
-                    ))
-                }
+            if scope != kAudioObjectPropertyScopeInput && scope != kAudioObjectPropertyScopeOutput {
+                return Err(Error::with_message(
+                    ErrorKind::UnsupportedOperation,
+                    "Unexpected audio property scope",
+                ));
             }
             let buffer_size = get_io_buffer_frame_size_range(self.audio_device_id)?;
 
@@ -691,9 +682,6 @@ impl Device {
 }
 
 impl Device {
-    #[allow(clippy::cast_ptr_alignment)]
-    #[allow(clippy::while_immutable_condition)]
-    #[allow(clippy::float_cmp)]
     fn build_input_stream_raw<D, E>(
         &self,
         config: StreamConfig,

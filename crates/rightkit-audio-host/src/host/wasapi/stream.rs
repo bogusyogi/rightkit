@@ -613,7 +613,6 @@ fn run_input(
     data_callback: &mut dyn FnMut(&Data, &InputCallbackInfo),
     error_callback: &ErrorCallbackArc,
 ) {
-
     let stream = &run_ctxt.stream;
     let scratch_len = if stream.sample_format == SampleFormat::I24 {
         stream.max_frames_in_buffer as usize * stream.bytes_per_frame as usize / size_of::<i32>()
@@ -651,7 +650,6 @@ fn run_output(
     data_callback: &mut dyn FnMut(&mut Data, &OutputCallbackInfo),
     error_callback: &ErrorCallbackArc,
 ) {
-
     // The clock frequency is constant for the stream's lifetime.
     let clock_frequency = match unsafe { run_ctxt.stream.audio_clock.GetFrequency() }
         .context("Failed to get audio clock frequency")
@@ -865,10 +863,7 @@ fn process_output(
 
         if stream.sample_format == SampleFormat::I24 {
             // WASAPI stores i24 in the upper bits
-            #[expect(
-                clippy::cast_ptr_alignment,
-                reason = "WASAPI guarantees the buffer to be aligned to a frame boundary"
-            )]
+            // WASAPI guarantees the buffer to be aligned to a frame boundary.
             let buffer_slice_i32 = slice::from_raw_parts_mut(buffer.cast::<i32>(), len);
             for sample in buffer_slice_i32 {
                 *sample <<= 8;

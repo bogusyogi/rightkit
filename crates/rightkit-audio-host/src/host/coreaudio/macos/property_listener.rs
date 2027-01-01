@@ -46,14 +46,6 @@ impl AudioObjectPropertyListener {
         })
     }
 
-    /// Explicitly remove the property listener.
-    /// Use this method if you need to explicitly handle failure to remove
-    /// the property listener.
-    #[allow(dead_code)]
-    pub fn remove(mut self) -> Result<(), Error> {
-        self.remove_inner()
-    }
-
     fn remove_inner(&mut self) -> Result<(), Error> {
         unsafe {
             coreaudio::Error::from_os_status(AudioObjectRemovePropertyListener(

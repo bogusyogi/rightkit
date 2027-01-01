@@ -816,7 +816,6 @@ impl StreamInner {
             }
         }
     }
-
 }
 
 struct StreamWorkerContext {
@@ -882,7 +881,6 @@ fn input_stream_worker(
     error_callback: &mut (dyn FnMut(Error) + Send + 'static),
     timeout: Option<Duration>,
 ) {
-
     let mut ctxt = StreamWorkerContext::new(&timeout, stream, &rx);
     loop {
         if stream.dropping.load(Ordering::Acquire) {
@@ -929,7 +927,6 @@ fn output_stream_worker(
     error_callback: &mut (dyn FnMut(Error) + Send + 'static),
     timeout: Option<Duration>,
 ) {
-
     let mut ctxt = StreamWorkerContext::new(&timeout, stream, &rx);
 
     loop {
@@ -1222,9 +1219,9 @@ fn process_output(
 // Adapted from `timestamp2ns` here:
 // https://fossies.org/linux/alsa-lib/test/audio_time.c
 #[inline]
-#[allow(clippy::unnecessary_cast)]
 fn timespec_to_nanos(ts: libc::timespec) -> i64 {
-    ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64
+    // The field types differ between 32 and 64 bit targets; widening casts are meaningful on both.
+    (ts.tv_sec as i128 * 1_000_000_000 + ts.tv_nsec as i128) as i64
 }
 
 // Adapted from `timediff` here:
