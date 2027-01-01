@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (386)
+## Rust crates (387)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -400,6 +400,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-wait` | crates.io | 0.1.0 | 0.1.0 | ok | wait | Named timer waits: poll a check until a deadline, or settle for a fixed interval, on a thread or on tokio. |
 | `rightkit-web-extract` | crates.io | 0.1.4 | 0.1.4 | ok | article-extraction | Article extraction without transport: readable-text parsing, title and redirect resolution, blocked-page detection, BM25 fit filtering, and extraction-ladder decisions. |
 | `rightkit-web-session` | crates.io | 0.4.0 | 0.4.0 | ok | web-session | Agent browser logins: one owner-approved Chromium session at a time on the login profile, with a network policy limited to the approved sites, a live view for the owner and signed approvals. |
+| `rightkit-webview2` | crates.io | 0.0.1 | none recorded | never published |  | RightKit's copy of the webview2-com and webview2-com-sys bindings for the WebView2 COM APIs (Windows) |
 | `rightkit-win-ui` | crates.io | 0.1.5 | 0.1.5 | ok | win32-ui-toolkit | Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons. Empty on other systems. |
 | `rightkit-workflow` | crates.io | 0.2.6 | 0.2.6 | ok | scenario-runtime | Shared scenario interpreter and durable state machine for the RightKit scenario runtime (RK8): perform separated from observe_until, idempotency keys, append-only fsync journal, leases with fencing tokens, cooperative cancellation, retake replay, and a remote worker transport trait boundary |
 
