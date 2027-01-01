@@ -256,7 +256,7 @@ fn check_argument(argument: &str) -> Result<(), ShellError> {
 const PROFILE_RELEASE_LIMIT: Duration = Duration::from_secs(10);
 
 /// Waits until no WebView2 process holds this app's profile: the folder in [`ENV_USER_DATA_FOLDER`], or else
-/// `default_folder`. One that stays is left over from the last run, as the caller is the only instance: it is ended.
+/// `default_folder`. One that stays is ended when the app that started it is gone.
 #[cfg(windows)]
 pub(crate) fn wait_for_released_profile(default_folder: &Path) {
     let folder = std::env::var_os(ENV_USER_DATA_FOLDER)

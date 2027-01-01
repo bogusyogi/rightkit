@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.14
+
+- Fixed (Windows): a test copy of an app that shares the profile of the installed one could end the WebView2 processes of the installed app while it ran. Only processes whose app is gone are ended.
+
 ## 0.10.13
 
 - Fixed (Windows): an app opened again while a WebView2 process of its last run still held the profile could not create its window and ended. After the wait of ten seconds the app now ends that process, and only that, and starts.
