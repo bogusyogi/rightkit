@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** `rightkit-password-vault` is no longer a dependency, and the features `driver`, `mirror`, `worker-auth` and `record-store` are gone with the modules `driver`, `mirror` and `worker_auth`. They worked on Ward's vault and are Ward's; the source is at RightKit commit `12d046c20e`.
+- **Breaking:** the code that stays reaches a vault only through small interfaces the host implements: `header_sync::HeaderVault`, `BrowserVault` and `recovery_wraps::RecoveryWrapForm`. What it checks, the order, the signed and stored bytes and the domain strings are unchanged, and held by vectors computed outside this crate.
+- **Breaking:** `SyncClient::check_record` returns a `CheckedHeader` that only it can make, and `take_checked_header` takes nothing else.
+- `header_sync`, `recovery_wraps` and `sign_in_browser` need no feature now.
+- Public for the host that owns the driver: `http::DeviceSession` (`first_party`, `base`, `send`; it hands out no key and no token), `SyncClient::follow_roster`, `check_record` and `take_checked_header`.
+
 ## 0.3.10
 
 - A pass asks for all it reads in one request (`SyncServer::read_ahead`), and a push brings back the log after it. A server without `POST /v2/sync/batch` is asked call by call as before.

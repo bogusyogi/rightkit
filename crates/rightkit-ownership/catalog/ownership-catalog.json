@@ -4709,17 +4709,6 @@
       ]
     },
     {
-      "package": "rightkit-password-vault",
-      "capability": "password-vault",
-      "summary": "Local encrypted credential vault: password plus device Secret Key unlock, per-collection and per-item-revision keys, exact-origin matching, pure agent policy decision and password generator; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-pdf",
       "capability": "pdf-engine",
       "summary": "Product-neutral PDF engine: inspect, compose (source-text replace / add text / OCR correction), font subsetting, staged atomic save, plus optional page merge/select and text extraction",
@@ -6247,132 +6236,9 @@
       ]
     },
     {
-      "package": "rightkit-vault-agent",
-      "capability": "vault-agent",
-      "summary": "Engine side of agent access to a rightkit-password-vault: pairing, grants, the approval queue, receipts, per-principal SSH signing and vault.agent.call, which runs the connector gateway inside the engine so no secret reaches an agent.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
-        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
-      ]
-    },
-    {
-      "package": "rightkit-vault-cli",
-      "capability": "vault-cli",
-      "summary": "Command-line access to a vault: secret references, .env profiles, templates, owner-approved read, run and inject, shell completions; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-connectors",
-      "capability": "vault-connectors",
-      "summary": "Typed service connectors for the RightPass broker: fixed host, method and path template per action, policy-gated, request-forgery guarded, allow-listed redacted responses and a receipt per call; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-engine",
-      "capability": "vault-engine",
-      "summary": "Engine-process modules around the vault command set: import and export, health, passkey service, browser lock signal, SSH agent endpoints, agent wiring to those endpoints, lock on session and power events; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-vault-extension-wasm",
       "capability": "vault-extension-wasm",
       "summary": "The decisions of the password-vault browser extension compiled to WebAssembly: frame and origin checks, lockdown, fill planning, message routing, popup views and request signing; built into @rightkit/vault-extension-core; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-health",
-      "capability": "vault-health",
-      "summary": "Local reused, duplicate, weak and old credential detection reporting ids and scores only, plus an opt-in k-anonymity breach check behind a trait; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-import",
-      "capability": "vault-import-export",
-      "summary": "Import of NordPass, 1Password, Bitwarden, KeePass XML and FIDO Credential Exchange exports into vault item shapes with a no-secret reconciliation report, and a passphrase-sealed export; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-mcp",
-      "capability": "vault-agent-mcp",
-      "summary": "Vault agent surface: typed-tools-only MCP server over stdio and a thin Rust SDK; every access decision is made by policy::authorize inside the engine, which runs the connectors gateway so no credential reaches this crate; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-native-host",
-      "capability": "vault-native-host",
-      "summary": "Browser native-messaging host for the Right Suite password vault: bounded length-prefixed JSON on stdio, the calling extension checked against the host manifest's allowlist, and a four-method surface (matches, fill, capture, status) that decides every fill with the credential matcher.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
-        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
-      ]
-    },
-    {
-      "package": "rightkit-vault-provider",
-      "capability": "vault-provider",
-      "summary": "Shared core of a vault's platform providers: open the vault file with a root key, list and reveal logins for a verified target, save a login, create and sign passkeys through rightkit-passkeys, enrol a phone, fill cards and addresses, and the AutoFill calls of a read-only copy; safe Rust, no JNI, no C ABI; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-provider-ffi",
-      "capability": "vault-provider-ffi",
-      "summary": "C ABI over rightkit-vault-provider for a native host's static library: open with a root key, list identities, fill, save, create and sign passkeys, enrol and generate, with zeroing buffers; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-ssh",
-      "capability": "vault-ssh-agent",
-      "summary": "RightPass sign-only SSH agent: ssh-agent wire protocol server over a stream, session-bind verification, per-key host/session/confirm/expiry policy, engine-side signing helper; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -6406,28 +6272,6 @@
       "package": "rightkit-vault-sync-worker",
       "capability": "vault-sync-cloudflare-worker",
       "summary": "Cloudflare Workers (wasm32-unknown-unknown + D1/R2) host over rightkit-vault-sync-server implementing rightkit-sync-http/1 and rightkit-sync-v2/1 (with D1 migrations and single-owner deploy/backup/restore scripts); declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-wasm",
-      "capability": "vault-wasm-binding",
-      "summary": "WebAssembly binding of the RightPass vault core for the web vault: wasm-bindgen VaultCore over rightkit-password-vault with an in-memory, no-filesystem vault; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-vault-workload",
-      "capability": "vault-workload",
-      "summary": "Vault access for unattended machines: signed expiring workload credentials, secrets sealed to one machine, signed revocation lists, OIDC sign-in and the broker that enforces them; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

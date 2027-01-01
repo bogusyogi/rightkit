@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 (unreleased)
+
+- Needs `rightkit-vault-sync` 0.4.0.
+
 ## 0.3.1
 
 - Serves `POST /v2/sync/batch` (`rightkit-vault-sync-server-core` 0.2.2).

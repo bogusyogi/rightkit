@@ -167,21 +167,29 @@ pub fn enroll_body(entry: &RosterEntry) -> Value {
     json!({ "entry": entry })
 }
 
+/// An unlocked vault as [`sign_in_browser`] fills it. Implement it by handing each call to the vault's own method.
+pub trait BrowserVault {
+    fn account(&self) -> &str;
+    fn export_root_key(&self) -> Result<Zeroizing<[u8; 32]>>;
+    /// Adds the collection with its newest key. One the vault already has is not an error.
+    fn adopt_collection(&mut self, id: &str, name: &str, epoch: u64, key: &[u8; 32]) -> Result<()>;
+    fn import_collection_key(&mut self, id: &str, epoch: u64, key: &[u8; 32]) -> Result<()>;
+}
+
 /// A browser that has just opened the vault's header with the password: check the device list, take the collection
 /// keys into `vault` from the wraps to the sign-in device, and make the entry that enrolls `new`.
 ///
 /// The device list comes from the Worker and is not trusted by itself. It must replay from its first entry and hold an
 /// active sign-in device with the keys this vault's root gives, whose own signature covers the chain up to there, which
 /// the Worker cannot make.
-#[cfg(feature = "worker-auth")]
 pub fn sign_in_browser(
     state: &SignInState,
-    vault: &mut rightkit_password_vault::Vault,
+    vault: &mut dyn BrowserVault,
     new: &DeviceKeys,
 ) -> Result<RosterEntry> {
     let account = vault.account().to_string();
-    let root_key = vault.export_root_key().map_err(|_| Error::BadKey)?;
-    let sign_in = sign_in_device_keys(root_key.expose(), &account)?;
+    let root_key = vault.export_root_key()?;
+    let sign_in = sign_in_device_keys(&root_key, &account)?;
     let first = state.roster.first().ok_or(Error::NotEnrolled)?;
     let mut roster = Roster::new(&account, first.device.clone());
     for entry in &state.roster {
@@ -198,20 +206,14 @@ pub fn sign_in_browser(
                 .insert(wrap.epoch, (key, name));
         }
     }
-    let kept = |_| Error::BadKey;
     for (collection, epochs) in keys {
         let Some((epoch, (key, name))) = epochs.iter().next_back() else {
             continue;
         };
         let name = name.as_deref().unwrap_or(collection);
-        match vault.adopt_collection(collection, name, *epoch, key) {
-            Ok(_) | Err(rightkit_password_vault::Error::AlreadyExists) => {}
-            Err(_) => return Err(Error::BadKey),
-        }
+        vault.adopt_collection(collection, name, *epoch, key)?;
         for (older, (key, _)) in &epochs {
-            vault
-                .import_collection_key(collection, *older, key)
-                .map_err(kept)?;
+            vault.import_collection_key(collection, *older, key)?;
         }
     }
     Ok(entry)
@@ -265,6 +267,33 @@ mod tests {
         assert_eq!(member.roster().sign_in_devices(), [new.id().clone()]);
         assert!(enroll_with_sign_in(member.roster(), &old, &DeviceKeys::generate()?).is_err());
         assert_eq!(member.rotation_demands().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_browser_gets_every_key_and_trusts_no_other_device_list() -> Result<()> {
+        let mut member = SyncClient::create(ACCOUNT, DeviceKeys::generate()?, Config::default())?;
+        member.register_collection("c1", &[5; 32])?;
+        member.enroll_sign_in_device(&sign_in_device_keys(&[9; 32], ACCOUNT)?)?;
+        let state = SignInState {
+            header: Value::Null,
+            roster: member.roster().entries().to_vec(),
+            wraps: member.pending_wraps_for_test().to_vec(),
+            recovery_wraps: Vec::new(),
+            record: Value::Null,
+        };
+        let new = DeviceKeys::generate()?;
+        let mut vault = crate::memory_vault::MemoryVault::new(ACCOUNT, "made up", [9; 32])?;
+        let entry = sign_in_browser(&state, &mut vault, &new)?;
+        let mut roster = member.roster().clone();
+        roster.apply(&entry)?;
+        assert!(roster.is_active(new.id()));
+        assert_eq!(vault.keys.get(&("c1".to_string(), 1)), Some(&[5; 32]));
+
+        // The list of an account whose sign-in device comes from another root key enrolls nothing and gives no key.
+        let mut other = crate::memory_vault::MemoryVault::new(ACCOUNT, "made up", [8; 32])?;
+        assert!(sign_in_browser(&state, &mut other, &new).is_err());
+        assert!(other.keys.is_empty());
         Ok(())
     }
 }

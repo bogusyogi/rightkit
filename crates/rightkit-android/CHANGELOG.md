@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- **Breaking:** the feature `vault-jni` is gone with its modules (`account`, `launcher`, `phone`, `screen`, `sync_flow`, `vault_exports`, `vault_jni`). They worked on Ward's vault and are in Ward's crate `ward-vault-jni`. The Kotlin module, its classes and `NativeVault.kt` are unchanged.
+
 ## 0.4.1
 
 - Built on `rightkit-vault-provider` 0.2.0. No change of its own.

@@ -1,0 +1,55 @@
+{
+  "about": "Fixed bytes of the signed header, the root wrap's associated data, the vault's synced-header mark and the recovery wrap MAC. Computed outside this crate from the written format, with made-up values. A change here breaks devices that already sync.",
+  "account": "acct_vectors_1",
+  "record": {
+    "suite": 2,
+    "account": "acct_vectors_1",
+    "version": 7,
+    "header": {
+      "format": "rightkit-password-vault/3",
+      "suite": 1,
+      "vaultId": "acct_vectors_1",
+      "kdf": {
+        "memoryKib": 65536,
+        "iterations": 3,
+        "lanes": 1
+      },
+      "saltHex": "10101010101010101010101010101010",
+      "rootKey": {
+        "n": "212121212121212121212121212121212121212121212121",
+        "c": "323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232"
+      },
+      "integrity": {
+        "n": "434343434343434343434343434343434343434343434343",
+        "c": "54545454545454545454545454545454"
+      }
+    },
+    "signer": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "roots": [
+      {
+        "recipient": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "encapsulated": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "sealed": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+      }
+    ],
+    "replaces": [
+      "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
+    ],
+    "signature": ""
+  },
+  "signing_bytes_sha256": "140d41ac7acc141c855360b40404dca5dd731a6a7225561fefd855757dc1fc76",
+  "signing_bytes_len": 717,
+  "root_aad_hex": "000000000000001c72696768746b69742d7661756c742d73796e632f6865616465722f31000000000000000e616363745f766563746f72735f31000000000000000700000000000000206232623262326232623262326232623262326232623262326232623262326232",
+  "header_digest_hex": "52158a509ce3c118039dce8e59c6125ca3df5e15416dc5ae648b85a71a3945da",
+  "root_key_hex": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+  "wrap": {
+    "suite": 1,
+    "method": "code",
+    "root": {
+      "n": "656565656565656565656565656565656565656565656565",
+      "c": "767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676"
+    }
+  },
+  "made_at": 1700000000,
+  "wrap_mac_hex": "1ac65ce22efc1edc83f1b745058b4c3d4b0f9806853bf3ff1e9349925fd2c776"
+}
