@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- New `secret_check` (`detect`, `find_spans`, `SecretSpan`): what a pushed memory may not hold, the same code, classes and offsets as `rightkit-context-store`'s push check, here so a host needs no engine crate for it. It is not `screening::screen`.
 - Breaking (feature `transcript-host`): `TranscriptSources::sync_protected` and `sync_local` take one more argument, `account`, which names the Codex sessions folder and the Claude `sessions` folders (`AccountFolders`). The host finds them; `rightkit-chat-bridge` is no longer a dependency. `account` is not asked when the protected settings cannot be read or the lane is off.
 - Breaking: `MemoryTier`, `MemoryEntry` and `default_scope` are declared in this crate, at the same paths and with the same JSON, and `rightkit-memory-core` is no longer a dependency. A client no longer pulls in the engine. Code that handed this crate a `rightkit_memory_core::MemoryTier` or `MemoryEntry` value must convert it: the two are now different Rust types with one wire shape.
 

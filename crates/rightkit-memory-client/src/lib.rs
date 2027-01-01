@@ -15,6 +15,7 @@ pub mod enrolment;
 pub mod host_client;
 pub mod membrane;
 pub mod screening;
+pub mod secret_check;
 pub mod store;
 #[cfg(feature = "transcript-host")]
 pub mod transcript_host;
