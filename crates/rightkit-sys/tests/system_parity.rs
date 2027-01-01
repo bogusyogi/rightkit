@@ -213,6 +213,9 @@ fn cpu_use_and_disk_counters_of_a_busy_process_match() {
         theirs.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[a_pid]), true);
         mine.refresh_processes(ours::ProcessesToUpdate::Some(&[b_pid]), true);
     };
+    // sysinfo on Linux gives no percentage when its first reading of a process found no CPU time at
+    // all, as a test program that has only just started has. Let the busy thread use some first.
+    std::thread::sleep(Duration::from_millis(500));
     refresh();
     std::thread::sleep(Duration::from_secs(2));
     refresh();

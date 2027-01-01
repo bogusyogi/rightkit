@@ -262,7 +262,7 @@ pub(super) fn memory() -> Option<Memory> {
         let swap: Option<libc::xsw_usage> = control(&mut [libc::CTL_VM, libc::VM_SWAPUSAGE]);
         let page = u64::try_from(libc::sysconf(libc::_SC_PAGESIZE)).ok()?;
         let mut stat: libc::vm_statistics64 = std::mem::zeroed();
-        let mut count = libc::HOST_VM_INFO64_COUNT as u32;
+        let mut count = libc::HOST_VM_INFO64_COUNT;
         if host_statistics64(
             mach_host_self(),
             libc::HOST_VM_INFO64,
