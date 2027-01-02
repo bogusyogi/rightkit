@@ -97,7 +97,6 @@ pub mod record;
 pub mod review;
 pub mod sandbox;
 pub mod search;
-pub mod send;
 pub mod sidecar;
 pub mod speech_client;
 pub mod spend;
@@ -169,7 +168,6 @@ pub fn all() -> Vec<(&'static str, Probe)> {
         ("rightkit-review", review::probe),
         ("rightkit-sandbox", sandbox::probe),
         ("rightkit-search", search::probe),
-        ("rightkit-send", send::probe),
         ("rightkit-sidecar", sidecar::probe),
         ("rightkit-speech-client", speech_client::probe),
         ("rightkit-spend", spend::probe),

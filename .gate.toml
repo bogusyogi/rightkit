@@ -425,14 +425,6 @@ features = "sequence,control_plane"
 features = "tracing,timeline"
 # Only these tests: with the feature on, the service tests would announce themselves on the real network.
 
-[workspace.rightkit-send]
-features = "mesh"
-
-[workspace.rightkit-send-core]
-extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send-core --locked --release --features bonjour --lib --no-run" }]
-extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send-core --locked --release --features bonjour --lib bonjour::" }]
-# The application picks the SQLite library; Windows has none of its own to link.
-
 [workspace.rightkit-speech-client]
 features = "dictation"
 
@@ -500,9 +492,6 @@ features = "benchmarks"
 
 [workspace.rightkit-agent-task-contract]
 features = "cli"
-
-[workspace.rightkit-remote-run]
-features = "engine"
 
 [workspace.rightkit-fs]
 features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
@@ -600,9 +589,6 @@ features = "profile"
 
 [workspace.rightkit-spend]
 features = "project-budgets"
-
-[workspace.rightkit-assist]
-features = "host,journal,google"
 
 [workspace.rightkit-agent-engine-attention]
 features = "host"
