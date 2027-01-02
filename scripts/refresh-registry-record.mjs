@@ -42,17 +42,19 @@ async function cargoIndexLatest(name, get) {
   const response = await get(url, { headers: { accept: "text/plain", "user-agent": "refresh-registry-record" }, signal: AbortSignal.timeout(15_000) });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  return newestStable(await response.text());
+  return newestStable(await response.text()) ?? { yanked: true };
 }
 export async function cratesLatest(name, get = fetch) {
   try {
     const v = await cargoIndexLatest(name, get);
-    return v ? { version: v } : { error: `the crates.io index has no stable version of ${name}`, absent: true };
+    if (v?.yanked) return v;
+    return v ? { version: v } : { error: `the crates.io index has no crate ${name}`, absent: true };
   } catch (error) { return { error: error.message }; }
 }
 /**
  * The registry record with every recorded entry set to what its registry serves. A name in `units` that is not recorded is added when its
- * registry serves it; a recorded name is never removed.
+ * registry serves it; a recorded name is never removed. A crate whose every stable version is yanked keeps its entry: crates.io never
+ * takes that version again.
  */
 export async function refreshed(record, { npm = npmLatest, crates = cratesLatest, only = [], units = {} } = {}) {
   const next = structuredClone(record);
@@ -67,7 +69,7 @@ export async function refreshed(record, { npm = npmLatest, crates = cratesLatest
     }
     for (const name of names) {
       const have = recorded[name]; const got = found.get(name);
-      if (got.absent && have === undefined) continue; // not published yet
+      if (got.yanked || (got.absent && have === undefined)) continue; // nothing served now, or not published yet
       if (got.error) { errors.push(`${ecosystem} ${name}: ${got.error}`); continue; }
       if (got.version !== have) { next.registry[ecosystem][name] = got.version; changes.push(`${ecosystem} ${name}: ${have ?? "new"} -> ${got.version}`); }
     }
