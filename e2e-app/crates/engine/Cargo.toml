@@ -64,7 +64,6 @@ rightkit-record = { path = "../../../crates/rightkit-record" }
 rightkit-review = { path = "../../../crates/rightkit-review" }
 rightkit-sandbox = { path = "../../../crates/rightkit-sandbox" }
 rightkit-search = { path = "../../../crates/rightkit-search" }
-rightkit-send = { path = "../../../crates/rightkit-send" }
 rightkit-speech-client = { path = "../../../crates/rightkit-speech-client" }
 rightkit-spend = { path = "../../../crates/rightkit-spend" }
 rightkit-sync = { path = "../../../crates/rightkit-sync", features = ["cipher"] }

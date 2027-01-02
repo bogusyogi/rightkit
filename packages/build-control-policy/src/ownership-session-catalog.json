@@ -80,16 +80,6 @@
       ]
     },
     {
-      "package": "rightkit-agent-alerts",
-      "capability": "usage-limit-alerts",
-      "summary": "Threshold, reset and limit detection over usage meters",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-agent-coding-tools",
       "capability": "agent-coding-tools",
       "summary": "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`.; declaration-only detection (no precise implementation fingerprint)",
@@ -957,17 +947,6 @@
       ]
     },
     {
-      "package": "rightkit-app-manager",
-      "capability": "app-manager",
-      "summary": "Installed-app management; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-app-settings",
       "capability": "settings-persistence",
       "summary": "Versioned per-app settings persistence: migrations, typed defaults, atomic writes, corruption recovery, change events.",
@@ -1078,17 +1057,6 @@
       "policyNotes": [
         "Internal unpublished crate; Parakeet/Whisper feature qualification required.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
-      ]
-    },
-    {
-      "package": "rightkit-assist",
-      "capability": "agent-noticing-loop",
-      "summary": "Noticing loop for an always-on assistant: signals, code sorting, booking extraction, tools-off triage contract, typed facts, checks, standing instructions and occurrences over a storage trait; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Declaration-only: dependency declarations do not verify integration.",
-        "Unpublished (name not approved); listed so the catalog and the inventory hygiene check agree."
       ]
     },
     {
@@ -1726,17 +1694,6 @@
       ]
     },
     {
-      "package": "rightkit-clipboard-history",
-      "capability": "clipboard-history",
-      "summary": "Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-cloudflare-setup",
       "capability": "cloudflare-worker-setup",
       "summary": "Direct Cloudflare API provisioning for prebuilt Workers, D1 databases, R2 buckets, Durable Object migrations, vars, secrets, cron schedules, and Realtime TURN keys over rightkit-oauth and rightkit-http without wrangler or Node; declaration-only detection",
@@ -2229,17 +2186,6 @@
       ]
     },
     {
-      "package": "rightkit-desktop-tweaks",
-      "capability": "desktop-tweaks",
-      "summary": "Desktop tweaks: the Windows global keyboard layer with Mac-style editing shortcuts, screenshot hot keys, hook hub and key injection; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-device",
       "capability": "tauri-host-adapters",
       "summary": "Native host services for Right Suite Tauri license and device adapters.",
@@ -2270,31 +2216,9 @@
       ]
     },
     {
-      "package": "rightkit-device-link",
-      "capability": "device-link-reliable",
-      "summary": "Reliable ordered delivery between linked devices over a relay: sequence numbers, ACK on handler accept, bounded fragments and buffers, replay after reconnect, skip markers",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Declaration-only: apps call this crate instead of hand-rolling ordering, ACK or replay over a relay.",
-        "Sans-IO: the transport, encryption and queue persistence stay with the caller."
-      ]
-    },
-    {
       "package": "rightkit-device-link-core",
       "capability": "device-link-core",
       "summary": "Transport-agnostic device link: pairing, paired-device registry, device circle, per-request authorization and phone policy; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-device-link-host",
-      "capability": "device-link-host",
-      "summary": "One computer's device link as a service: pairing, paired devices, the device circle, the mesh, the phone door, the mailbox and relay admission.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -3180,17 +3104,6 @@
       ]
     },
     {
-      "package": "rightkit-health",
-      "capability": "health-records",
-      "summary": "Typed health records (medication, allergy, condition, lab result, observation, visit) and the read side of the health port: a host-built authentication context, per-verb exposure and minimised facts for a model; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Declaration-only: dependency declarations do not verify integration.",
-        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
-      ]
-    },
-    {
       "package": "rightkit-hooks",
       "capability": "lifecycle-hooks",
       "summary": "Native pair of @rightkit/hooks: typed Claude Code and Codex hook payloads, a deadline-bound dispatcher that always exits 0, exact per-event output builders, and emitted/observed delivery receipts.",
@@ -3544,29 +3457,6 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-launcher-win",
-      "capability": "launcher-win",
-      "summary": "Windows launcher services for Store apps, snippet expansion, type-ahead and launcher chat.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
-        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
-      ]
-    },
-    {
-      "package": "rightkit-ledger",
-      "capability": "finance-ledger",
-      "summary": "Typed finance records (account, transaction, bill, budget, liability, holding) in minor units with currency, and the read side of the ledger port: a host-built authentication context, per-verb exposure and minimised facts for a model; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Declaration-only: dependency declarations do not verify integration.",
-        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
       ]
     },
     {
@@ -4198,27 +4088,6 @@
       ]
     },
     {
-      "package": "rightkit-notch-settings",
-      "capability": "notch-app-settings",
-      "summary": "The settings file of a notch app: schema, limits, persisted words, rules and live copy",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-notch-ui",
-      "capability": "notch-ui",
-      "summary": "Notch drawing core: edge-aware geometry, spring motion, hover card model and a software renderer for ring gauges and cards; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-notifications",
       "capability": "notifications",
       "summary": "Neutral native notifications owner: Client, Notification builder, replace keys, Handle update and close, Permission, Capabilities, activation callback, dock and taskbar badges, without Tauri",
@@ -4776,17 +4645,6 @@
       ]
     },
     {
-      "package": "rightkit-people",
-      "capability": "people-households",
-      "summary": "People and households for an assistant: person, human principal, household, membership, delegation, emergency-access and share-grant records, the authentication context every read and write takes, and the checks that decide them; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Declaration-only: dependency declarations do not verify integration.",
-        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
-      ]
-    },
-    {
       "package": "rightkit-pipeline",
       "capability": "generation-pipeline",
       "summary": "Generation pipeline client: drive an installed generation engine (submit, follow, import), crash-safe journal and recovery, model catalog checks.; declaration-only detection (no precise implementation fingerprint)",
@@ -5148,17 +5006,6 @@
       ]
     },
     {
-      "package": "rightkit-remote-run",
-      "capability": "remote-run",
-      "summary": "Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-remote-terminal",
       "capability": "remote-terminal-client",
       "summary": "SSH terminal client over any byte stream with a pinned host key and named tmux sessions.; declaration-only detection (no precise implementation fingerprint)",
@@ -5442,28 +5289,6 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
-      ]
-    },
-    {
-      "package": "rightkit-send",
-      "capability": "nearby-sharing",
-      "summary": "Nearby file and text sharing over the open LocalSend v2 protocol: TLS identity pinning, per-device trust, macOS Bonjour discovery. Product-neutral; the host supplies identity, paths and policy.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-send-core",
-      "capability": "nearby-sharing-core",
-      "summary": "The lower half of rightkit-send: the LocalSend wire and TLS identity, discovery, the identity store and hand-over, and a desktop surface's reader of the sharing service. Apps depend on rightkit-send.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
