@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.12
+
+- Fixed: on Windows, a double-click on a page's text while its scripts run opens the editor. The page view used to fail with "Something went wrong", because the editor looked into the new frame before it had a body.
+
 ## 0.3.11
 
 - Fixed: double-click editing, Find, links, zoom and the kept scroll position work on a page that has its own Content-Security-Policy. The page's policy used to block the app's own script; it still applies to everything the page wrote.
