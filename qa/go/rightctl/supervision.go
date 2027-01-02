@@ -43,6 +43,29 @@ func approved(env, sum, code string) bool {
 	return sum != "" && slices.Contains(given, sum) || code != "" && slices.Contains(given, code)
 }
 
+// stored reports the app's digest once it and right-ctl are the files that Gate stored. qa-journeys takes both from Gate's
+// records and names them; without a name, as in a run by hand, nothing is started.
+func (c Config) stored() (string, error) {
+	var app string
+	for _, one := range []struct{ what, path, env string }{
+		{"right-ctl", c.RightCtl, observation.HelperEnv}, {"the private app", c.AppExe, observation.AppEnv},
+	} {
+		sum, err := observation.Digest(one.path)
+		if err != nil {
+			return "", fmt.Errorf("cannot identify %s", one.what)
+		}
+		code := ""
+		if runtime.GOOS == "darwin" {
+			code, _ = observation.CodeDigest(one.path)
+		}
+		if !approved(one.env, sum, code) {
+			return "", fmt.Errorf("%s is not a file that Gate stored for this run; start it through qa-journeys", one.what)
+		}
+		app = sum
+	}
+	return app, nil
+}
+
 func (u *Suite) supervise(file string) error {
 	reset := os.Getenv(observation.ResetEnv)
 	if !filepath.IsAbs(file) || (reset != "verified" && reset != "restart") || u.config.Visible && os.Getenv(observation.SurfaceEnv) != "native" {
@@ -70,13 +93,6 @@ func (u *Suite) supervise(file string) error {
 		// A signature added after the build changes only app_sha256. An app this cannot read must match Gate's file exactly.
 		u.observation.AppCodeSHA256, _ = observation.CodeDigest(u.config.AppExe)
 		u.observation.HelperCodeSHA256, _ = observation.CodeDigest(u.config.RightCtl)
-	}
-	// The runner names the files that Gate stored. Nothing else is started, and no name means no start.
-	if !approved(observation.AppEnv, app, u.observation.AppCodeSHA256) {
-		return errors.New("the private app is not the file that Gate stored")
-	}
-	if !approved(observation.HelperEnv, helper, u.observation.HelperCodeSHA256) {
-		return errors.New("right-ctl is not the file that Gate stored")
 	}
 	controller := &supervision{}
 	u.config.control = controller

@@ -7,12 +7,19 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
 )
 
-// isolated gives c a private suite folder, and an owner root that is not there.
+// isolated gives c a private suite folder, and an owner root that is not there, and names its programs as the runner does.
 func isolated(t testing.TB, c Config) Config {
 	t.Helper()
 	c.SuiteRoot = t.TempDir()
+	for env, path := range map[string]string{observation.AppEnv: c.AppExe, observation.HelperEnv: c.RightCtl} {
+		if sum, err := observation.Digest(path); err == nil {
+			t.Setenv(env, sum+",")
+		}
+	}
 	c.Isolation = &Isolation{OwnerRoots: []string{filepath.Join(t.TempDir(), "owner")}, ScratchRoots: []string{c.SuiteRoot}}
 	return c
 }
@@ -215,6 +222,35 @@ func TestOnlyAFileTheRunnerNamedIsApproved(t *testing.T) {
 		t.Setenv(env, given)
 		if approved(env, "sum", "code") != want || approved(env, "", "") {
 			t.Errorf("%q: not %v, or a file without a digest passed", given, want)
+		}
+	}
+}
+
+// Made-up files stand for the programs: a start that got past the check would have to run one.
+func TestAProgramThatGateDidNotStoreIsNeverStarted(t *testing.T) {
+	folder := t.TempDir()
+	file := func(name string) string {
+		path := filepath.Join(folder, name)
+		if err := os.WriteFile(path, []byte(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	c := isolated(t, Config{App: "app", RightCtl: file("right-ctl"), AppExe: file("app"), EvidenceRoot: t.TempDir()})
+	if _, err := c.stored(); err != nil {
+		t.Fatalf("the stored programs are refused: %v", err)
+	}
+	app, helper := os.Getenv(observation.AppEnv), os.Getenv(observation.HelperEnv)
+	for name, named := range map[string][2]string{
+		"a run by hand":     {"", ""},
+		"another app":       {helper, helper},
+		"another right-ctl": {app, app},
+	} {
+		t.Setenv(observation.AppEnv, named[0])
+		t.Setenv(observation.HelperEnv, named[1])
+		s := &Session{t: t, config: c}
+		if err := s.launch(); err == nil || !strings.Contains(err.Error(), "not a file that Gate stored") || s.open {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

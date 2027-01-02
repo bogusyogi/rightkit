@@ -258,9 +258,9 @@ func (s *Session) launch() error {
 		}
 	}
 	// right-ctl starts this file and no other, now and at every restart.
-	sum, err := observation.Digest(s.config.AppExe)
+	sum, err := s.config.stored()
 	if err != nil {
-		return errors.New("cannot identify the private app")
+		return err
 	}
 	if s.suite != nil && s.suite.observation != nil && sum != s.suite.observation.AppSHA256 {
 		return errors.New("the private app is not the file this run was given")
