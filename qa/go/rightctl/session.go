@@ -30,6 +30,7 @@ import (
 
 	"github.com/bogusyogi/rightkit/qa/go/eventlog"
 	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
+	"github.com/bogusyogi/rightkit/qa/go/internal/ownerpath"
 	"github.com/bogusyogi/rightkit/qa/go/proc"
 )
 
@@ -219,12 +220,13 @@ func begin(t testing.TB, config Config, journey string) *Session {
 	if err := config.admit(); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{config.RightCtl, config.AppExe} {
-		if _, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		}
-	}
 	s := &Session{t: t, config: config, evidence: filepath.Join(config.EvidenceRoot, journey)}
+	if !filepath.IsLocal(journey) {
+		t.Fatalf("%q does not name a folder in the evidence root", journey)
+	}
+	if info, err := ownerpath.Look(s.evidence); err != nil || info != nil && !info.IsDir() {
+		t.Fatal("the journey's evidence folder is not a plain folder in the evidence root")
+	}
 	if err := os.MkdirAll(s.evidence, 0o755); err != nil {
 		t.Fatalf("evidence folder: %v", err)
 	}
@@ -255,7 +257,15 @@ func (s *Session) launch() error {
 			return errors.New("controller disconnected before open")
 		}
 	}
-	args := []string{"--exe", s.config.AppExe}
+	// right-ctl starts this file and no other, now and at every restart.
+	sum, err := observation.Digest(s.config.AppExe)
+	if err != nil {
+		return errors.New("cannot identify the private app")
+	}
+	if s.suite != nil && s.suite.observation != nil && sum != s.suite.observation.AppSHA256 {
+		return errors.New("the private app is not the file this run was given")
+	}
+	args := []string{"--exe", s.config.AppExe, "--sha256", sum}
 	if s.config.Visible {
 		args = append(args, "--visible")
 	} else {

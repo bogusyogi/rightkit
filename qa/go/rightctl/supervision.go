@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,12 @@ func (c *supervision) disconnect(config Config) {
 	}
 }
 
+// approved reports whether the runner named sum, or code, the digest of a Mac program without its signature, in variable env.
+func approved(env, sum, code string) bool {
+	given := strings.Split(os.Getenv(env), ",")
+	return sum != "" && slices.Contains(given, sum) || code != "" && slices.Contains(given, code)
+}
+
 func (u *Suite) supervise(file string) error {
 	reset := os.Getenv(observation.ResetEnv)
 	if !filepath.IsAbs(file) || (reset != "verified" && reset != "restart") || u.config.Visible && os.Getenv(observation.SurfaceEnv) != "native" {
@@ -43,6 +50,9 @@ func (u *Suite) supervise(file string) error {
 	}
 	if _, err := os.Lstat(file); !os.IsNotExist(err) {
 		return errors.New("session evidence path already exists or cannot be checked")
+	}
+	if err := u.config.admit(); err != nil {
+		return err
 	}
 	app, err := observation.Digest(u.config.AppExe)
 	if err != nil {
@@ -60,6 +70,13 @@ func (u *Suite) supervise(file string) error {
 		// A signature added after the build changes only app_sha256. An app this cannot read must match Gate's file exactly.
 		u.observation.AppCodeSHA256, _ = observation.CodeDigest(u.config.AppExe)
 		u.observation.HelperCodeSHA256, _ = observation.CodeDigest(u.config.RightCtl)
+	}
+	// The runner names the files that Gate stored. Nothing else is started, and no name means no start.
+	if !approved(observation.AppEnv, app, u.observation.AppCodeSHA256) {
+		return errors.New("the private app is not the file that Gate stored")
+	}
+	if !approved(observation.HelperEnv, helper, u.observation.HelperCodeSHA256) {
+		return errors.New("right-ctl is not the file that Gate stored")
 	}
 	controller := &supervision{}
 	u.config.control = controller

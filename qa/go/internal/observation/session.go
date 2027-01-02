@@ -23,7 +23,11 @@ const (
 	ResetEnv = "RIGHTKIT_JOURNEY_RESET"
 	// SurfaceEnv is the journey's surface. Only a native one may show the app's window.
 	SurfaceEnv = "RIGHTKIT_JOURNEY_SURFACE"
-	Schema     = "rightkit.journey-session/3"
+	// AppEnv and HelperEnv name the app and the right-ctl a session may start: the SHA-256 of Gate's file, then, on a Mac,
+	// of its code without a signature.
+	AppEnv    = "RIGHTKIT_JOURNEY_APP_SHA256"
+	HelperEnv = "RIGHTKIT_JOURNEY_RIGHT_CTL_SHA256"
+	Schema    = "rightkit.journey-session/3"
 )
 
 // What the close of a session, the restore of the owner's data and the reopening of the normal product came to. Each is

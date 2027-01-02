@@ -23,7 +23,7 @@
 //! ```
 //!
 //! ```text
-//!   right-ctl qa open --app <name> --exe <dev app executable> [--visible]
+//!   right-ctl --suite-root <folder> qa open --app <name> --exe <dev app executable> --sha256 <its digest> [--visible]
 //!                                                start one agent session on the app's private dev entry
 //!                                                point; it refuses while the live app runs
 //!   right-ctl qa do --app <name>                 JSON array [{"method","params"}] on stdin: click, type,

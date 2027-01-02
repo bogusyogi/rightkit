@@ -1,9 +1,11 @@
-// Package ownerpath compares the path of the owner's data with a tester's folder as text. Nothing here asks the disk:
-// QA never opens, lists, resolves or stats the owner's data (Adrian, 2 January 2027).
+// Package ownerpath compares the path of the owner's data with a tester's folder as text: QA never opens, lists,
+// resolves or stats the owner's data (Adrian, 2 January 2027). Only Look asks the disk, about a tester's path.
 package ownerpath
 
 import (
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -64,6 +66,33 @@ func Real(path string) string {
 		}
 	}
 	return path
+}
+
+// Look is what is at path, or nil when nothing is. Every name on the way is asked first, from the top: once one is known
+// to be no link, the next can lead nowhere else, so nothing outside the path as written is ever asked about. A link or a
+// Windows junction anywhere in it is an error. The caller has taken the path with Plain and compared it with the owner's.
+func Look(path string) (fs.FileInfo, error) {
+	path = Real(path)
+	top := filepath.VolumeName(path) + string(filepath.Separator)
+	at := top
+	var info fs.FileInfo
+	for _, name := range strings.Split(strings.TrimPrefix(path, top), string(filepath.Separator)) {
+		if info != nil && !info.IsDir() {
+			return nil, errors.New("a tester's path goes through a file")
+		}
+		at = filepath.Join(at, name)
+		var err error
+		if info, err = os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		} else if err != nil {
+			return nil, errors.New("a tester's path cannot be checked")
+		}
+		// A Windows junction is irregular, not a link.
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return nil, errors.New("a tester's path is a link or goes through one")
+		}
+	}
+	return info, nil
 }
 
 // Overlaps reports whether scratch holds one of owners or lies under it. All are spelled by Fold.

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Breaking: `right-ctl qa open` refuses a session without `--suite-root`, and a dev entry that has no data folder of its own (`rightkit_qa_host::isolated`), before it starts or writes anything. Such a session copied the owner's data, which QA may not read (Adrian, 2 January 2027). A session that an earlier version opened can still be closed and restored.
+- Breaking: `right-ctl qa open` refuses a session without `--suite-root`, and a dev entry that has no data folder of its own (`rightkit_qa_host::isolated`), before it starts or writes anything. It needs `--sha256`, the digest of the file Gate stored, and checks it again before every later start of that file. Such a session copied the owner's data, which QA may not read (Adrian, 2 January 2027). A session that an earlier version opened can still be closed and restored.
 
 ## 0.5.5
 

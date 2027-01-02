@@ -168,6 +168,24 @@ func TestARefusedSessionTouchesNothing(t *testing.T) {
 			t.Errorf("%s: a session began", name)
 		}
 	}
+	// A leaf that leads into the owner's data, under folders that are the tester's.
+	log, child := good.EventLog, filepath.Join(evidence, "journey")
+	if os.Symlink(filepath.Join(owner, "events.jsonl"), log) == nil && os.Symlink(owner, child) == nil {
+		for name, c := range map[string]Config{"the event log is a link": good, "the evidence folder is a link": func() Config { c := good; c.EventLog = ""; return c }()} {
+			run, done := &journey{TB: t}, make(chan struct{})
+			go func() {
+				defer close(done)
+				begin(run, c, "journey")
+			}()
+			<-done
+			if !run.failed {
+				t.Errorf("%s: a session began", name)
+			}
+		}
+		if err := os.Remove(child); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, folder := range []string{evidence, owner} {
 		if left, err := os.ReadDir(folder); err != nil || len(left) != 0 {
 			t.Errorf("a refused session left %d entries, %v", len(left), err)
@@ -188,5 +206,15 @@ func TestASessionOnACopyOfTheOwnersDataIsRefusedBeforeRightCtl(t *testing.T) {
 	}
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
 		t.Fatal("right-ctl was asked")
+	}
+}
+
+func TestOnlyAFileTheRunnerNamedIsApproved(t *testing.T) {
+	const env = "RK_TEST_APPROVED"
+	for given, want := range map[string]bool{"": false, ",": false, "other,": false, "sum,": true, "other,code": true} {
+		t.Setenv(env, given)
+		if approved(env, "sum", "code") != want || approved(env, "", "") {
+			t.Errorf("%q: not %v, or a file without a digest passed", given, want)
+		}
 	}
 }

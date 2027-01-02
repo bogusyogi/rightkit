@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
 )
 
 func reply(t *testing.T, fields map[string]string) []byte {
@@ -76,6 +78,38 @@ func TestATesterFolderMustBeItsOwnAndApartFromTheOwners(t *testing.T) {
 	} {
 		if _, err := judgeTester(0, true, out, proof); err == nil || !strings.HasPrefix(err.Error(), "BLOCKED") {
 			t.Error("not blocked:", what)
+		}
+	}
+}
+
+func TestOnlyTheStoredEngineIsStartedAndOnlyApartFromTheOwner(t *testing.T) {
+	base := t.TempDir()
+	target, owned := folder(t, base, "target"), filepath.Join(base, "app")
+	engine := filepath.Join(base, "engine")
+	if err := os.WriteFile(engine, []byte("engine"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := observation.Digest(engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admit(engine, sum, owned, target.Root()); err != nil {
+		t.Fatalf("the stored engine is refused: %v", err)
+	}
+	link := filepath.Join(base, "link")
+	linked := os.Symlink(target.Root(), link) == nil
+	for what, err := range map[string]error{
+		"no digest":                admit(engine, "", owned, target.Root()),
+		"another file":             admit(engine, strings.Repeat("0", 64), owned, target.Root()),
+		"no owner folder":          admit(engine, sum, "", target.Root()),
+		"the owner's engine":       admit(engine, sum, base, ""),
+		"a folder of the owner's":  admit(engine, sum, target.Root(), target.Root()),
+		"a folder that is absent":  admit(engine, sum, owned, filepath.Join(base, "absent")),
+		"a folder through a link":  admit(engine, sum, owned, link),
+		"an engine that is absent": admit(filepath.Join(base, "absent"), sum, owned, ""),
+	} {
+		if err == nil && (linked || what != "a folder through a link") {
+			t.Error("accepted:", what)
 		}
 	}
 }

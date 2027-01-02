@@ -2,7 +2,9 @@
 package rightctl_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,16 +115,25 @@ func TestDefaultQaOpenRefusesADevEntryWithoutItsOwnFolder(t *testing.T) {
 	const isolated = `no program {"mode":"isolated","restore_required":false,"pending":false}`
 	for name, c := range map[string]struct {
 		entry  string
+		sum    string
 		shared bool
 		says   string
 		folder bool
 	}{
-		"works on the owner's data": {entry(`{"mode":"snapshot","restore_required":true}`), false, "no folder of its own", false},
-		"in the shared folder":      {entry(isolated), true, "a session needs its own folder", false},
-		"isolated":                  {entry(isolated), false, "cannot start", true},
+		"works on the owner's data": {entry(`{"mode":"snapshot","restore_required":true}`), "", false, "no folder of its own", false},
+		"in the shared folder":      {entry(isolated), "", true, "a session needs its own folder", false},
+		"isolated":                  {entry(isolated), "", false, "cannot start", true},
+		"another file than named":   {entry(isolated), strings.Repeat("0", 64), false, "not the file this session was given", false},
 	} {
 		suite := t.TempDir()
-		args := []string{"qa", "open", "--app", "fixture", "--exe", c.entry}
+		data, err := os.ReadFile(c.entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.sum == "" {
+			c.sum = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
+		args := []string{"qa", "open", "--app", "fixture", "--exe", c.entry, "--sha256", c.sum}
 		if !c.shared {
 			args = append([]string{"--suite-root", suite}, args...)
 		}
@@ -135,7 +146,7 @@ func TestDefaultQaOpenRefusesADevEntryWithoutItsOwnFolder(t *testing.T) {
 		if out.Code == 0 || !strings.Contains(out.Stdout+out.Stderr, c.says) {
 			t.Errorf("%s: exit %d, want %q: %s%s", name, out.Code, c.says, out.Stdout, out.Stderr)
 		}
-		_, err := os.Stat(filepath.Join(suite, "runtime", "control-fixture-owner"))
+		_, err = os.Stat(filepath.Join(suite, "runtime", "control-fixture-owner"))
 		if made := err == nil; made != c.folder {
 			t.Errorf("%s: a session folder was made: %v", name, made)
 		}

@@ -421,6 +421,7 @@ func runBatch(root, out, app string, under digests, index int, b batch, a *Attem
 		cmd := exec.Command(b.program.Path, "-test.run=^("+strings.Join(pattern, "|")+")$", "-test.v=test2json", "-test.paniconexit0", "-test.parallel=1")
 		cmd.Dir = filepath.Join(root, filepath.FromSlash(b.policy.Go.Dir))
 		cmd.SysProcAttr = proc.PlainSysProcAttr()
+		cmd.Env = append(os.Environ(), observation.AppEnv+"="+under.app+","+under.code, observation.HelperEnv+"="+under.controller+","+under.controllerCode)
 		file, pathErr := sessionPath(out, index, b.policy)
 		var runErr error
 		var interrupted string

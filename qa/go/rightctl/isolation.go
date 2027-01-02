@@ -35,26 +35,13 @@ type binding struct {
 	folder     fs.FileInfo
 }
 
-// ownFolder is the real folder at path. Every folder above it is asked first, from
-// the top: once one is known to be no link, the next name can lead nowhere else.
-// So nothing outside the path as written is ever asked about. The caller has
-// compared that path with the owner's.
+// ownFolder is the folder at path, which no link leads to.
 func ownFolder(path string) (fs.FileInfo, error) {
-	top := filepath.VolumeName(path) + string(filepath.Separator)
-	at := top
-	var info fs.FileInfo
-	for _, name := range strings.Split(strings.TrimPrefix(path, top), string(filepath.Separator)) {
-		at = filepath.Join(at, name)
-		var err error
-		if info, err = os.Lstat(at); err != nil {
-			return nil, errors.New("a scratch root is not an existing folder")
-		}
-		// A Windows junction is irregular, not a link.
-		if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return nil, errors.New("a scratch root is a link, is under one or is not a folder")
-		}
+	info, err := ownerpath.Look(path)
+	if err == nil && (info == nil || !info.IsDir()) {
+		err = errors.New("a tester's folder is not an existing folder")
 	}
-	return info, nil
+	return info, err
 }
 
 // scratch is the path of a tester spelled without the Mac's own links, once its text
@@ -101,9 +88,23 @@ func (c Config) admit() error {
 	if err := c.checkSuiteRoot(); err != nil {
 		return err
 	}
-	for what, path := range map[string]string{"right-ctl": filepath.Dir(c.RightCtl), "the app": filepath.Dir(c.AppExe), "the evidence folder": c.EvidenceRoot} {
-		if _, err := ownFolder(ownerpath.Real(path)); err != nil {
-			return fmt.Errorf("%s: its folder is absent, or is a link or under one", what)
+	for _, dir := range append([]string{c.EvidenceRoot}, c.Isolation.ScratchRoots...) {
+		if _, err := ownFolder(dir); err != nil {
+			return err
+		}
+	}
+	for what, path := range map[string]string{"right-ctl": c.RightCtl, "the app": c.AppExe} {
+		if info, err := ownerpath.Look(path); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		} else if info == nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a file", what)
+		}
+	}
+	if c.EventLog != "" {
+		if info, err := ownerpath.Look(c.EventLog); err != nil {
+			return fmt.Errorf("the event log: %w", err)
+		} else if info != nil && !info.Mode().IsRegular() {
+			return errors.New("the event log is not a file")
 		}
 	}
 	return nil
@@ -259,7 +260,7 @@ func (c Config) checkSuiteRoot() error {
 	if !c.Isolation.holds(c.SuiteRoot) {
 		return errors.New("the private suite folder must be inside a verified scratch root")
 	}
-	if _, err := ownFolder(ownerpath.Real(c.SuiteRoot)); err != nil {
+	if _, err := ownFolder(c.SuiteRoot); err != nil {
 		return errors.New("the private suite folder must already exist, and be no link")
 	}
 	return nil
