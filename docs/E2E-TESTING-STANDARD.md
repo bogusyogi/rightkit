@@ -15,7 +15,7 @@ Use the [suite architecture](design/SUITE-QA-ARCHITECTURE.md) & [journey procedu
 
 **D7. Each test sits at the lowest layer that can reproduce the bug** (Adrian, 2026-12-23, orthic OD-44; replaces "none by default" of 2026-11-03).
 
-- **Unit: does the rule work?** Parsing, calculations, validation and state transitions, with their edge cases, without launching the app. It stands beside the code it tests, in that code's language.
+- **Unit: does the rule work?** Parsing, calculations, validation and state transitions, with their edge cases, without launching the app. For an app it is written in Go & asks the built app through a boundary it already has: its private `<app>-dev` entry, command line, API or FFI (Adrian, 2 January 2027: "i asked for go tests, so apps don't need to waste time compiling rust tests"). The case & expected result are in Go; the app's logic is never copied there.
 - **Integration: do the pieces agree?** Command payloads between the interface and the backend, real database migrations against temporary databases, and whether a denied or failed operation leaves state unchanged.
 - **In-app journey: can someone actually use it?** A handful of critical journeys through the real app: first launch, the core job, close and reopen, verify the result; signed install and upgrade where packaging or OS behavior matters. Input edge cases do not go through the interface.
 
