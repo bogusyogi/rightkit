@@ -23,8 +23,6 @@ export interface BenchmarkConfig {
 }
 
 export interface RemoteSettings {
-  telegramTokenConfigured: boolean;
-  telegramAllowedUsers: number[];
   webEnabled: boolean;
   webEnabledConfigured?: boolean | null;
   webEnabledSource?: string | null;

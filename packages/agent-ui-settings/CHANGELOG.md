@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** removed `hooks/useTelegramRemote` and `components/settings/tabs/remote/telegramRules` and `channelRules`. Needs `@rightkit/agent-ui-core` 0.3.
+
 ## 0.2.0 (unpublished)
 - `telegramRules` exports `telegramRemoteFacts`, and `useTelegramRemote` returns it as `facts`: what a remote status page shows of the three reads, with each tone. Moved from a host, not compiled.
 - Moved from the desktop app, not compiled: `components/settings/tabs/draftEdits`, `childPolicyEditor`, `roleDraftEdits`, `rolePickerState`, `mcpInstallTarget`, `takeChosenFile`, `localModelVramFigures`, `claudeFolderIdentity` and `formatResourceLimits`; `resourceLimitsFormState` returns `canSave`; `useShortcutRecording` returns `notices`, `actionName` and `waiting`.

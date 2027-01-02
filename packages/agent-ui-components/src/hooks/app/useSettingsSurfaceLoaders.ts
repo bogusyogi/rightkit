@@ -2,7 +2,6 @@ import { useCallback, useEffect } from "react";
 import type { CoreSandboxSettings, DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import { useExecutionStore } from "@rightkit/agent-ui-core/state/executionStore";
 import { useLocalModelStore } from "@rightkit/agent-ui-core/state/localModelStore";
-import { useTelegramStore } from "@rightkit/agent-ui-core/state/telegramStore";
 import { useMcpStore } from "../../state/mcpStore.js";
 import { usePermissionsStore } from "../../state/permissionsStore.js";
 
@@ -42,11 +41,7 @@ export function useSettingsSurfaceLoaders({
       useExecutionStore.getState().loadBackends(config, workspaceRoot, setCoreSandboxSettings),
     [config, workspaceRoot, setCoreSandboxSettings],
   );
-  const loadTelegramStatus = useCallback(
-    async () => useTelegramStore.getState().loadStatus(config),
-    [config],
-  );
-  return { loadMcp, loadAllPermissions, loadLocalModels, loadExecutionBackends, loadTelegramStatus };
+  return { loadMcp, loadAllPermissions, loadLocalModels, loadExecutionBackends };
 }
 
 /** Reloads toolsets, execution backends and workspaces when the engine or workspace changes. */

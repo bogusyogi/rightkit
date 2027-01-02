@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Depends on `@rightkit/agent-ui-core` 0.3. No other change.
+
 ## 0.2.0 (unpublished)
 - **Security:** `sanitizeHref` is the shared `@rightkit/doc-render` filter. A link that names another host without a scheme is now refused. Relative references may carry `?` and `#`. Not compiled.
 - **Breaking (unpublished):** `turnResultSections` takes `entries` and returns `changes` and a named reviewer; added `turnTestsReading`. Not compiled.

@@ -60,8 +60,6 @@ function surfaceInputsKey<Runtime extends RuntimeTab, Settings extends string>(
     args.composerState.attachments,
     args.composerState.promptHistoryIndex,
     args.diagnosticsState,
-    args.telegram.status,
-    args.telegram.users,
     args.localModel,
     args.execution.backendRegistry,
     args.execution.workspaces,

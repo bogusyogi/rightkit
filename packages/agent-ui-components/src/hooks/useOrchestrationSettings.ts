@@ -34,11 +34,7 @@ function toDraft(settings: OrchestrationSettings): SettingsDraft {
     budget: { ...settings.budget },
     benchmarks: { ...settings.benchmarks },
     remote: {
-      telegramToken: "",
-      clearTelegramToken: false,
-      telegramAllowedUsersText: settings.remote.telegramAllowedUsers.join(", "),
       webEnabled: settings.remote.webEnabled,
-      telegramTokenConfigured: settings.remote.telegramTokenConfigured,
       webEnabledSource: settings.remote.webEnabledSource ?? null,
     },
     routing: {
@@ -47,24 +43,6 @@ function toDraft(settings: OrchestrationSettings): SettingsDraft {
     },
     keepDaemonResident: settings.keepDaemonResident,
   };
-}
-
-function parseTelegramAllowedUsers(raw: string): number[] {
-  const parts = raw
-    .split(/[\s,]+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const values = parts.map((part) => {
-    if (!/^\d+$/.test(part)) {
-      throw new Error(`Telegram user id must be numeric: ${part}`);
-    }
-    const value = Number(part);
-    if (!Number.isSafeInteger(value)) {
-      throw new Error(`Telegram user id is too large: ${part}`);
-    }
-    return value;
-  });
-  return Array.from(new Set(values));
 }
 
 export function useOrchestrationSettings({
@@ -111,10 +89,6 @@ export function useOrchestrationSettings({
   const saveSettings = useCallback(async () => {
     if (!config || !settings || !settingsDraft) return;
     try {
-      const telegramAllowedUsers = parseTelegramAllowedUsers(
-        settingsDraft.remote.telegramAllowedUsersText,
-      );
-      const telegramToken = settingsDraft.remote.telegramToken.trim();
       const modelChoices = modelChoiceBody(settings, settingsDraft);
       await saveOrchestrationSettings(config, {
         workspaceRoot: settings.workspaceRoot,
@@ -123,9 +97,6 @@ export function useOrchestrationSettings({
         budget: settingsDraft.budget,
         benchmarks: settingsDraft.benchmarks,
         remote: {
-          telegramToken: telegramToken || undefined,
-          clearTelegramToken: settingsDraft.remote.clearTelegramToken,
-          telegramAllowedUsers,
           webEnabled: settingsDraft.remote.webEnabled,
         },
         routing: {
@@ -135,12 +106,7 @@ export function useOrchestrationSettings({
         keepDaemonResident: settingsDraft.keepDaemonResident,
       });
       await loadSettings();
-      const telegramChanged = Boolean(telegramToken) || settingsDraft.remote.clearTelegramToken;
-      onStatus(
-        telegramChanged
-          ? "Settings saved. Restart the daemon to apply Telegram changes."
-          : "Settings saved.",
-      );
+      onStatus("Settings saved.");
       void getSettingsConfigStatus(config, settings.workspaceRoot)
         .then((status) => {
           setSettingsConfigStatus(status);
@@ -165,7 +131,7 @@ export function useOrchestrationSettings({
       roleModelMode: settingsDraft.roleModelMode,
       budget: settingsDraft.budget,
       benchmarks: settingsDraft.benchmarks,
-      remote: { telegramAllowedUsers: parseTelegramAllowedUsers(settingsDraft.remote.telegramAllowedUsersText), webEnabled: settingsDraft.remote.webEnabled },
+      remote: { webEnabled: settingsDraft.remote.webEnabled },
       routing: {
         capabilityRouter: settingsDraft.routing.capabilityRouter,
         aggressiveness: settingsDraft.routing.aggressiveness,

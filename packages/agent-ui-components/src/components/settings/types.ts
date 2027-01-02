@@ -263,17 +263,13 @@ export interface SettingsDraft {
   budget: BudgetConfig;
   benchmarks: OrchestrationSettings["benchmarks"];
   remote: {
-    telegramToken: string;
-    clearTelegramToken: boolean;
-    telegramAllowedUsersText: string;
     webEnabled: boolean;
-    telegramTokenConfigured: boolean;
     webEnabledSource?: string | null;
   };
   /** Capability/cost router toggle + aggressiveness (R1a-L4 Settings > Models). */
   routing: RoutingSettings & { capabilityRouterSource?: string | null };
   /** Keep the engine running after the last client detaches so headless
-   * schedules (Telegram delivery, cron, recipe schedules) keep firing. */
+   * schedules (cron, recipe schedules) keep firing. */
   keepDaemonResident: boolean;
 }
 

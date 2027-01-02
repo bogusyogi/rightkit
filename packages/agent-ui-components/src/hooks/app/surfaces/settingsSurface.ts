@@ -35,7 +35,6 @@ function settingsSurfaceParams<Runtime extends RuntimeTab, Settings extends stri
     localModel,
     diagnosticsState,
     execution,
-    telegram,
     licenseView,
     licenseActionPending,
     licenseLatestVersion,
@@ -94,7 +93,6 @@ function settingsSurfaceParams<Runtime extends RuntimeTab, Settings extends stri
     localModel,
     diagnosticsState,
     execution,
-    telegram,
     license: {
       licenseView,
       licenseActionPending,

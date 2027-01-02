@@ -144,7 +144,6 @@ export * from "./state/sessionAttentionStore.js";
 export * from "./state/sidePanelStore.js";
 export * from "./state/streamingStore.js";
 export * from "./state/subagentsStore.js";
-export * from "./state/telegramStore.js";
 export * from "./state/themeStore.js";
 export * from "./state/updates.js";
 export * from "./state/workspaceStore.js";

@@ -18,7 +18,6 @@ import type { UseLicenseStateReturn } from "@rightkit/agent-ui-core/hooks/useLic
 import type { LocalModelStoreState } from "@rightkit/agent-ui-core/state/localModelStore";
 import type { DiagnosticsStoreState } from "@rightkit/agent-ui-core/state/diagnosticsStore";
 import type { ExecutionStoreState } from "@rightkit/agent-ui-core/state/executionStore";
-import type { TelegramStoreState } from "@rightkit/agent-ui-core/state/telegramStore";
 import type { McpStoreState } from "../../state/mcpStore.js";
 import type { PermissionsStoreState } from "../../state/permissionsStore.js";
 
@@ -70,7 +69,6 @@ export type BuildSettingsPanePropsParams = {
   localModel: LocalModelStoreState;
   diagnosticsState: DiagnosticsStoreState;
   execution: ExecutionStoreState;
-  telegram: TelegramStoreState;
   license: UseLicenseStateReturn;
   settingsToolsets: SettingsToolsetsResponse | null;
   toolsetDraft: ToolsetDraft;
@@ -133,7 +131,6 @@ export function buildSettingsPaneProps(
     localModel,
     diagnosticsState,
     execution,
-    telegram,
     license,
     settingsToolsets,
     toolsetDraft,
@@ -181,14 +178,6 @@ export function buildSettingsPaneProps(
     executionDoctorReports: execution.doctorReports,
     executionActionPending: execution.actionPending,
     executionError: execution.error,
-    telegramStatus: telegram.status,
-    telegramTest: telegram.test,
-    telegramUsers: telegram.users,
-    remoteChannels: telegram.remoteChannels,
-    telegramStatusLoading: telegram.statusLoading,
-    telegramUsersLoading: telegram.usersLoading,
-    telegramStatusError: telegram.statusError,
-    telegramUsersError: telegram.usersError,
     pluginDir: pluginsRuntime.pluginDir,
     plugins: pluginsRuntime.plugins,
     pluginActionPending: pluginsRuntime.pluginActionPending,
@@ -316,8 +305,6 @@ export function buildSettingsPaneProps(
         setCoreSandboxSettings,
         loadDiagnostics,
       ),
-    onRefreshTelegramStatus: () => void telegram.loadStatus(config),
-    onDiscoverTelegramUsers: () => void telegram.loadUsers(config),
     onRefreshPlugins: () => void pluginsRuntime.refreshPlugins(),
     onTogglePlugin: (plugin) => void pluginsRuntime.togglePlugin(plugin),
     onPluginInstallDraft: pluginsRuntime.setPluginInstallDraft,

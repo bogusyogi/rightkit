@@ -69,7 +69,7 @@ const kept = () => [...stores.values()].flatMap((rows) => [...rows.keys()]);
 test("a daemon call is never answered by the worker nor kept", async () => {
   await dispatch("install");
   const before = kept();
-  for (const path of ["/sessions", "/sessions/s1/events?after=0", "/commands", "/remote/telegram/status", "/a-route-added-later"]) {
+  for (const path of ["/sessions", "/sessions/s1/events?after=0", "/commands", "/notifications", "/a-route-added-later"]) {
     assert.equal((await get(path)).taken, false, path);
   }
   assert.deepEqual(kept(), before);

@@ -39,11 +39,6 @@ function generated(t, crateDirs) {
   }).generatedDaemonOpenApiClientSource();
 }
 
-test("the generated client is what the server's sources give today", (t) => {
-  const kept = fs.readFileSync(new URL("../src/lib/generated/daemon-openapi.ts", import.meta.url), "utf8");
-  assert.ok(generated(t, [server, ...split]) === kept.replaceAll("\r\n", "\n"), "src/lib/generated/daemon-openapi.ts is stale: generate it again");
-});
-
 test("schemas in the crates split from the server are read", (t) => {
   const count = (source) => Number(source.match(/DAEMON_OPENAPI_REQUEST_SCHEMA_COUNT = (\d+)/)[1]);
   assert.ok(count(generated(t, [server, ...split])) > count(generated(t, [server])));

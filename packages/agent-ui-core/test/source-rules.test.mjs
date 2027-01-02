@@ -96,12 +96,6 @@ const RULES = [
   ]],
   ["settings hot reload", "lib/generated/daemon-openapi.ts", [/"path":\s*"\/settings\/config-status"/, /"path":\s*"\/settings\/reload"/]],
 
-  ["remote gateway", "lib/types/remote-core.ts", exportedInterfaces(
-    "RemoteGatewayProfile", "RemoteChannelDeliverySummary", "RemoteChannelDescriptor", "RemoteChannelsSnapshot",
-  )],
-  ["remote gateway", "lib/daemon/settings-plugins-remote.ts", exportedHelpers("getRemoteChannels")],
-  ["remote gateway", "state/telegramStore.ts", [/remoteChannels: RemoteChannelsSnapshot \| null/, /getRemoteChannels\(config\)/]],
-
   ["session backend", "lib/daemon/sessions-permissions.ts", [
     /executionBackend\?: string/,
     /executionWorkspaceId\?: string/,

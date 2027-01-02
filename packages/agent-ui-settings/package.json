@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-settings",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Settings panes for coding-agent UIs.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -30,10 +30,6 @@
     "./components/settings/lsp/lspServers": {
       "types": "./dist/components/settings/lsp/lspServers.d.ts",
       "import": "./dist/components/settings/lsp/lspServers.js"
-    },
-    "./components/settings/tabs/remote/channelRules": {
-      "types": "./dist/components/settings/tabs/remote/channelRules.d.ts",
-      "import": "./dist/components/settings/tabs/remote/channelRules.js"
     },
     "./components/settings/marketplace/registryHealth": {
       "types": "./dist/components/settings/marketplace/registryHealth.d.ts",
@@ -107,10 +103,6 @@
       "types": "./dist/hooks/useDirectConnections.d.ts",
       "import": "./dist/hooks/useDirectConnections.js"
     },
-    "./hooks/useTelegramRemote": {
-      "types": "./dist/hooks/useTelegramRemote.d.ts",
-      "import": "./dist/hooks/useTelegramRemote.js"
-    },
     "./hooks/useProvidersTab": {
       "types": "./dist/hooks/useProvidersTab.d.ts",
       "import": "./dist/hooks/useProvidersTab.js"
@@ -138,10 +130,6 @@
     "./components/settings/tabs/childProviderPolicy": {
       "types": "./dist/components/settings/tabs/childProviderPolicy.d.ts",
       "import": "./dist/components/settings/tabs/childProviderPolicy.js"
-    },
-    "./components/settings/tabs/remote/telegramRules": {
-      "types": "./dist/components/settings/tabs/remote/telegramRules.d.ts",
-      "import": "./dist/components/settings/tabs/remote/telegramRules.js"
     },
     "./components/settings/tabs/models/orderModels": {
       "types": "./dist/components/settings/tabs/models/orderModels.d.ts",

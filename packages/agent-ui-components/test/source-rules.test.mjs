@@ -52,7 +52,6 @@ const RULES = [
     /onSaveToolset/,
     /onDeleteToolset/,
     /settingsConfigStatus/,
-    /remoteChannels: RemoteChannelsSnapshot \| null/,
   ]],
 
   ["execution settings", "hooks/app/useAppEffects.ts", [

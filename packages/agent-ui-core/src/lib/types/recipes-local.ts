@@ -131,7 +131,6 @@ export interface RecipeScheduleDraft {
     | "session_message"
     | "webhook"
     | "ntfy"
-    | "telegram_chat"
     | "none";
   deliveryTarget: string;
   paused: boolean;

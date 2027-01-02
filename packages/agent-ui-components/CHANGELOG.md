@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** the settings surface carries no Telegram or remote-channel state: `useTelegramState`, the `telegram` surface argument, `loadTelegramStatus`, the Telegram fields of the settings draft and the Telegram and channel props of `SettingsPaneProps` are removed. Needs `@rightkit/agent-ui-core` 0.3 and `@rightkit/agent-ui-settings` 0.3.
+
 ## 0.2.0 (unpublished)
 - Security, not compiled: `buildConnectionLabel` called `http://localhost:80@evil.example` the local engine; it now reads the host with `new URL()` and says `unreadable address` when it cannot.
 - Fixed, not compiled: the files tree did not follow focus when its element appeared after the first render, so Enter opened the previously active row instead of the focused one. Not compiled.
