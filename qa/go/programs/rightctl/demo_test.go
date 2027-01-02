@@ -112,10 +112,10 @@ func TestDefaultQaOpenRefusesADevEntryWithoutItsOwnFolder(t *testing.T) {
 	}
 	const isolated = `no program {"mode":"isolated","restore_required":false,"pending":false}`
 	for name, c := range map[string]struct {
-		entry    string
-		shared   bool
-		says     string
-		folder   bool
+		entry  string
+		shared bool
+		says   string
+		folder bool
 	}{
 		"works on the owner's data": {entry(`{"mode":"snapshot","restore_required":true}`), false, "no folder of its own", false},
 		"in the shared folder":      {entry(isolated), true, "a session needs its own folder", false},
