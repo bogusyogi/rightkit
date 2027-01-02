@@ -4,9 +4,7 @@
     "crates/rightkit-bot-messaging/src/telegram_poll.rs": 4
   },
   "p8_test_binaries": {
-    "crates/rightkit-adapt": 5,
     "crates/rightkit-agent-engine-protocol": 4,
-    "crates/rightkit-agent-orchestration-handoff": 6,
     "crates/rightkit-agent-policy": 6,
     "crates/rightkit-agent-task-journal": 4,
     "crates/rightkit-agent-tools": 4,
@@ -16,7 +14,6 @@
     "crates/rightkit-cache": 8,
     "crates/rightkit-channel-memory": 11,
     "crates/rightkit-child-process": 19,
-    "crates/rightkit-context": 4,
     "crates/rightkit-crash": 5,
     "crates/rightkit-credentials": 5,
     "crates/rightkit-db": 6,
@@ -40,7 +37,6 @@
     "crates/rightkit-review": 7,
     "crates/rightkit-sandbox": 15,
     "crates/rightkit-search": 9,
-    "crates/rightkit-send": 6,
     "crates/rightkit-sidecar": 8,
     "crates/rightkit-social-publish": 4,
     "crates/rightkit-spend": 4,
