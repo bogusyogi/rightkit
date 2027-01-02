@@ -451,6 +451,38 @@ test("G46: unit-tests-present refuses untested Rust crates, NPM packages, and no
   );
 });
 
+test("G46: Go tests of a crate's built program count only when Gate runs them on macOS and Windows", (t) => {
+  const mac = '-count=1 ./programs/tool -args "$GATE_TARGET_DIR"';
+  const win = '-count=1 ./programs/tool -args "%GATE_TARGET_DIR%"';
+  const step = (system, rest) => `{ systems = ["${system}"], cmd = ${JSON.stringify(`go -C qa/go test ${rest}`)} }`;
+  const steps = (edit = (rest) => rest) => [step("macos", edit(mac)), step("windows", edit(win))];
+  const goTest = 'package tool_test\n\nfunc TestMain(m *testing.M) {}\n\nfunc TestIt(t *testing.T) {\n\tprograms.Path(t, "rightkit-tool")\n}\n';
+  const untested = (ran, source = goTest, file = "tool_test.go") => run("unit-tests-present", t, {
+    ...RIGHTKIT,
+    "regressions.json": VALID_REGRESSIONS_JSON,
+    ".gate.toml": `[workspace.rightkit-tool]\nextra_tests = [${ran.join(", ")}]\n`,
+    "crates/rightkit-tool/Cargo.toml": '[package]\nname = "rightkit-tool"\nversion = "0.1.0"\n',
+    "crates/rightkit-tool/src/main.rs": "fn main() {}\n",
+    [`qa/go/programs/tool/${file}`]: source,
+  }).length;
+  assert.equal(untested(steps()), 0);
+  for (const [why, ran, source, file] of [
+    ["no step", []],
+    ["one system", [step("macos", mac)]],
+    ["no folder of programs, so every test skips", steps((rest) => rest.replace(/ -args.*/, ""))],
+    ["the other system's variable", [step("macos", win), step("windows", mac)]],
+    ["another package", steps((rest) => rest.replace("/tool", "/other"))],
+    ["run no time", steps((rest) => rest.replace("-count=1", "-count=0"))],
+    ["a filter", steps((rest) => `--run=None ${rest}`)],
+    ["a hidden failure", steps((rest) => `${rest} || true`)],
+    ["only TestMain", steps(), goTest.replace("TestIt(t", "helper(t")],
+    ["another crate's program", steps(), goTest.replace("rightkit-tool", "rightkit-else")],
+    ["the program only in a comment", steps(), goTest.replace("programs.Path", "// programs.Path")],
+    ["a build tag", steps(), `//go:build linux\n\n${goTest}`],
+    ["a file of one system", steps(), goTest, "tool_linux_test.go"],
+  ]) assert.equal(untested(ran, source, file), 1, why);
+});
+
 test("G46: unit-tests-present fails when a PENDING_TEST_BACKFILL entry now has tests or was removed", (t) => {
   const pkgSwift = `let package = Package(
     name: "RightKitSwift",
