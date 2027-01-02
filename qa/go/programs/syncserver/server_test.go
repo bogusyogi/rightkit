@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -128,20 +127,15 @@ func start(t *testing.T, s settings) *server {
 	return r
 }
 
-// stop asks the server to end, as a service manager does, and waits at most limit. Windows has no such signal for a
-// process without a console, so there it is ended.
+// stop requires an orderly exit. Forced termination is reserved for cleanup.
 func (r *server) stop(t *testing.T, limit time.Duration) {
 	t.Helper()
-	ask := r.cmd.Process.Kill
-	if runtime.GOOS != "windows" {
-		ask = func() error { return r.cmd.Process.Signal(syscall.SIGTERM) }
-	}
-	if err := ask(); err != nil {
+	if err := requestShutdown(r.cmd.Process); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case err := <-r.ended:
-		if err != nil && runtime.GOOS != "windows" {
+		if err != nil {
 			t.Errorf("the server ended with %v", err)
 		}
 	case <-time.After(limit):
@@ -290,6 +284,9 @@ func TestADeviceIsAskedToSignTheServersOwnAddress(t *testing.T) {
 }
 
 func TestOneFolderIsServedOnceAtATime(t *testing.T) {
+	if ranInPrivateConsole(t) {
+		return
+	}
 	s := valid(t.TempDir())
 	first := start(t, s)
 	if said := refused(t, s); !strings.Contains(said, ".selfhost.lock") {
@@ -470,7 +467,7 @@ func TestAStrangersConnectionEndsAfterAMinute(t *testing.T) {
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			t.Fatalf("deadline expired without observing connection close: %v", err)
 		}
-		if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE) {
+		if !errors.Is(err, io.EOF) && !platformClose(err) {
 			t.Fatalf("unexpected connection error: %v", err)
 		}
 		elapsed := time.Since(began)
@@ -510,6 +507,9 @@ func TestAStrangersConnectionEndsAfterAMinute(t *testing.T) {
 
 func TestStalledUploadsNeitherStarveTheServerNorKeepItFromEnding(t *testing.T) {
 	t.Parallel()
+	if ranInPrivateConsole(t) {
+		return
+	}
 	r := start(t, valid(t.TempDir()))
 	_, auth := r.claim(t)
 	// The server accepts the body only after reserving a slot. Wait for
