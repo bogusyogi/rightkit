@@ -60,12 +60,16 @@ export function parseLock(text) {
   const packages = new Map();
   for (const block of String(text ?? "").split(/^\[\[package\]\]\s*$/m).slice(1)) {
     const name = /^name = "([^"]+)"/m.exec(block)?.[1];
-    if (!name) continue;
+    if (!name) throw new Error("Cargo.lock package record has no name");
     const field = (key) => new RegExp(`^${key} = "([^"]*)"`, "m").exec(block)?.[1] ?? "";
     const depsRaw = /^dependencies = \[([^\]]*)\]/m.exec(block)?.[1] ?? "";
-    const deps = [...depsRaw.matchAll(/"([^"\s]+)[^"]*"/g)].map((m) => m[1]);
-    const entry = packages.get(name) ?? { signatures: [], deps: new Set() };
-    entry.signatures.push([field("version"), field("source"), field("checksum"), deps.join(",")].join("|"));
+    const refs = [...depsRaw.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const deps = refs.map((ref) => ref.split(" ")[0]);
+    const unit = { name, version: field("version"), source: field("source"), checksum: field("checksum"), refs };
+    if (!unit.version) throw new Error(`Cargo.lock package ${name} has no version`);
+    const entry = packages.get(name) ?? { signatures: [], deps: new Set(), units: [] };
+    entry.signatures.push([unit.version, unit.source, unit.checksum, deps.join(",")].join("|"));
+    entry.units.push(unit);
     for (const dep of deps) entry.deps.add(dep);
     packages.set(name, entry);
   }
@@ -192,27 +196,76 @@ export function reach(lock, name, memo = new Map()) {
   return seen;
 }
 
+// Cargo.lock disambiguates a dependency name with its version and source when needed.
+// Keep exact package IDs here; the older name graph remains available to its other callers.
+function lockIdentityGraph(lock) {
+  const units = new Map();
+  const byName = new Map();
+  if (!lock.size) throw new Error("Cargo.lock contains no package identities");
+  for (const entry of lock.values()) {
+    if (!entry.units?.length) throw new Error("Cargo.lock has incomplete package identities");
+    for (const unit of entry.units ?? []) {
+      const id = JSON.stringify([unit.name, unit.version, unit.source]);
+      if (!unit.version || units.has(id)) throw new Error(`Cargo.lock ambiguous or incomplete package identity: ${id}`);
+      units.set(id, unit);
+      const names = byName.get(unit.name) ?? [];
+      names.push(id);
+      byName.set(unit.name, names);
+    }
+  }
+  const edges = new Map();
+  for (const [id, unit] of units) {
+    const refs = unit.refs.map((ref) => {
+      const fields = /^(\S+)(?: (\S+)(?: \((.+)\))?)?$/.exec(ref);
+      const candidates = fields ? (byName.get(fields[1]) ?? []).filter((key) => {
+        const dep = units.get(key);
+        return (!fields[2] || fields[2] === dep.version) && (!fields[3] || fields[3] === dep.source);
+      }) : [];
+      if (candidates.length !== 1) throw new Error(`Cargo.lock ambiguous or unresolved dependency ${JSON.stringify(ref)} of ${id}`);
+      return candidates[0];
+    });
+    edges.set(id, new Set(refs));
+  }
+  return { units, byName, edges };
+}
+
 /**
- * What a change of the root Cargo.lock reaches among `members` (crate names). A third-party package whose entry changed selects
- * the crates that depend on it directly for `test`, and every other crate whose resolved graph holds it for `check`. No limit
- * drops a crate: a package that nearly all use is a change of nearly all. `unreached` names the changed packages no crate uses.
- * Our own crates are left out: a change of theirs is a change under their directory.
+ * Tests direct users of changed external package identities, and checks all other members reaching them.
+ * Compare both locks to catch removals as well as additions. A dependency spelled with a version or source
+ * rather than a bare name does not change its resolved identity. Never narrow an ambiguous or missing edge.
  */
 export function lockChange(previous, next, members) {
-  const outside = (name) => next.get(name).signatures.some((signature) => signature.split("|")[1] !== "");
-  const changed = [...changedLockNames(previous, next)].filter(outside);
-  const memo = new Map(), test = new Set(), check = new Set(), reached = new Set();
-  for (const name of members) {
-    const direct = next.get(name)?.deps ?? new Set();
-    const all = reach(next, name, memo);
-    for (const one of changed) {
-      if (!all.has(one)) continue;
-      reached.add(one);
-      (direct.has(one) ? test : check).add(name);
+  const before = lockIdentityGraph(previous), after = lockIdentityGraph(next);
+  const edgeKeys = (graph, id) => [...(graph.edges.get(id) ?? [])].sort();
+  const signature = (graph, id) => JSON.stringify([graph.units.get(id)?.checksum, edgeKeys(graph, id).map((key) => graph.units.get(key).name).sort()]);
+  const changed = new Map(), rewired = new Set();
+  for (const [id, unit] of [...before.units, ...after.units]) {
+    if (unit.source && (!before.units.has(id) || !after.units.has(id) || signature(before, id) !== signature(after, id))) changed.set(id, unit.name);
+    else if (unit.source && JSON.stringify(edgeKeys(before, id)) !== JSON.stringify(edgeKeys(after, id))) rewired.add(id);
+  }
+  const test = new Set(), check = new Set(), reached = new Set();
+  for (const graph of [before, after]) {
+    const memo = new Map();
+    const dependencyGraph = new Map([...graph.edges].map(([id, deps]) => [id, { deps }]));
+    for (const name of members) {
+      for (const id of (graph.byName.get(name) ?? []).filter((key) => !graph.units.get(key).source)) {
+        const direct = graph.edges.get(id), all = reach(dependencyGraph, id, memo);
+        if (before.units.has(id) && after.units.has(id)) {
+          const external = (g) => edgeKeys(g, id).filter((key) => g.units.get(key).source);
+          if (JSON.stringify(external(before)) !== JSON.stringify(external(after))) test.add(name);
+        }
+        if ([...rewired].some((dependency) => all.has(dependency))) check.add(name);
+        for (const [dependency, depName] of changed) {
+          if (!all.has(dependency)) continue;
+          reached.add(depName);
+          (direct.has(dependency) ? test : check).add(name);
+        }
+      }
     }
   }
   for (const name of test) check.delete(name);
-  return { test, check, unreached: changed.filter((one) => !reached.has(one)).sort() };
+  const unreached = [...new Set(changed.values())].filter((name) => !reached.has(name)).sort();
+  return { test, check, unreached };
 }
 
 /** Every dependency table of a parsed Cargo.toml, per-target ones included. */
