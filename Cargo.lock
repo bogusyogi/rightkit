@@ -11150,22 +11150,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-attention"
-version = "0.2.8"
+version = "0.3.0"
 dependencies = [
  "axum",
  "rightkit-agent-inbox",
  "rightkit-agent-task-contract",
- "rightkit-agent-task-journal",
  "rightkit-app-cli",
  "rightkit-crypto",
- "rightkit-device-link-core",
  "rightkit-fs",
  "rightkit-job-queue",
- "rightkit-owner-approvals",
- "rightkit-presence",
  "rightkit-sync",
  "rightkit-time",
- "rightkit-wait",
  "serde",
  "serde_json",
  "tempfile",
@@ -11344,7 +11339,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-inbox"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
@@ -11566,7 +11561,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.7.9"
+version = "0.7.10"
 dependencies = [
  "axum",
  "clap",
@@ -11672,7 +11667,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-automation"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -11940,7 +11935,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-contract"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
@@ -12300,7 +12295,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-state"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "axum",
@@ -12552,14 +12547,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-task-journal"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-daemon",
  "rightkit-db",
- "rightkit-device-link-core",
+ "rightkit-device-link-types",
  "rightkit-engine-host",
  "rightkit-env",
  "rightkit-fs",
@@ -12567,7 +12562,6 @@ dependencies = [
  "rightkit-llm",
  "rightkit-logs",
  "rightkit-mcp",
- "rightkit-mesh",
  "rightkit-sync",
  "rightkit-sys",
  "rightkit-time",
@@ -13105,7 +13099,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-assist"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-agent-engine-attention",
  "rightkit-agent-task-contract",
@@ -14075,7 +14069,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-host"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "iroh",
  "rightkit-agent-task-contract",
@@ -16217,7 +16211,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rightkit-agent-engine-attention",
  "rightkit-agent-gateway",

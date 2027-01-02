@@ -5,8 +5,8 @@
 //! A record under a key this computer does not hold and cannot be behind (a replaced, lost key)
 //! is skipped and never written over.
 
+use crate::host_link::{Change, MeshError, PeerInfo, PeerTrust, RecordStore};
 use crate::{Journal, JournalRecordStore, RecordSeal, SYNC_COLLECTIONS};
-use rightkit_mesh::{MeshError, PeerInfo, PeerTrust, RecordStore};
 use rightkit_sync::{Backend, FieldValue, RawRecord, SavePolicy, SyncError, UnreadableKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -362,7 +362,7 @@ impl Carrier {
         &self,
         peer: &PeerInfo,
         collection: &str,
-        change: &rightkit_mesh::Change,
+        change: &Change,
     ) -> Result<Option<RawRecord>, SyncError> {
         let Ok(version) = i64::try_from(change.version) else {
             return Ok(None);
@@ -405,13 +405,56 @@ impl Carrier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_link::{Change, MeshError, PeerInfo, PeerTrust};
     use crate::schema::StoredRecord;
     use crate::{JournalHost, KindFacts, LogLevel, TaskError};
     use rightkit_agent_task_contract::TaskEnvelope;
+    use rightkit_device_link_types::{PairedDevice, Registry};
     use rightkit_job_queue::JobResult;
-    use rightkit_mesh::devicelink::RegistryStore;
-    use rightkit_mesh::RegistryTrust;
     use rightkit_sync::{ChangePage, RecordOutcome, SyncResult, UnreadableRecord};
+
+    #[derive(Debug)]
+    struct TestTrust {
+        path: PathBuf,
+    }
+    impl PeerTrust for TestTrust {
+        fn members(&self) -> Result<Vec<PeerInfo>, MeshError> {
+            let data = std::fs::read(&self.path).map_err(|e| MeshError::Store(e.to_string()))?;
+            let registry: Registry =
+                serde_json::from_slice(&data).map_err(|e| MeshError::Store(e.to_string()))?;
+            Ok(registry.devices.iter().filter_map(peer_info).collect())
+        }
+        fn peer_by_device(&self, device_id: &str) -> Result<Option<PeerInfo>, MeshError> {
+            Ok(self
+                .members()?
+                .into_iter()
+                .find(|peer| peer.device_id == device_id))
+        }
+    }
+    fn peer_info(record: &PairedDevice) -> Option<PeerInfo> {
+        if !record.is_active() {
+            return None;
+        }
+        let bytes = record.public_key.as_bytes();
+        if bytes.len() != 64 {
+            return None;
+        }
+        let mut endpoint = [0u8; 32];
+        for (index, slot) in endpoint.iter_mut().enumerate() {
+            *slot = u8::from_str_radix(
+                std::str::from_utf8(&bytes[index * 2..index * 2 + 2]).ok()?,
+                16,
+            )
+            .ok()?;
+        }
+        Some(PeerInfo {
+            endpoint,
+            device_id: record.device.device_id.clone(),
+            platform: format!("{:?}", record.device.platform).to_lowercase(),
+            display_name: record.device.display_name.clone(),
+            guest: record.guest.is_some(),
+        })
+    }
     use serde_json::json;
     use std::path::Path;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -506,31 +549,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let registry = dir.join("registry.json");
-        RegistryStore::new(registry.clone())
-            .update(|devices| {
-                devices.devices.push(
-                    serde_json::from_value(json!({
-                        "schema_version": 1,
-                        "pairing_id": "pairing",
-                        "device": {
-                            "schema_version": 1,
-                            "device_id": PEER,
-                            "platform": "linux",
-                            "display_name": null,
-                        },
-                        "public_key": "01".repeat(32),
-                        "paired_at_ms": 1,
-                        "revision": 1,
-                        "state": { "state": "active" },
-                        "grants": [],
-                        "grants_expire_at_ms": null,
-                        "manage_peers": false,
-                    }))
-                    .unwrap(),
-                );
-                Ok(())
-            })
-            .unwrap();
+        let mut devices = Registry::default();
+        devices.devices.push(serde_json::from_value(json!({
+            "schema_version": 1, "pairing_id": "pairing",
+            "device": { "schema_version": 1, "device_id": PEER, "platform": "linux", "display_name": null },
+            "public_key": "01".repeat(32), "paired_at_ms": 1, "revision": 1,
+            "state": { "state": "active" }, "grants": [], "grants_expire_at_ms": null,
+            "manage_peers": false,
+        })).unwrap());
+        std::fs::write(&registry, serde_json::to_vec(&devices).unwrap()).unwrap();
         let journal = Journal::open(
             &dir.join("journal.db"),
             Arc::new(Host),
@@ -557,7 +584,9 @@ mod tests {
             .unwrap();
         let carrier = Carrier::new(
             journal,
-            Arc::new(RegistryTrust::new(registry.clone())),
+            Arc::new(TestTrust {
+                path: registry.clone(),
+            }),
             Arc::new(Zone),
             OWN.to_string(),
             dir.join("cursors.json"),
@@ -692,7 +721,7 @@ mod tests {
             assert!(carrier.round().is_err(), "{fault}");
             assert!(carrier.pull(&mut report).is_err(), "{fault}");
             assert!(carrier.push(&mut report).is_err(), "{fault}");
-            let ours = rightkit_mesh::Change {
+            let ours = Change {
                 seq: 1,
                 id: "ours".to_string(),
                 version: 1,
@@ -720,7 +749,7 @@ mod tests {
         }
         assert!(carrier.strikes.is_empty());
         assert!(carrier.cursors.token.is_none());
-        let ours = rightkit_mesh::Change {
+        let ours = Change {
             seq: 1,
             id: "ours".to_string(),
             version: 1,

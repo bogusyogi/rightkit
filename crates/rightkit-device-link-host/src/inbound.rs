@@ -34,10 +34,7 @@ impl RequestHost for Inbound {
     }
 
     fn journal(&self) -> Option<&dyn RequestJournal> {
-        self.p
-            .journal
-            .as_ref()
-            .map(|journal| &**journal as &dyn RequestJournal)
+        self.p.journal.as_ref().map(|_| self as &dyn RequestJournal)
     }
 
     fn kind(&self, name: &str) -> KindRule {

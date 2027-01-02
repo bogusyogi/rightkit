@@ -151,13 +151,13 @@ pub fn ask_queue_full(limit: usize) -> JobError {
 }
 
 /// The checks of a question submitted from a phone, in order: no engine-only fields, the host's switch, the
-/// parameters, the envelope, a sender paired by the owner in `registry`, and at least one read tool to answer with.
+/// parameters, the envelope, the host's owner-pairing check, and at least one read tool to answer with.
 #[cfg(feature = "link-replay")]
 pub fn check_ask(
     params: &Value,
     envelope: &TaskEnvelope,
     local_device: Option<&str>,
-    registry: Option<&std::path::Path>,
+    verify_ask_origin: impl FnOnce(&TaskEnvelope) -> JobResult<()>,
     require_switch: impl FnOnce() -> JobResult<()>,
     tools_on: impl FnOnce() -> bool,
     no_tools_message: &str,
@@ -167,28 +167,11 @@ pub fn check_ask(
     require_switch()?;
     act_params::parse_ask_params(params).map_err(job_error)?;
     act_params::check_ask_envelope(envelope, local_device).map_err(job_error)?;
-    verify_ask_origin(envelope, registry)?;
+    verify_ask_origin(envelope)?;
     if !tools_on() {
         return Err(JobError::new("no_tools_enabled", no_tools_message));
     }
     Ok(())
-}
-
-/// Whether the question comes from a device the owner paired, as `registry` records it.
-#[cfg(feature = "link-replay")]
-pub fn verify_ask_origin(
-    envelope: &TaskEnvelope,
-    registry: Option<&std::path::Path>,
-) -> JobResult<()> {
-    let origin = &envelope.origin;
-    rightkit_device_link_core::policy::verify_owner_paired_origin(
-        registry,
-        origin.kind == rightkit_agent_task_contract::PrincipalKind::PairedDevice,
-        &origin.subject,
-        origin.connection.as_deref(),
-        "agent.ask",
-    )
-    .map_err(|r| JobError::new(r.code, r.message))
 }
 
 #[cfg(test)]

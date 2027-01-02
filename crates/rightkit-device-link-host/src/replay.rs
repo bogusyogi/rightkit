@@ -1,13 +1,14 @@
-//! The journal as the device link's replay store (feature `link-replay`).
+//! Adapt shared journal rows to the host's device link replay protocol.
 
 use std::sync::Arc;
 
-use rightkit_device_link_core::link_inbound::{JournalFailure, RequestJournal, Submitted};
-use rightkit_device_link_core::{LinkError, ReplayEntry, ReplayOutcome, ReplayRecord, ReplayStore};
 use rightkit_job_queue::JobResult;
+use rightkit_mesh::devicelink::link_inbound::{JournalFailure, RequestJournal, Submitted};
+use rightkit_mesh::devicelink::{LinkError, ReplayEntry, ReplayOutcome, ReplayRecord, ReplayStore};
 use serde_json::Value;
 
-use crate::{Journal, LinkEntry, LinkOutcome, LinkRecord, UNAVAILABLE_CODE};
+use rightkit_agent_task_journal::LinkSubmit as JournalSubmit;
+use rightkit_agent_task_journal::{Journal, LinkEntry, LinkOutcome, LinkRecord, UNAVAILABLE_CODE};
 
 pub fn error_code(error: &LinkError) -> Option<&'static str> {
     matches!(error, LinkError::ReplayStore(_)).then_some(UNAVAILABLE_CODE)
@@ -59,15 +60,15 @@ pub enum LinkSubmit {
     Mismatch,
 }
 
-impl From<crate::LinkSubmit> for LinkSubmit {
-    fn from(submit: crate::LinkSubmit) -> LinkSubmit {
+impl From<JournalSubmit> for LinkSubmit {
+    fn from(submit: JournalSubmit) -> LinkSubmit {
         match submit {
-            crate::LinkSubmit::Accepted(receipt) => LinkSubmit::Accepted(receipt),
-            crate::LinkSubmit::Duplicate { outcome, receipt } => LinkSubmit::Duplicate {
+            JournalSubmit::Accepted(receipt) => LinkSubmit::Accepted(receipt),
+            JournalSubmit::Duplicate { outcome, receipt } => LinkSubmit::Duplicate {
                 outcome: outcome_out(outcome),
                 receipt,
             },
-            crate::LinkSubmit::Mismatch => LinkSubmit::Mismatch,
+            JournalSubmit::Mismatch => LinkSubmit::Mismatch,
         }
     }
 }
@@ -95,9 +96,20 @@ fn failure(error: rightkit_job_queue::JobError) -> JournalFailure {
     }
 }
 
-impl RequestJournal for Journal {
+fn unavailable() -> JournalFailure {
+    JournalFailure {
+        code: UNAVAILABLE_CODE.to_string(),
+        message: "the task journal is not open".to_string(),
+    }
+}
+
+impl RequestJournal for crate::shared::Inbound {
     fn record_refusal(&self, entry: &ReplayEntry, reason: &str) -> Result<(), JournalFailure> {
-        self.record_link_refusal(entry, reason)
+        self.p
+            .journal
+            .as_deref()
+            .ok_or_else(unavailable)?
+            .record_link_refusal(entry, reason)
             .map(drop)
             .map_err(failure)
     }
@@ -107,7 +119,8 @@ impl RequestJournal for Journal {
         body: &Value,
         entry: &ReplayEntry,
     ) -> Result<Submitted, JournalFailure> {
-        match self.submit_link(body, entry).map_err(failure)? {
+        let journal = self.p.journal.as_deref().ok_or_else(unavailable)?;
+        match journal.submit_link(body, entry).map_err(failure)? {
             LinkSubmit::Accepted(receipt) => Ok(Submitted::Accepted(receipt)),
             LinkSubmit::Duplicate { outcome, receipt } => Ok(Submitted::Duplicate {
                 outcome,

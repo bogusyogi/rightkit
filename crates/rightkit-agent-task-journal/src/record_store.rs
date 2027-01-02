@@ -1,7 +1,7 @@
-//! A `rightkit_mesh::RecordStore` over the journal: the agent's shared records, served to and taken
+//! A host-provided `RecordStore` over the journal: the agent's shared records, served to and taken
 //! from paired computers.
 //!
-//! * Who may sync. Every call that names a peer first asks `rightkit_mesh::PeerTrust` whether that
+//! * Who may sync. Every call that names a peer first asks the host `PeerTrust` whether that
 //!   device is still an active paired device and not a guest. A peer that is unknown, revoked or a
 //!   guest reads nothing (empty changes, head 0, no body) and writes nothing. When the paired devices
 //!   cannot be read the same holds for a peer, and the carrier gets the error (`changes`, `body`).
@@ -21,7 +21,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use rightkit_mesh::{Change, MeshError, PeerInfo, PeerTrust, RecordStore};
+use crate::host_link::{Change, MeshError, PeerInfo, PeerTrust, RecordStore};
 use serde_json::{json, Value};
 
 use crate::journal::Journal;

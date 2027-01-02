@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking**: the services over a paired phone left this crate for the product that owns the device link: `duty_host`, `phone_act`, `phone_door` and the task halves of `phone_ask` and `phone_relay` (`AskTask`, `RelayHost` and what they carry). The parameter checks, keys and retry rules of `phone_ask` and `phone_relay`, the inbox, the duty state, `host` and `act_plan` stay. The crate no longer depends on `rightkit-device-link-core`, and feature `host` no longer pulls the task journal, owner approvals, presence or waits. Not compiled.
+
 ## 0.2.8
 
 - Re-export the inbox, shared state lock and quiet-hours settings from `rightkit-agent-inbox`.
