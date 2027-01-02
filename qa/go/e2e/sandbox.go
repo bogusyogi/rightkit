@@ -104,6 +104,9 @@ func New(t testing.TB) *Sandbox {
 	for name, value := range platformEnv(s.Home) {
 		s.Env[name] = value
 	}
+	for name, value := range testerEnv(account) {
+		s.Env[name] = value
+	}
 	s.snapshotTrust()
 	t.Cleanup(s.Stop)
 	s.stopLeftoverDaemon()

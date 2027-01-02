@@ -86,6 +86,17 @@ pub fn set_state_parent(parent: &std::path::Path) -> bool {
     STATE_PARENT.set(parent.to_path_buf()).is_ok()
 }
 
+static HOME_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Make [`os_home_dir`] answer `home` (an absolute folder) instead of the user's own. For a
+/// tester copy, whose state is already elsewhere ([`set_state_parent`]): without it the copy
+/// still reads and writes the owner's `~/.config` files on a platform whose home lookup ignores
+/// the environment (Windows). Call it before anything reads the home. Returns `false` if a home
+/// was already set.
+pub fn set_home_dir(home: &std::path::Path) -> bool {
+    HOME_DIR.set(home.to_path_buf()).is_ok()
+}
+
 type Resolved = Option<PathBuf>;
 
 fn cache() -> &'static Mutex<HashMap<PathBuf, Resolved>> {
@@ -166,11 +177,12 @@ pub fn state_root_is_isolated() -> bool {
     STATE_PARENT.get().is_some() || process_suite().is_ok_and(|suite| suite.env_derived())
 }
 
-/// The operating system home directory of the current user, with no environment override. For
-/// user-owned files that live outside the state root (for example `~/.config/host app/mcp.json`
-/// and other tools' dot directories). Never join the host app state onto it; use [`state_root`].
+/// The operating system home directory of the current user, with no environment override, or
+/// the folder a tester copy named with [`set_home_dir`]. For user-owned files that live outside
+/// the state root (for example `~/.config/host app/mcp.json` and other tools' dot directories).
+/// Never join the host app state onto it; use [`state_root`].
 pub fn os_home_dir() -> Option<PathBuf> {
-    dirs::home_dir()
+    HOME_DIR.get().cloned().or_else(dirs::home_dir)
 }
 
 /// Name the host in one idempotent call: the environment prefix, the workspace state folder name

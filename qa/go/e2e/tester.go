@@ -16,6 +16,18 @@ import (
 // keeps the enrolled-account rule.
 const testerQuestion = "--tester-identity"
 
+// A tester engine never opens the machine's credential store: with this set it
+// reads a provider key from the sandbox environment, as a host with no store
+// does, so a journey's made-up key reaches it and the owner's keys do not.
+const testerNoStore = "RIGHTKIT_NO_KEYCHAIN"
+
+func testerEnv(account *Account) map[string]string {
+	if account == nil || !account.tester {
+		return nil
+	}
+	return map[string]string{testerNoStore: "1"}
+}
+
 func claimTester(t testing.TB) *Account {
 	t.Helper()
 	if product.TesterName == "" || product.TesterState == "" {

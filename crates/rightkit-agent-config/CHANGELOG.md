@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- New `set_home_dir`: a tester copy names the home folder `os_home_dir` answers. On Windows the home lookup ignores the environment, so a copy with its state elsewhere still read and wrote `~/.config` files in the owner's profile.
+
 ## 0.2.2
 
 - New settings: models and providers can be turned off (`provider/model`, or a whole provider); a turned-off one is neither listed nor used.

@@ -55,3 +55,12 @@ func TestAProductWithoutATesterKeepsTheAccountRule(t *testing.T) {
 		t.Fatal("a product that names no tester was admitted without an account")
 	}
 }
+
+func TestOnlyATesterSandboxTurnsTheCredentialStoreOff(t *testing.T) {
+	if got := testerEnv(&Account{tester: true})["RIGHTKIT_NO_KEYCHAIN"]; got != "1" {
+		t.Fatalf("a tester sandbox has RIGHTKIT_NO_KEYCHAIN=%q, want 1", got)
+	}
+	if env := testerEnv(&Account{}); len(env) != 0 {
+		t.Fatalf("an enrolled account gets %v, want nothing", env)
+	}
+}
