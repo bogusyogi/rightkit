@@ -459,21 +459,51 @@ func TestAnUnfinishedRequestHeadIsCutOff(t *testing.T) {
 // A connection that never signs in is not kept for ever by asking for the health.
 func TestAStrangersConnectionEndsAfterAMinute(t *testing.T) {
 	t.Parallel()
-	conn := start(t, valid(t.TempDir())).dial(t, "")
+	r := start(t, valid(t.TempDir()))
+	conn := r.dial(t, "")
 	in := bufio.NewReader(conn)
-	for began := time.Now(); time.Since(began) < 80*time.Second; time.Sleep(4 * time.Second) {
+	began := time.Now()
+	answered := false
+	checkEnd := func(err error) {
+		t.Helper()
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			t.Fatalf("deadline expired without observing connection close: %v", err)
+		}
+		if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE) {
+			t.Fatalf("unexpected connection error: %v", err)
+		}
+		elapsed := time.Since(began)
+		if !answered || elapsed < 55*time.Second || elapsed > 80*time.Second {
+			t.Fatalf("connection ended after %s, health answered=%t", elapsed, answered)
+		}
+		if got := r.send(t, "GET", "/v2/sync/health", nil, nil); got.status != 200 {
+			t.Fatalf("fresh connection returned %d after the old connection ended", got.status)
+		}
+	}
+	for time.Since(began) < 80*time.Second {
+		if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := conn.Write([]byte(health + "\r\n")); err != nil {
+			checkEnd(err)
 			return
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		// ReadResponse reports unexpected EOF even when the peer closed
+		// before any response bytes. Only accept a close between responses.
+		if _, err := in.Peek(1); err != nil {
+			checkEnd(err)
+			return
+		}
 		res, err := http.ReadResponse(in, nil)
 		if err != nil {
-			if time.Since(began) < 30*time.Second {
-				t.Errorf("it ended after %s", time.Since(began))
-			}
-			return
+			t.Fatalf("incomplete health response: %v", err)
 		}
-		read(t, res)
+		if got := read(t, res); got.status != 200 {
+			t.Fatalf("health returned %d", got.status)
+		}
+		answered = true
+		time.Sleep(4 * time.Second)
 	}
 	t.Error("it was still open after 80 s")
 }
@@ -482,43 +512,46 @@ func TestStalledUploadsNeitherStarveTheServerNorKeepItFromEnding(t *testing.T) {
 	t.Parallel()
 	r := start(t, valid(t.TempDir()))
 	_, auth := r.claim(t)
-	stall := func() net.Conn {
-		return r.dial(t, fmt.Sprintf("POST /v2/files/%032x HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nContent-Length: 100\r\nX-Rightkit-Sha256: %064x\r\n\r\n0123456789", 1, auth, 5))
-	}
-	stalled := []net.Conn{stall(), stall(), stall(), stall()}
-	// hold replaces a stalled upload that was answered: one that came while a small file had the last place was refused.
-	hold := func() {
-		for i, conn := range stalled {
-			_ = conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
-			var timeout net.Error
-			if _, err := conn.Read(make([]byte, 1)); !errors.As(err, &timeout) || !timeout.Timeout() {
-				conn.Close()
-				stalled[i] = stall()
-			}
+	// The server accepts the body only after reserving a slot. Wait for
+	// each admission so a smaller limit cannot look like four busy slots.
+	var stalled [4]net.Conn
+	for i := range stalled {
+		conn := r.dial(t, fmt.Sprintf("POST /v2/files/%032x HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nExpect: 100-continue\r\nContent-Length: 100\r\nX-Rightkit-Sha256: %064x\r\n\r\n", i+1, auth, 5))
+		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
 		}
-	}
-	// until sends one small file after another until the server answers want.
-	until := func(want int, before func()) answer {
-		var got answer
-		for i := range 50 {
-			before()
-			body := fmt.Appendf(nil, "made-up file %d", i)
-			if got = r.send(t, "POST", fmt.Sprintf("/v2/files/%032x", want*1000+i), upload(auth, body), body); got.status == want {
-				return got
-			}
-			time.Sleep(100 * time.Millisecond)
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("upload %d waiting for admission: %v", i+1, err)
 		}
-		t.Fatalf("beside the stalled uploads another is answered %d %s, want %d", got.status, got.body.Error.Code, want)
-		return got
+		res.Body.Close()
+		if res.StatusCode != http.StatusContinue {
+			t.Fatalf("upload %d returned %d before the body, want 100", i+1, res.StatusCode)
+		}
+		stalled[i] = conn
 	}
-	if got := until(503, hold); got.body.Error.Code != "server_busy" {
-		t.Errorf("refused as %s", got.body.Error.Code)
+	body := []byte("a made-up file")
+	send := func() answer {
+		return r.send(t, "POST", fmt.Sprintf("/v2/files/%032x", 5), upload(auth, body), body)
+	}
+	if got := send(); got.status != 503 || got.body.Error.Code != "server_busy" {
+		t.Fatalf("fifth upload returned %d %s, want 503 server_busy", got.status, got.body.Error.Code)
 	}
 	if got := r.send(t, "GET", "/v2/sync/health", nil, nil); got.status != 200 {
 		t.Errorf("health is %d while uploads stall", got.status)
 	}
 	stalled[0].Close()
-	until(200, func() {})
+	// Allow the server to observe the closed socket before the retry.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		got := send()
+		if got.status == 200 {
+			break
+		}
+		if got.status != 503 || got.body.Error.Code != "server_busy" || time.Now().After(deadline) {
+			t.Fatalf("after releasing one slot, upload returned %d %s, want 200", got.status, got.body.Error.Code)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	// It waits 10 s for what is under way.
 	r.stop(t, 15*time.Second)
 }
