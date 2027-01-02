@@ -67,6 +67,7 @@ fn directory(path: &Path) -> Result<bool, String> {
 }
 
 impl Absent {
+    #[cfg(test)]
     fn record(live: &Path, index: usize) -> Result<Self, String> {
         let mut first = live;
         while let Some(parent) = first.parent() {
@@ -127,7 +128,9 @@ struct Root {
 /// The journalled snapshot of one app's data and the way back to it.
 pub struct Recovery {
     folder: PathBuf,
+    #[cfg(test)]
     flush: Flush,
+    #[cfg(test)]
     left_out: &'static [&'static str],
 }
 
@@ -199,8 +202,10 @@ fn read_tree(root: &Path, left_out: &[String]) -> Result<Tree, String> {
 }
 
 /// How a copied file is flushed to disk: `File::sync_all`, except where a test makes it fail.
+#[cfg(test)]
 type Flush = fn(&fs::File) -> io::Result<()>;
 
+#[cfg(test)]
 fn copy(
     from: &Path,
     tree: &Tree,
@@ -235,6 +240,7 @@ fn copy(
 
 /// Sets the modified time of a copied file and flushes it. The copy already has the source's
 /// permissions, so it can be read-only; Unix needs no write access for either step.
+#[cfg(test)]
 #[cfg(not(windows))]
 fn stamp(
     copy: &Path,
@@ -251,6 +257,7 @@ fn stamp(
 /// a copy is made writable for the two steps and then gets its own attributes back, also when a
 /// step fails. Changing attributes does not change the modified time. `copy` is never the
 /// original.
+#[cfg(test)]
 #[cfg(windows)]
 fn stamp(
     copy: &Path,
@@ -370,18 +377,22 @@ impl Recovery {
     pub fn new(folder: PathBuf) -> Self {
         Self {
             folder,
+            #[cfg(test)]
             flush: fs::File::sync_all,
+            #[cfg(test)]
             left_out: &[],
         }
     }
 
     /// The session's copy lacks these folders of a data root. The originals stay in the held data.
+    #[cfg(test)]
     pub fn leaving_out(mut self, folders: &'static [&'static str]) -> Self {
         self.left_out = folders;
         self
     }
 
     /// The permissions of a file made now in the private folder, so a writable one.
+    #[cfg(test)]
     fn writable(&self) -> Result<fs::Permissions, String> {
         let path = self.folder.join("writable");
         write_private_file(&path, b"").map_err(|e| e.to_string())?;
@@ -475,7 +486,7 @@ impl Recovery {
 
     /// Only the restore's tests make one: a session on the owner's data is refused, and what is left here puts back
     /// the data of a session that an earlier version opened.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn snapshot(&self, live: &[PathBuf], key: String, newest: Newest) -> Result<(), String> {
         if self.pending() {
             return Err("an earlier session is not restored yet".to_string());

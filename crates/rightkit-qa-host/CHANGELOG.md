@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Breaking: `enter` and `run_session` refuse `--qa-session` and its restarts before the app's data is looked at. They ran on a copy of the owner's data, which QA may not read (Adrian, 2 January 2027). Give the dev entry its own folder with `isolated`. `--qa-restore`, `--qa-restore-now` and `--qa-keep-now` still finish a session that an earlier version left open.
 

@@ -13,7 +13,7 @@ const POLL: Duration = Duration::from_millis(50);
 const OWNER_CHOICE: &str = "--qa-restore-now puts the earlier data back and keeps the present data beside it; --qa-keep-now keeps the present data in place";
 
 fn recovery<A: QaApp>() -> Recovery {
-    Recovery::new(A::recovery_folder()).leaving_out(A::LEFT_OUT)
+    Recovery::new(A::recovery_folder())
 }
 
 fn processes(program: &str) -> Result<Vec<AdoptedIdentity>, String> {

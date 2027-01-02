@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		realSuite = rightctl.NewSuite(rightctl.Config{App: "made-up", SuiteRoot: scratch,
-			Isolation: &rightctl.Isolation{OwnerRoots: []string{filepath.Join(bin, "owner")}, ScratchRoots: []string{scratch}},
+			Isolation: &rightctl.Isolation{OwnerRoots: []string{filepath.Join(filepath.Dir(bin), "owner")}, ScratchRoots: []string{scratch}},
 			RightCtl:  realProgram(bin, "right-ctl"), AppExe: realProgram(bin, "made-up-dev"),
 			EvidenceRoot: bin, Visible: os.Getenv(observation.SurfaceEnv) == "native"})
 		os.Exit(realSuite.Run(m))

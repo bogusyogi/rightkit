@@ -31,7 +31,7 @@ rightkit-db = { version = "0.5.2", default-features = false, path = "../rightkit
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs", optional = true }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto", optional = true }
 # The one grant record (rightkit#2126): an agent's level, scopes, tools and skills are views of its grant.
-rightkit-agent-tools = { version = "0.5.0", default-features = false, features = ["grants-sqlite"], path = "../rightkit-agent-tools", optional = true }
+rightkit-agent-tools = { version = "0.6.0", default-features = false, features = ["grants-sqlite"], path = "../rightkit-agent-tools", optional = true }
 
 [dev-dependencies]
 # Tests link SQLite through the bundled build; the library leaves the provider to the host (the mail gateway and apps choose it).

@@ -146,6 +146,10 @@ func (i *Isolation) bind() ([]binding, error) {
 		if b.folder, err = ownFolder(b.root); err != nil {
 			return nil, err
 		}
+		// On Windows a FileInfo looks its file's identity up by name when it is first compared, so that is done now.
+		if !os.SameFile(b.folder, b.folder) {
+			return nil, errors.New("the tester's private folder has no identity")
+		}
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return nil, err

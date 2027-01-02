@@ -62,8 +62,10 @@ func TestDemoCallWithNoHostRunningFailsWithATypedError(t *testing.T) {
 	refused(t, []string{`"error"`}, "demo", "apps")
 }
 
-func TestDemoRefusesABatchOverTheStepLimitLocally(t *testing.T) {
-	steps := make([]map[string]string, 21)
+// batchOf is the argument of a batch of n clicks.
+func batchOf(t *testing.T, n int) string {
+	t.Helper()
+	steps := make([]map[string]string, n)
 	for i := range steps {
 		steps[i] = map[string]string{"ref": "e", "op": "click"}
 	}
@@ -71,7 +73,54 @@ func TestDemoRefusesABatchOverTheStepLimitLocally(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused(t, []string{"invalid_arguments"}, "demo", "batch", string(args))
+	return string(args)
+}
+
+// With no host running, an order that passed the local checks fails for want of a service, never for its arguments.
+func TestDemoOrdersAreCheckedBeforeAnyConnection(t *testing.T) {
+	for _, args := range [][]string{
+		{"batch", batchOf(t, 0)}, {"batch", batchOf(t, 21)},
+		{"request", "app=x"}, {"request", "agent_name=a"},
+		{"snapshot"}, {"end"}, {"act", "ref=r", "op=click"}, {"act", "token=t", "ref=r"},
+		{"act", "token=t", "ref=r", "op=eval"}, {"act", "token=t", "ref=r", "op=screenshot"},
+		{"act", "{not json"}, {"act", "token"},
+	} {
+		refused(t, []string{"invalid_arguments"}, append([]string{"demo"}, args...)...)
+	}
+	for _, args := range [][]string{
+		{"batch", batchOf(t, 1)}, {"batch", batchOf(t, 20)}, {"request", "app=x", "agent_name=a"}, {"apps"},
+		{"snapshot", "token=t"}, {"end", "token=t"}, {"act", "token=t", "ref=r", "op=click"},
+	} {
+		refused(t, []string{"service_unavailable"}, append([]string{"demo"}, args...)...)
+	}
+}
+
+// Only a request and the list of apps need no session, and each tool says what it does to the computer.
+func TestDemoToolsSayWhetherTheyNeedASessionAndWhatTheyDo(t *testing.T) {
+	out := rightCtl(t, "demo", "--tools")
+	var tools []struct {
+		Name   string `json:"name"`
+		Effect string `json:"effect"`
+		Input  struct {
+			Required []string `json:"required"`
+		} `json:"input_schema"`
+	}
+	if err := json.Unmarshal([]byte(out.Stdout), &tools); err != nil {
+		t.Fatalf("%v: %s", err, out.Stdout)
+	}
+	want := map[string]string{"demo.request": "launch", "demo.end": "launch", "demo.apps": "observe", "demo.snapshot": "observe", "demo.act": "act", "demo.batch": "act"}
+	if len(tools) != len(want) {
+		t.Fatalf("%d tools, not %d", len(tools), len(want))
+	}
+	for _, tool := range tools {
+		if tool.Effect != want[tool.Name] {
+			t.Errorf("%s: effect %q, want %q", tool.Name, tool.Effect, want[tool.Name])
+		}
+		free := tool.Name == "demo.request" || tool.Name == "demo.apps"
+		if slices.Contains(tool.Input.Required, "token") == free {
+			t.Errorf("%s: required %q", tool.Name, tool.Input.Required)
+		}
+	}
 }
 
 // The TestDefault tests need the default build.

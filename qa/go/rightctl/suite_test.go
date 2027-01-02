@@ -196,7 +196,8 @@ func TestAManagedSuiteRecordsEachFactApart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Close != c.close || got.Restore != c.restore || got.Profile != "isolated" || got.HelpersEnded != 2 || !slices.Equal(got.Restarts, []int{41}) {
+			// A close that is not complete names no number of ended processes that could be believed, so none is recorded.
+			if got.Close != c.close || got.Restore != c.restore || got.Profile != "isolated" || got.HelpersEnded != map[string]int{"closed": 2}[c.close] || !slices.Equal(got.Restarts, []int{41}) {
 				t.Fatalf("%+v", got)
 			}
 		})
