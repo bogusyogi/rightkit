@@ -26,4 +26,5 @@ it("keeps what is typed while the table formatter loads", async () => {
   await vi.waitFor(() => expect(view.state.doc.toString()).toContain("| a   |"), { timeout: 10_000 });
   expect(view.state.doc.toString()).toContain("typed meanwhile");
   view.destroy();
-});
+  // Above the wait for the formatter: the default of 5 s ended the test first on a busy machine.
+}, 15_000);
