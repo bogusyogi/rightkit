@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-pdf"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -44,7 +44,7 @@ optimize = ["rightkit-pdf-core/optimize"]
 host = ["dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-pdf-kit", "dep:block2"]
 
 [dependencies]
-rightkit-pdf-core = { version = "0.1.0", path = "../rightkit-pdf-core", default-features = false }
+rightkit-pdf-core = { version = "0.1.1", path = "../rightkit-pdf-core", default-features = false }
 lopdf = { version = "0.47", default-features = false, features = ["rayon"] }
 thiserror = "2.0.21"
 ttf-parser = { version = "0.25.1", optional = true }
@@ -69,7 +69,7 @@ block2 = { version = "0.6.2", optional = true }
 # Test-only: the JSON wire-shape tests in model, inspect and compose (the optional normal
 # dependency of the same name exists only with `edit`).
 [dev-dependencies]
-rightkit-pdf-core = { version = "0.1.0", path = "../rightkit-pdf-core", default-features = false, features = ["test-fixtures"] }
+rightkit-pdf-core = { version = "0.1.1", path = "../rightkit-pdf-core", default-features = false, features = ["test-fixtures"] }
 # The macOS render tests decode PNGs on feature rows where `image` is otherwise off.
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1.0.154"

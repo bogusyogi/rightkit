@@ -41,7 +41,13 @@ export function PdfPageThumb({
         if (!context) return;
         // "print" intent gives this render its own pdf.js render slot, so it cannot collide with the
         // main pane's "display" render of the same cached page proxy (see PdfThumbnails.tsx).
-        const render = page.render({ canvas, canvasContext: context, viewport, intent: "print" });
+        const render = page.render({
+          canvas,
+          canvasContext: context,
+          viewport,
+          transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0],
+          intent: "print",
+        });
         task = render;
         await render.promise;
       } catch {

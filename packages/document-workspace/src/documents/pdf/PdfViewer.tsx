@@ -62,6 +62,18 @@ import {
   type PdfFormField,
 } from "./forms/pdfFormsBridge.js";
 import { describePdfError } from "./forms/pdfStagedSave.js";
+import { PdfCropOverlay } from "./crop/PdfCropOverlay.js";
+import { PdfCropPanel } from "./crop/PdfCropPanel.js";
+import {
+  cropLayout,
+  isCropping,
+  NO_CROP,
+  type CropInsets,
+} from "./crop/pdfCropModel.js";
+import { preparePageLayout } from "./pages/pageLayoutBridge.js";
+import { describePageEditFailure } from "./pages/pageLayoutModel.js";
+import { PdfCandidateVerificationError } from "./pdfSave.js";
+import { verifyPreparedPageEdit } from "./pages/pageLayoutSave.js";
 import { PdfRedactBar } from "./redact/PdfRedactBar.js";
 import { PdfRedactOverlay, type CssBox } from "./redact/PdfRedactOverlay.js";
 import { applyRedaction, suggestedRedactedName } from "./redact/pdfRedactSave.js";
@@ -394,6 +406,10 @@ export function PdfViewer({
   );
   const [redactAreas, setRedactAreas] = useState<RedactArea[]>([]);
   const [redactedName, setRedactedName] = useState<string | null>(null);
+  const [cropArea, setCropArea] = useState<{ page: number; insets: CropInsets } | null>(null);
+  /** The pages to crop. `null`, until some are selected, is the page the area is on. */
+  const [cropPages, setCropPages] = useState<number[] | null>(null);
+  const [cropStatus, setCropStatus] = useState<string | null>(null);
   const [searchReport, setSearchReport] = useState<PdfSearchableReport | null>(null);
   const currentRaf = useRef<number | null>(null);
 
@@ -905,6 +921,8 @@ export function PdfViewer({
       // Typed values and marks on the page cannot be saved together, so the tools go off.
       if (kind === "forms" && editSession.session.mode === "edit") setTextEditActive(false);
       if (kind === "forms" && pdfEditor.mode !== "none") pdfEditor.setMode("none");
+      // An area is drawn over the whole page, so the whole page must be in view.
+      if (kind === "crop") setFitMode("page");
       setWriteError(null);
       setPanelSha(null);
       setSidePanel((current) => (current === kind ? null : kind));
@@ -938,6 +956,13 @@ export function PdfViewer({
     if (sidePanel === "redact") return;
     setRedactAreas([]);
     setRedactedName(null);
+  }, [sidePanel]);
+
+  useEffect(() => {
+    if (sidePanel === "crop") return;
+    setCropArea(null);
+    setCropPages(null);
+    setCropStatus(null);
   }, [sidePanel]);
 
   // Escape closes the open right-hand panel. Keys handled inside the panel stop before this.
@@ -1112,6 +1137,60 @@ export function PdfViewer({
     } finally {
       setWriteBusy(false);
     }
+  };
+
+  const cropPage = cropArea?.page ?? current;
+  const cropSelection = cropPages ?? [cropPage];
+  const cropViewport = viewportsRef.current.get(cropPage) ?? null;
+  const changeCropArea = (page: number, insets: CropInsets | null) => {
+    setCropStatus(null);
+    setWriteError(null);
+    setCropArea(insets && { page, insets });
+  };
+
+  /** Crops the chosen pages to the area, or shows them in full again when `insets` is `null`. */
+  const saveCrop = async (insets: CropInsets | null) => {
+    if (writeBusy || !pdfDoc) return;
+    setCropStatus(null);
+    if (insets && !isCropping(insets)) {
+      setWriteError("Mark an area smaller than the page first.");
+      return;
+    }
+    const pages = cropSelection;
+    if (pages.length === 0) {
+      setWriteError("Select at least one page.");
+      return;
+    }
+    const saved = await runWrite(async () => {
+      const sha = panelSha ?? (await currentSha());
+      const turned = new Map<number, number>();
+      for (const page of pages) {
+        turned.set(page, (await pdfDoc.getPage(page)).rotate + rotation);
+      }
+      try {
+        const prepared = await preparePageLayout({
+          sourcePath: documentPath,
+          expectedSourceSha256: sha,
+          layout: cropLayout(numPages, pages, insets, (page) => turned.get(page) ?? 0),
+          mergePath: null,
+        });
+        return await (await verifyPreparedPageEdit(prepared)).commit();
+      } catch (error) {
+        if (error instanceof PdfCandidateVerificationError) {
+          throw new Error(describePageEditFailure("verification_failed"));
+        }
+        const code =
+          typeof error === "object" && error !== null && "code" in error ? error.code : null;
+        throw typeof code === "string" ? new Error(describePageEditFailure(code)) : error;
+      }
+    });
+    if (!saved) return;
+    setPanelSha(sourceShaRef.current);
+    setCropArea(null);
+    const count = pages.length === 1 ? "1 page" : `${pages.length} pages`;
+    setCropStatus(
+      insets === null ? `Saved. ${count} shown in full again.` : `Saved. ${count} cropped.`,
+    );
   };
 
   const saveSearchable = async () => {
@@ -2148,6 +2227,29 @@ export function PdfViewer({
                 }}
               />
             )}
+            {sidePanel === "crop" && !pendingEdits && panelSha !== null && pdfDoc && (
+              <PdfCropPanel
+                pdf={pdfDoc}
+                page={cropPage}
+                pageCount={numPages}
+                rotation={rotation}
+                pageSize={
+                  cropViewport && {
+                    width: cropViewport.width / cropViewport.scale,
+                    height: cropViewport.height / cropViewport.scale,
+                  }
+                }
+                area={cropArea?.insets ?? null}
+                onArea={(insets) => changeCropArea(cropPage, insets)}
+                selected={cropSelection}
+                onSelect={setCropPages}
+                busy={writeBusy}
+                error={writeError}
+                status={cropStatus}
+                onCrop={() => void saveCrop(cropArea?.insets ?? NO_CROP)}
+                onRemoveCrop={() => void saveCrop(null)}
+              />
+            )}
             {sidePanel === "forms" && !pendingEdits && panelSha !== null && (
               formFields.length === 0 ? (
                 <p className="pt-2 text-sm">This file has no fillable fields.</p>
@@ -2271,6 +2373,25 @@ export function PdfViewer({
                   return { x: pdfX, y: pdfY };
                 }}
                 onAdd={(rect) => addRedactArea(page, rect)}
+                disabled={writeBusy}
+              />,
+              slot,
+            );
+          })}
+
+        {/* Crop: the area to keep, on the current page and on the page that has it. */}
+        {sidePanel === "crop" &&
+          !pendingEdits &&
+          Array.from(new Set([current, cropPage])).map((page) => {
+            const slot = slotRefs.current.get(page);
+            if (!slot || !viewportsRef.current.has(page)) return null;
+            return createPortal(
+              <PdfCropOverlay
+                key={`crop-${page}`}
+                pageNumber={page}
+                area={cropArea?.page === page ? cropArea.insets : null}
+                onChange={(insets) => changeCropArea(page, insets)}
+                onCrop={() => void saveCrop(cropArea?.insets ?? NO_CROP)}
                 disabled={writeBusy}
               />,
               slot,

@@ -1,4 +1,4 @@
-//! Page organisation beyond merge: delete, reorder, rotate and insert pages, keeping the outline
+//! Page organisation beyond merge: delete, reorder, rotate, crop and insert pages, keeping the outline
 //! and the page labels (feature `merge`).
 //!
 //! Every operation takes document bytes and returns new document bytes. Nothing is changed in
@@ -35,7 +35,7 @@ use std::collections::HashSet;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
-use crate::inspect::{deref_obj, load_pdf, resolve_rotation};
+use crate::inspect::{deref_obj, load_pdf, resolve_rect, resolve_rotation};
 use crate::merge::{load, materialize_inherited, MergeError, SharedValues};
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +54,8 @@ pub enum OrganizeError {
     DeletesEveryPage,
     #[error("rotation {0} is not a multiple of 90 degrees")]
     InvalidRotation(i32),
+    #[error("the crop of page {0} leaves nothing to show")]
+    InvalidCrop(u32),
     #[error("insert position {at} is past the end of a {pages}-page document")]
     InvalidPosition { at: u32, pages: u32 },
     #[error("no pages selected")]
@@ -75,6 +77,7 @@ impl OrganizeError {
             OrganizeError::NotAPermutation(_) => "not_a_permutation",
             OrganizeError::DeletesEveryPage => "deletes_every_page",
             OrganizeError::InvalidRotation(_) => "invalid_rotation",
+            OrganizeError::InvalidCrop(_) => "invalid_crop",
             OrganizeError::InvalidPosition { .. } => "invalid_position",
             OrganizeError::NoPagesSelected => "no_pages_selected",
             OrganizeError::Verification(_) => "verification_failed",
@@ -568,6 +571,112 @@ pub fn rotate_pages(source: &[u8], pages: &[u32], degrees: i32) -> Result<Vec<u8
         let next = (i64::from(current) + i64::from(degrees)).rem_euclid(360);
         if let Ok(Object::Dictionary(page)) = doc.get_object_mut(id) {
             page.set("Rotate", Object::Integer(next));
+        }
+    }
+    finish(doc, &all, &HashSet::new(), None)
+}
+
+/// How much of a page's visible box to cut from each side, as fractions (0 to 1) of its width or
+/// height. The sides are those of the page before its `/Rotate` is applied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CropInsets {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+/// Smallest side a crop may leave, in points: the smallest page the format allows.
+const MIN_CROP_SIDE: f64 = 3.0;
+
+fn sorted_box(r: [f64; 4]) -> [f64; 4] {
+    [
+        r[0].min(r[2]),
+        r[1].min(r[3]),
+        r[0].max(r[2]),
+        r[1].max(r[3]),
+    ]
+}
+
+/// The box a viewer shows: `/CropBox` within `/MediaBox`, or `/MediaBox` when they do not meet.
+fn visible_box(doc: &Document, page: &Dictionary) -> [f64; 4] {
+    let media =
+        sorted_box(resolve_rect(doc, page, b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]));
+    let Some(crop) = resolve_rect(doc, page, b"CropBox").map(sorted_box) else {
+        return media;
+    };
+    let both = [
+        crop[0].max(media[0]),
+        crop[1].max(media[1]),
+        crop[2].min(media[2]),
+        crop[3].min(media[3]),
+    ];
+    if both[0] < both[2] && both[1] < both[3] {
+        both
+    } else {
+        media
+    }
+}
+
+/// Crops pages (1-based) by setting their `/CropBox`. What is cut off is hidden, not removed: it
+/// stays in the file.
+pub fn crop_pages(source: &[u8], crops: &[(u32, CropInsets)]) -> Result<Vec<u8>, OrganizeError> {
+    let Open {
+        mut doc,
+        pages: all,
+    } = open(0, source)?;
+    if crops.is_empty() {
+        return Err(OrganizeError::NoPagesSelected);
+    }
+    for (number, cut) in crops {
+        let id = *(*number as usize)
+            .checked_sub(1)
+            .and_then(|index| all.get(index))
+            .ok_or(OrganizeError::PageOutOfRange(*number))?;
+        let sides = [cut.left, cut.top, cut.right, cut.bottom];
+        if sides.iter().any(|side| !(0.0..1.0).contains(side)) {
+            return Err(OrganizeError::InvalidCrop(*number));
+        }
+        let page = doc
+            .get_dictionary(id)
+            .map_err(|_| OrganizeError::PageOutOfRange(*number))?;
+        let [x0, y0, x1, y1] = visible_box(&doc, page);
+        let (width, height) = (x1 - x0, y1 - y0);
+        let next = [
+            x0 + width * cut.left,
+            y0 + height * cut.bottom,
+            x1 - width * cut.right,
+            y1 - height * cut.top,
+        ];
+        // Written so that a box that is not a number is refused too.
+        let fits = next[2] - next[0] >= MIN_CROP_SIDE && next[3] - next[1] >= MIN_CROP_SIDE;
+        if !fits {
+            return Err(OrganizeError::InvalidCrop(*number));
+        }
+        if let Ok(Object::Dictionary(page)) = doc.get_object_mut(id) {
+            let values = next.iter().map(|v| Object::Real(*v as f32)).collect();
+            page.set("CropBox", Object::Array(values));
+        }
+    }
+    finish(doc, &all, &HashSet::new(), None)
+}
+
+/// Shows pages (1-based) in full again by removing their `/CropBox`.
+pub fn uncrop_pages(source: &[u8], pages: &[u32]) -> Result<Vec<u8>, OrganizeError> {
+    let Open {
+        mut doc,
+        pages: all,
+    } = open(0, source)?;
+    if pages.is_empty() {
+        return Err(OrganizeError::NoPagesSelected);
+    }
+    for number in pages {
+        let id = *(*number as usize)
+            .checked_sub(1)
+            .and_then(|index| all.get(index))
+            .ok_or(OrganizeError::PageOutOfRange(*number))?;
+        if let Ok(Object::Dictionary(page)) = doc.get_object_mut(id) {
+            page.remove(b"CropBox");
         }
     }
     finish(doc, &all, &HashSet::new(), None)

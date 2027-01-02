@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Added: a page layout slot takes `crop` and `uncrop`, so that one save crops any number of pages.
+- Changed: a layout that moves, deletes and merges nothing reports only the pages it changed as affected, so the host draws only those to check them.
+- Changed: `PageSlot` and `PageLayout` no longer implement `Eq`; they hold fractions now.
+
 ## 0.5.0
 
 - **Breaking:** `save::stage_prepared_save_against_base` takes a `save::ComposedCandidate`, and `write::Document::draw_text` takes a `write::TextLine`. Not compiled.

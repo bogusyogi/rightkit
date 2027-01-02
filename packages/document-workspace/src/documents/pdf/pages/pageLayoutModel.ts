@@ -29,9 +29,23 @@ export interface MergeDraft {
   readonly pages: readonly number[] | null;
 }
 
+/** What a crop cuts from each side of the unturned page, as fractions of what it shows now. */
+export interface PageCropWire {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
 /** Wire shape read by `prepare_pdf_page_layout` (camelCase, matches `PageLayout` in Rust). */
 export interface PageLayoutWire {
-  readonly slots: readonly { readonly page: number; readonly degrees: number }[];
+  readonly slots: readonly {
+    readonly page: number;
+    readonly degrees: number;
+    readonly crop?: PageCropWire;
+    /** Shows the page in full again. */
+    readonly uncrop?: boolean;
+  }[];
   readonly merge: { readonly at: number; readonly pages: readonly number[] | null } | null;
 }
 
@@ -182,6 +196,8 @@ export function describePageEditFailure(code: string): string {
       return "A page number is outside the document. Nothing was changed.";
     case "invalid_rotation":
       return "Pages can only be turned in quarter turns. Nothing was changed.";
+    case "invalid_crop":
+      return "That area is too small to crop to. Nothing was changed.";
     case "invalid_position":
       return "The pages cannot be inserted at that place. Nothing was changed.";
     case "missing_merge_source":

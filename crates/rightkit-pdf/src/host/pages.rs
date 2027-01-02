@@ -19,19 +19,38 @@ use serde::{Deserialize, Serialize};
 
 use crate::inspect::load_pdf;
 use crate::merge::{select_pages, MergeError};
-use crate::organize::{delete_pages, insert_pages, reorder_pages, rotate_pages, OrganizeError};
+use crate::organize::{
+    crop_pages, delete_pages, insert_pages, reorder_pages, rotate_pages, uncrop_pages, CropInsets,
+    OrganizeError,
+};
 
 /// Longest page list accepted in one request. Lists come from the webview, so they are bounded.
 pub const MAX_PAGE_LIST: usize = 10_000;
 
+/// What a crop cuts from each side of a page, as fractions (0 to 1) of what the page shows now. The
+/// sides are those of the page before any turn.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageCrop {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
 /// One page the result keeps. `page` is the 1-based number in the source document.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageSlot {
     pub page: u32,
     /// Clockwise degrees added to the page: 0, 90, 180, 270, or the same turned the other way.
     #[serde(default)]
     pub degrees: i32,
+    #[serde(default)]
+    pub crop: Option<PageCrop>,
+    /// Shows the page in full again. It happens before `crop`.
+    #[serde(default)]
+    pub uncrop: bool,
 }
 
 /// Pages of another document inserted before layout slot `at` (0 is the start, the slot count is
@@ -45,7 +64,7 @@ pub struct MergeBlock {
 }
 
 /// The whole organiser result: the kept pages in order, and an optional merge block.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageLayout {
     pub slots: Vec<PageSlot>,
@@ -158,7 +177,7 @@ fn candidate(bytes: Vec<u8>, affected: Option<Vec<u32>>) -> Result<PageCandidate
 
 /// Applies `layout` to `source` and returns the candidate document.
 ///
-/// Order of work: quarter turns on the source numbering, then deletion of pages the layout does
+/// Order of work: quarter turns and crops on the source numbering, then deletion of pages the layout does
 /// not keep, then reordering of the kept pages, then the merge block. Deleting every page is
 /// refused before any engine call. `other` is the bytes of the document named by the merge block,
 /// read by the host; it is required only when the layout has a merge block.
@@ -203,6 +222,39 @@ pub fn prepare_layout(
     for (degrees, pages) in &turns {
         current = rotate_pages(&current, pages, *degrees)?;
     }
+    let full: Vec<u32> = layout
+        .slots
+        .iter()
+        .filter(|slot| slot.uncrop)
+        .map(|slot| slot.page)
+        .collect();
+    if !full.is_empty() {
+        current = uncrop_pages(&current, &full)?;
+    }
+    let crops: Vec<(u32, CropInsets)> = layout
+        .slots
+        .iter()
+        .filter_map(|slot| {
+            let PageCrop {
+                left,
+                top,
+                right,
+                bottom,
+            } = slot.crop?;
+            Some((
+                slot.page,
+                CropInsets {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+            ))
+        })
+        .collect();
+    if !crops.is_empty() {
+        current = crop_pages(&current, &crops)?;
+    }
 
     let deleted: Vec<u32> = (1..=count).filter(|page| !kept.contains(page)).collect();
     if !deleted.is_empty() {
@@ -233,7 +285,17 @@ pub fn prepare_layout(
         current = insert_pages(&current, merge.at, other, merge.pages.as_deref())?;
     }
 
-    candidate(current, None)
+    // Pages that were neither changed nor moved need no drawing to check.
+    let in_place = deleted.is_empty() && in_order && layout.merge.is_none();
+    let affected = in_place.then(|| {
+        layout
+            .slots
+            .iter()
+            .filter(|slot| slot.degrees != 0 || slot.crop.is_some() || slot.uncrop)
+            .map(|slot| slot.page)
+            .collect::<Vec<u32>>()
+    });
+    candidate(current, affected.filter(|pages| !pages.is_empty()))
 }
 
 /// Builds a new document from `pages` (1-based, in the order given, repeats allowed) of `source`.
