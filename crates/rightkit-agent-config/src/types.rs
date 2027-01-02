@@ -316,6 +316,9 @@ pub struct ProviderRouteConfig {
     pub display_name: String,
     pub base_url: String,
     pub model: String,
+    /// More models the server serves, offered in `/model` beside `model`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     pub api_key_env: Option<String>,
     pub api_key_required: bool,
     /// Recorded approval decision for a `base_url` that resolves to a private/

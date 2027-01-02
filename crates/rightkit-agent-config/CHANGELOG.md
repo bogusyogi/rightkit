@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- `ProviderRouteConfig` gains `models`: more models a server serves, offered beside `model`.
+
 ## 0.2.3
 
 - New `set_home_dir`: a tester copy names the home folder `os_home_dir` answers. On Windows the home lookup ignores the environment, so a copy with its state elsewhere still read and wrote `~/.config` files in the owner's profile.
