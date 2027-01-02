@@ -85,7 +85,7 @@ cmd = "node --test scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/push-
 reads = [
   "scripts", ".github/workflows",
   "crates/rightkit-chat-bridge/Cargo.toml", "crates/rightkit-hooks/Cargo.toml",
-  "crates/rightkit-mesh-ffi/Cargo.toml", "crates/rightkit-web-session/Cargo.toml",
+  "crates/rightkit-mesh-ffi/Cargo.toml",
 ]
 
 # The planted-key case: the secret scan refuses a made-up key, and the preflight step really calls it and stops. It has its own
@@ -151,8 +151,8 @@ reads = ["scripts", "ci", ".gate.toml", "package.json", "pnpm-lock.yaml", "regre
 [[check]]
 id = "build-control-policy-contracts"
 kind = "node"
-cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test packages/build-control-policy/src/*.test.mjs crates/rightkit-agent-server/src/web/client_core.test.mjs"
-reads = ["packages/build-control-policy", "scripts/test-support", "ci/published-versions.json", "crates/rightkit-agent-server/src/web"]
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test packages/build-control-policy/src/*.test.mjs"
+reads = ["packages/build-control-policy", "scripts/test-support", "ci/published-versions.json"]
 
 [[check]]
 id = "license-vector-contract"
@@ -305,15 +305,6 @@ extra_tests = [
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDefault ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },
 ]
 
-[workspace.rightkit-agent-coding-orchestrator]
-features = "coding-repo-graph"
-
-[workspace.rightkit-agent-orchestration]
-features = "coding,spend"
-# coding-host links the OS credential store: only the supervision tests, which touch none, run with it.
-extra_b = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib --no-run"]
-extra_tests = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib coding::supervision::"]
-
 [workspace.rightkit-agent-engine-storage]
 features = "workflow"
 
@@ -331,19 +322,6 @@ extra_tests = [
   { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 ./programs/contracts -args \"$GATE_TARGET_DIR\"" },
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/contracts -args \"%GATE_TARGET_DIR%\"" },
 ]
-
-[workspace.rightkit-context]
-extra_reads = ["qa/go/programs", "qa/go/e2e", "qa/go/proc", "qa/go/go.mod"]
-extra_tests = [
-  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 ./programs/context -args \"$GATE_TARGET_DIR\"" },
-  { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/context -args \"%GATE_TARGET_DIR%\"" },
-]
-
-[workspace.rightkit-context-pipeline]
-features = "llmlingua-onnx"
-
-[workspace.rightkit-context-runtime]
-features = "llmlingua-onnx"
 
 [workspace.rightkit-agent-driver-host]
 features = "driver_host"
@@ -481,15 +459,6 @@ features = "app-client,lan-discovery,remote-loopback"
 
 # The retriever and the benchmark reports, with their tests, are behind features that are off by default.
 
-[workspace.rightkit-memory-core]
-features = "embed"
-
-[workspace.rightkit-agent-server]
-features = "benchmarks"
-
-[workspace.rightkit-agent-server-runtime]
-features = "benchmarks"
-
 [workspace.rightkit-agent-task-contract]
 features = "cli"
 
@@ -580,9 +549,6 @@ features = "content,supervisor"
 
 [workspace.rightkit-mesh]
 features = "circle-keys,devicelink"
-
-[workspace.rightkit-remote-gateway]
-features = "agent-run,engine-door,mcp-server,profile"
 
 [workspace.rightkit-remote-gateway-tools]
 features = "profile"
@@ -852,36 +818,9 @@ extra_reads = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  "crates/rightkit-agent-server/data/option-gated-routes.json",
   # The daemon mirror enumerates every mounted router and checks their locked versions.
   "Cargo.lock",
   "crates/rightkit-agent-engine-attention/src",
-  "crates/rightkit-agent-server/src",
-  "crates/rightkit-agent-server-access/src",
-  "crates/rightkit-agent-server-automation/src",
-  "crates/rightkit-agent-server-collaboration/src",
-  "crates/rightkit-agent-server-commands/src",
-  "crates/rightkit-agent-server-extensions/src",
-  "crates/rightkit-agent-server-projects/src",
-  "crates/rightkit-agent-server-runtime/src",
-  "crates/rightkit-agent-server-session-routes/src",
-  "crates/rightkit-agent-server-cli/src",
-  "crates/rightkit-agent-server-config/src",
-  "crates/rightkit-agent-server-console/src",
-  "crates/rightkit-agent-server-context/src",
-  "crates/rightkit-agent-server-contract/src",
-  "crates/rightkit-agent-server-driver/src",
-  "crates/rightkit-agent-server-host/src",
-  "crates/rightkit-agent-server-log/src",
-  "crates/rightkit-agent-server-preferences/src",
-  "crates/rightkit-agent-server-session/src",
-  "crates/rightkit-agent-server-state/src",
-  "crates/rightkit-agent-server-stdio/src",
-  "crates/rightkit-agent-server-supervision/src",
-  "crates/rightkit-agent-server-tools/src",
-  "crates/rightkit-agent-server-tui/src",
-  "crates/rightkit-agent-server-workflow/src",
-  "crates/rightkit-agent-server-workspace/src",
   "crates/rightkit-agent-engine-protocol/src/event/protocol_event.rs",
   "crates/rightkit-agent-tools-fs-exec/src/background_shell.rs",
   "crates/rightkit-agent-tools-fs-exec/src/background_shell",
