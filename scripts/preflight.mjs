@@ -663,7 +663,7 @@ function catalogCurrent({ root, files }) {
 /** G46: every RightKit crate, workspace NPM package, and non-C Swift library target has tests, and regressions.json is valid and frozen. */
 function unitTestsPresent({ root, files }) {
   if (!files.includes(RIGHTKIT_TREE)) return [];
-  return unitTestsPresentProblems({ root, files });
+  return unitTestsPresentProblems({ root, files, parseToml: loadTomlParse() });
 }
 
 /** G47: no failure in regressions.json is back. */

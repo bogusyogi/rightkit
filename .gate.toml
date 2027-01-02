@@ -323,6 +323,20 @@ extra_tests = [
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/contracts -args \"%GATE_TARGET_DIR%\"" },
 ]
 
+[workspace.rightkit-catalog]
+extra_reads = ["qa/go/programs", "qa/go/go.mod"]
+extra_tests = [
+  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 ./programs/catalog -args \"$GATE_TARGET_DIR\"" },
+  { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/catalog -args \"%GATE_TARGET_DIR%\"" },
+]
+
+[workspace.rightkit-theme]
+extra_reads = ["qa/go/programs", "qa/go/go.mod"]
+extra_tests = [
+  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 ./programs/theme -args \"$GATE_TARGET_DIR\"" },
+  { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/theme -args \"%GATE_TARGET_DIR%\"" },
+]
+
 [workspace.rightkit-agent-driver-host]
 features = "driver_host"
 

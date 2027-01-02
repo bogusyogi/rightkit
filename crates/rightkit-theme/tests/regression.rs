@@ -3,10 +3,6 @@ use rightkit_theme::color::{
     srgb_to_lab, to_hex, Rgb,
 };
 use rightkit_theme::porcelain;
-use rightkit_theme::{
-    design_tokens, design_tokens_json, mode_tokens, parse_brand, resolve_brand, suite_defaults,
-    Mode,
-};
 
 #[test]
 fn hex_parsing_and_formatting_invariants() {
@@ -114,86 +110,6 @@ fn ensure_contrast_and_readable_on_repair_low_contrast() {
         0.5,
     );
     assert_eq!(to_hex(midpoint), "#329664");
-}
-
-#[test]
-fn parse_brand_rejects_malformed_and_unsafe_inputs() {
-    let bad_cases = [
-        "not json",
-        "[]",
-        r##"{"name": "   ", "colors": {"brand": "#112233"}}"##,
-        r##"{"name": "App"}"##,
-        r##"{"name": "App", "colors": {}}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233", "accent": "#445566"}}"##,
-        r##"{"name": "App", "colors": {"brand": "blue"}}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233"}, "dark": {"bad-key": "#FFFFFF"}}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233"}, "tokens": {"sepia": {"chrome": "#FFFFFF"}}}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233"}, "tokens": {"light": {"nonexistent": "#FFFFFF"}}}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233"}, "tokens": {"light": {"chrome": "red"}}}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233"}, "wordmark": 42}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233"}, "wordmarkFont": "Inter; color: red"}"##,
-        r##"{"name": "App", "colors": {"brand": "#112233"}, "wordmarkFont": "Inter { }"}"##,
-    ];
-    for case in bad_cases {
-        assert!(parse_brand(case).is_err(), "expected error for {case}");
-    }
-}
-
-#[test]
-fn resolve_brand_lifts_dark_accent_and_strips_light_only_hover() {
-    let raw = r##"{
-        "name": "ExampleRight",
-        "colors": {
-            "brand": "#1A2B6D",
-            "brand-action-hover": "#101B44"
-        },
-        "tokens": {
-            "light": {
-                "success-soft": "rgba(30, 127, 60, 0.2)"
-            },
-            "dark": {
-                "plane": "#141416"
-            }
-        },
-        "wordmarkFont": "Instrument Sans"
-    }"##;
-
-    let brand = parse_brand(raw).expect("valid brand file");
-    let resolved = resolve_brand(&brand).expect("resolve brand");
-
-    let dark_palette = &resolved.palette[&Mode::Dark];
-    let dark_action = parse_hex(&dark_palette["brand-action"]).expect("dark action hex");
-    let dark_elevated = parse_hex(suite_defaults(Mode::Dark)["elevated"]).expect("dark elevated");
-    assert!(
-        contrast_ratio(dark_action, dark_elevated) >= 4.5,
-        "derived dark accent must meet 4.5:1 on worst dark surface"
-    );
-    assert!(dark_palette.contains_key("brand-soft"));
-    assert!(dark_palette.contains_key("brand-border"));
-    assert!(
-        !dark_palette.contains_key("brand-action-hover"),
-        "dark palette must not inherit light-only brand-action-hover"
-    );
-    assert_eq!(
-        resolved.effective[&Mode::Light]["success-soft"],
-        "rgba(30, 127, 60, 0.2)"
-    );
-    assert_eq!(resolved.effective[&Mode::Dark]["plane"], "#141416");
-
-    let light_tokens = mode_tokens(&resolved, Mode::Light);
-    assert_eq!(light_tokens["brand-mark"], "#1A2B6D");
-    assert_eq!(light_tokens["accent"], light_tokens["brand-action"]);
-
-    let doc = design_tokens(&brand).expect("design tokens");
-    assert_eq!(doc["wordmarkFont"]["$type"], "fontFamily");
-    assert_eq!(doc["wordmarkFont"]["$value"], "Instrument Sans");
-    assert_eq!(doc["motion"]["dur-1"]["$value"], "120ms");
-    assert_eq!(doc["light"]["brand-mark"]["$value"], "#1A2B6D");
-
-    let json_a = design_tokens_json(&brand).expect("json a");
-    let json_b = design_tokens_json(&brand).expect("json b");
-    assert_eq!(json_a, json_b, "design_tokens_json must be deterministic");
-    assert!(json_a.ends_with('\n'));
 }
 
 #[test]

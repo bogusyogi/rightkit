@@ -44,6 +44,33 @@ function hasRealTestScript(manifest) {
   return cmd.length > 0 && !NOOP_TEST_SCRIPT.test(cmd);
 }
 
+/**
+ * Go tests of the crate's built program stand for Rust tests when Gate runs them on macOS and Windows:
+ * `[workspace.<crate>] extra_tests` has exactly GO_PROGRAM_TEST for each system, and a test there, built on every system, starts one
+ * of the crate's own programs. Without `-args <folder>` those tests skip, and any other flag could leave them out.
+ */
+const GO_PROGRAM_TEST = {
+  macos: /^go -C qa\/go test -count=1 \.\/programs\/([\w-]+) -args "\$GATE_TARGET_DIR"$/,
+  windows: /^go -C qa\/go test -count=1 \.\/programs\/([\w-]+) -args "%GATE_TARGET_DIR%"$/,
+};
+function hasGoProgramTests({ dir, files, read, settings, parseToml }) {
+  const steps = settings[dir]?.extra_tests ?? [];
+  const manifest = parseToml(read(`crates/${dir}/Cargo.toml`) ?? "");
+  const programs = [manifest.package?.name, ...(manifest.bin ?? []).map((bin) => bin.name)].filter(Boolean);
+  const startsOwnProgram = (pkg) => files
+    .filter((file) => file.startsWith(`qa/go/programs/${pkg}/`) && /^[a-z0-9]+_test\.go$/.test(file.slice(`qa/go/programs/${pkg}/`.length)))
+    .some((file) => {
+      const text = (read(file) ?? "").replace(/^\s*\/\/.*$/gm, "");
+      return !/^\/\/go:build\b/m.test(read(file) ?? "") && /^func Test(?!Main\b)\w*\(\w+ \*testing\.T\)/m.test(text) && programs.some((name) => text.includes(`programs.Path(t, "${name}")`));
+    });
+  return ["macos", "windows"].every((system) => steps.some((step) => {
+    const cmd = typeof step === "string" ? step : step.cmd ?? "";
+    if (typeof step !== "string" && step.systems && !step.systems.includes(system)) return false;
+    const pkg = GO_PROGRAM_TEST[system].exec(cmd)?.[1];
+    return Boolean(pkg) && startsOwnProgram(pkg);
+  }));
+}
+
 /** Validate `regressions.json` presence, schema 1 structure, and non-empty frozen seal. */
 export function regressionsRegisterProblems({ root, files, read = (rel) => readFile(root, rel) }) {
   if (!files.includes("regressions.json")) {
@@ -123,7 +150,7 @@ export function parseSwiftPackageTargets(text) {
 
 /**
  * G46 rule implementation:
- * - Every Rust crate under crates/<dir>/ has tests
+ * - Every Rust crate under crates/<dir>/ has Rust tests, or Go tests of its built program that Gate runs
  * - Every NPM package under packages/<dir>/ has tests (test file or real scripts.test)
  * - Every non-C/FFI Swift library target in swift/RightKitSwift/Package.swift has a <Name>Tests target
  * - regressions.json exists, is valid schema 1, and is frozen
@@ -135,8 +162,10 @@ export function unitTestsPresentProblems({
   read = (rel) => readFile(root, rel),
   pending = PENDING_TEST_BACKFILL,
   swiftExclusions = SWIFT_C_FFI_EXCLUSIONS,
+  parseToml = null,
 }) {
   const out = [];
+  const settings = parseToml ? parseToml(read(".gate.toml") ?? "").workspace ?? {} : {};
 
   // 1. Rust crates under crates/*/
   const rustCrates = new Map();
@@ -159,14 +188,14 @@ export function unitTestsPresentProblems({
       if (/^tests\/.*\.rs$/.test(rel)) return true;
       if (!rel.endsWith(".rs")) return false;
       return TEST_ATTR.test(read(`crates/${dir}/${rel}`) ?? "");
-    });
+    }) || (parseToml !== null && hasGoProgramTests({ dir, files, read, settings, parseToml }));
     const inBackfill = pending.rust.has(dir);
     if (!hasTests && !inBackfill) {
       out.push({
         file: `crates/${dir}/Cargo.toml`,
         subject: dir,
-        problem: `crates/${dir} has no unit or integration tests (no tests/**/*.rs and no #[test]/#[cfg(test)] attribute)`,
-        fix: `add regression/unit tests under crates/${dir}/src or crates/${dir}/tests`,
+        problem: `crates/${dir} has no tests (no Rust test, and no Go test of its built program that Gate runs on macOS and Windows)`,
+        fix: `add a Go test of its program in qa/go/programs and run it from [workspace.${dir}] extra_tests in .gate.toml, as rightkit-catalog does`,
       });
     } else if (hasTests && inBackfill) {
       out.push({
