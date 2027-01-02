@@ -39,3 +39,15 @@ test("only npm's own 'not found' means a package is unpublished", async () => {
   assert.equal((await answer("ERR_PNPM_FETCH_404  E404 Not Found")).absent, true);
   assert.equal((await answer("ECONNRESET")).absent, undefined);
 });
+
+test("a crate whose every version is yanked keeps its entry and does not stop the refresh; one that is gone is reported", async () => {
+  const index = (vers, yanked) => JSON.stringify({ name: "x", vers, yanked });
+  const served = { "rightkit-live": index("0.2.0", false), "rightkit-yanked": `${index("0.3.0", true)}\n${index("0.3.1", true)}` };
+  const get = async (url) => { const text = served[url.split("/").at(-1)]; return new Response(text ?? "", { status: text ? 200 : 404 }); };
+  const record = { registry: { npm: {}, cargo: { "rightkit-gone": "0.1.0", "rightkit-live": "0.1.0", "rightkit-yanked": "0.3.1" } } };
+  const { next, changes, errors } = await refreshed(record, { crates: (name) => cratesLatest(name, get) });
+  assert.deepEqual(next.registry.cargo, { "rightkit-gone": "0.1.0", "rightkit-live": "0.2.0", "rightkit-yanked": "0.3.1" });
+  assert.deepEqual(changes, ["cargo rightkit-live: 0.1.0 -> 0.2.0"]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /rightkit-gone/);
+});
