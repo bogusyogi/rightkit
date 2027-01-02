@@ -18,7 +18,7 @@ const cleanupBudget = 6 * time.Minute
 // guard. Never signal a process group, installer, or other user's application.
 func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file string, policy Journey) (error, string) {
 	managed := file != ""
-	cmd.Env = append(os.Environ(), observation.FileEnv+"="+file, observation.ResetEnv+"="+policy.Reset, observation.SurfaceEnv+"="+policy.Surface)
+	cmd.Env = append(cmd.Environ(), observation.FileEnv+"="+file, observation.ResetEnv+"="+policy.Reset, observation.SurfaceEnv+"="+policy.Surface)
 	cmd.WaitDelay = 5 * time.Second
 	var r, w *os.File
 	if managed {

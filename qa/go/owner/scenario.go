@@ -99,12 +99,11 @@ type liveArming struct {
 
 func defaultLiveArming() liveArming {
 	return liveArming{
-		required: RequireArmed,
+		// An armed snapshot is no way in either: the app would still run on the owner's data.
+		required: func() error { return errOwnerData },
 		load:     LoadQaConfig,
-		declared: AssertDeclaredRoots,
-		arm: func(app string, cfg SnapshotConfig) (*Armed, error) {
-			return ArmSnapshot(app, cfg, "")
-		},
+		declared: func(SnapshotConfig, []string) error { return errOwnerData },
+		arm:      func(app string, cfg SnapshotConfig) (*Armed, error) { return ArmSnapshot(app, cfg, "") },
 	}
 }
 

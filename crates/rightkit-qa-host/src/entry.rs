@@ -1,5 +1,5 @@
-//! The private dev entry point's session: one agent run on the real app and the owner's real data,
-//! with the original data moved back afterwards (docs/design/SUITE-QA-ARCHITECTURE.md, section 6).
+//! The private dev entry point's session: it refuses a run on the owner's real data, and still moves back
+//! the data of a run that an earlier version left open (docs/design/SUITE-QA-ARCHITECTURE.md, section 6).
 //!
 //! Only an app's unpublished `<app>-dev` crate may depend on this crate. A binary that calls
 //! [`enter`] carries the marker `@rightkit/release` refuses at notarization, signing and upload.
@@ -48,16 +48,27 @@ pub trait QaApp: 'static {
 
 /// How this launch of the dev program continues.
 pub enum Launch {
-    /// `right-ctl qa open` started it: the data is protected, so start the app for this session.
+    /// Never given now: a session on the owner's data is refused. See [`crate::isolated`].
     Session(OwnerSession),
     /// Started by hand, or with arguments of the app's own.
     Plain,
+}
+
+/// Why a session that `right-ctl qa` asks for is refused, before the app library is pointed at any data: this entry
+/// would run it on a copy of the owner's, which QA may not read (Adrian, 2 January 2027).
+fn session_on_owner_data(args: &[String]) -> Option<&'static str> {
+    args.first()
+        .is_some_and(|flag| flag.starts_with("--qa-session"))
+        .then_some("QA may not read or copy the owner's data; give this dev entry a folder of its own with `rightkit_qa_host::isolated`")
 }
 
 /// Call first in `main`. Handles the session's own commands and exits; otherwise says how to start.
 /// Exits with 3 when a session or a plain start is refused.
 pub fn enter<A: QaApp>() -> Launch {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(reason) = session_on_owner_data(&args) {
+        refuse::<A>(reason);
+    }
     let guard = |run: fn(u32) -> i32| -> ! {
         let app = args.get(1).and_then(|pid| pid.parse().ok());
         std::process::exit(app.map_or(2, run))
@@ -70,17 +81,6 @@ pub fn enter<A: QaApp>() -> Launch {
         Some("--qa-guard-start") => guard(session::start_guard_outside_the_app_tree),
         Some("--qa-guard") => guard(session::guard::<A>),
         _ => {}
-    }
-    let session = match args.as_slice() {
-        [only] if only == "--qa-session" => Some(session::begin::<A>()),
-        [only] if only == "--qa-session-again" => Some(session::resume::<A>()),
-        _ => None,
-    };
-    if let Some(session) = session {
-        return match session {
-            Ok(session) => Launch::Session(session),
-            Err(reason) => refuse::<A>(&reason),
-        };
     }
     let opens_the_app = args.is_empty() || args.iter().any(|arg| arg == "--login-launch");
     if opens_the_app && session::pending::<A>() {
@@ -98,6 +98,10 @@ pub fn run_session<A: QaApp, H>(
     hold: impl FnOnce() -> Result<H, String>,
     app: impl FnOnce(OwnerSession),
 ) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(reason) = session_on_owner_data(&args) {
+        refuse::<A>(reason);
+    }
     // Before `enter`: a plain start reads the recovery folder there, which an app library may not
     // answer until it is pointed at its data.
     A::use_production_data();

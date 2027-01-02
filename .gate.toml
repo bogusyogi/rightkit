@@ -291,10 +291,9 @@ features = "skill-library"
 [workspace.rightkit-agent-tools]
 # grants-sqlite leaves the SQLite provider to the host; right-ctl built here has no host, and Windows has no system SQLite.
 features = "file-commands,grants-sqlite,rightkit-db/bundled"
-# The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
+# The demo set builds the same right-ctl program as the default set: its Go tests run here, then the default program is put back.
 extra_reads = ["qa/go/programs", "qa/go/go.mod"]
 extra_build = [
-  "cargo test -p rightkit-agent-tools --locked --release --features demo --lib",
   "cargo build -p rightkit-agent-tools --locked --release --features demo",
   { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDemo ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDemo ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },

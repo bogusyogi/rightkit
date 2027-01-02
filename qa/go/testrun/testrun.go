@@ -1,5 +1,4 @@
-// Package testrun guards a run of an app's tester build: one journey at a time, the owner's data unchanged and no tester
-// process left, and a new data folder that the tester proves before anything is typed.
+// Package testrun guards a run of an app's tester build: one journey at a time, no tester process left, and a new data folder that the tester proves before anything is typed.
 package testrun
 
 import (
@@ -26,12 +25,12 @@ func HoldLock(t testing.TB, file, holder string) {
 	t.Cleanup(lock.Release)
 }
 
-// Guard holds, around a tester session: the run lock, and after the session closed the checks that no tester process is
-// left and that the owner's data did not change. A tester session never writes that data, so nothing is restored: a
-// restore could only undo what the owner saved meanwhile. It is called before the session opens, so its cleanups run
-// after the close: the checks, then the lock's release. The close itself fails on a process the app started that is still
-// running; the check by name here also sees the engine of an app that crashed before the close, which the close cannot.
-func Guard(t testing.TB, config owner.QaConfig, file, holder, exe string) {
+// Guard holds, around a tester session: the run lock, and after the session closed the check that no tester process is
+// left. It never looks at the owner's data, so it does not say that the data is unchanged: ProveFolder shows that the
+// tester works elsewhere. It is called before the session opens, so its cleanups run after the close. The close itself
+// fails on a process the app started that is still running; the check by name here also sees the engine of an app that
+// crashed before the close, which the close cannot.
+func Guard(t testing.TB, _ owner.QaConfig, file, holder, exe string) {
 	t.Helper()
 	HoldLock(t, file, holder)
 
@@ -44,22 +43,6 @@ func Guard(t testing.TB, config owner.QaConfig, file, holder, exe string) {
 		t.Fatalf("BLOCKED: the tester build is already running (%s); quit it first", strings.Join(left, ", "))
 	}
 
-	snapshot, err := config.RequireSnapshot()
-	if err != nil {
-		t.Fatalf("read [snapshot]: %v", err)
-	}
-	open, err := owner.RunningProcesses(snapshot.ProcessNames)
-	if err != nil {
-		t.Fatalf("list the installed app's processes: %v", err)
-	}
-	if len(open) > 0 {
-		t.Fatalf("BLOCKED: the installed app is running (%s), so a change of its data would prove nothing", strings.Join(open, ", "))
-	}
-
-	before, err := config.ReadDataState()
-	if err != nil {
-		t.Fatalf("read the owner's data before the session: %v", err)
-	}
 	t.Cleanup(func() {
 		err := vaultscreen.WaitUntil("no process of the tester build", 10*time.Second, func() (bool, error) {
 			left, err := owner.RunningProcesses(name)
@@ -70,14 +53,6 @@ func Guard(t testing.TB, config owner.QaConfig, file, holder, exe string) {
 		})
 		if err != nil {
 			t.Errorf("after the close: %v", err)
-		}
-		after, err := config.ReadDataState()
-		if err != nil {
-			t.Errorf("read the owner's data after the session: %v", err)
-			return
-		}
-		if changed := before.Changed(after); len(changed) > 0 {
-			t.Errorf("the owner's data changed during the journey, by it or by the installed app if it was opened meanwhile:\n%s", strings.Join(changed, "\n"))
 		}
 	})
 }

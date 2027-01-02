@@ -1,187 +1,183 @@
 package rightctl
 
 import (
-	"crypto/sha256"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 
 	"github.com/bogusyogi/rightkit/qa/go/daemon"
 	"github.com/bogusyogi/rightkit/qa/go/internal/jsondoc"
 	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
+	"github.com/bogusyogi/rightkit/qa/go/internal/ownerpath"
 )
 
-// Isolation lists the real data roots and the verified scratch roots of an
+// Isolation names the owner's data roots and the private scratch roots of an
 // isolated tester. The caller first proves which identity the tester uses.
-// State is compared locally. Neither contents nor paths enter the report.
+// An owner root is only text here: nothing opens, lists, resolves or asks the
+// disk about it, so this cannot say whether the owner's data changed. It says
+// that the tester's own roots are somewhere else. No path enters the report.
 type Isolation struct {
 	OwnerRoots   []string
 	ScratchRoots []string
 }
 
-func resolvedRoot(path string) (string, error) {
-	if !filepath.IsAbs(path) || filepath.Dir(path) == path {
-		return "", errors.New("a data root is not a dedicated absolute path")
-	}
-	path = filepath.Clean(path)
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("a data root is an alias")
-	} else if err != nil && !os.IsNotExist(err) {
-		return "", errors.New("cannot resolve data root")
-	}
-	var rest []string
-	for {
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			parent := filepath.Dir(path)
-			if parent == path {
-				return "", errors.New("cannot resolve data root")
-			}
-			rest = append([]string{filepath.Base(path)}, rest...)
-			path = parent
-			continue
-		}
-		base, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return "", errors.New("cannot resolve data root")
-		}
-		full := filepath.Join(append([]string{base}, rest...)...)
-		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-			full = strings.ToLower(full)
-		}
-		return full, nil
-	}
+// binding is one scratch root as a launch found it: the folder itself and a file
+// with a random name in it, so that neither another folder under the same name
+// nor a folder that got the old one's number passes for it at the close.
+type binding struct {
+	root, mark string
+	folder     fs.FileInfo
 }
 
-// sameState checks identity as well as metadata; equal bytes alone cannot
-// establish that the file we opened is still the entry we intended to read.
-func sameState(a, b fs.FileInfo) bool {
-	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime() == b.ModTime()
+// ownFolder is the folder at path, which no link leads to.
+func ownFolder(path string) (fs.FileInfo, error) {
+	info, err := ownerpath.Look(path)
+	if err == nil && (info == nil || !info.IsDir()) {
+		err = errors.New("a tester's folder is not an existing folder")
+	}
+	return info, err
 }
 
-func observeRegular(path string, before fs.FileInfo, hash io.Writer) error {
-	// Nonblocking open prevents a file replaced with a FIFO from hanging the
-	// observer. Check the opened handle before reading any data.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !sameState(before, opened) {
-		return errors.New("owner entry changed")
-	}
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil || n != before.Size() {
-		return errors.New("owner entry changed")
-	}
-	finished, err := f.Stat()
-	if err != nil || !sameState(before, finished) {
-		return errors.New("owner entry changed")
-	}
-	current, err := os.Lstat(path)
-	if err != nil || !sameState(before, current) {
-		return errors.New("owner entry changed")
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	_, err = hash.Write(h.Sum(nil))
-	return err
-}
-
-func (i *Isolation) observe() ([32]byte, error) {
-	var sum [32]byte
+// scratch is the path of a tester spelled without the Mac's own links, once its text
+// alone shows that it is plain and apart from every owner root.
+func (i *Isolation) scratch(root string) (string, error) {
 	if i == nil || len(i.OwnerRoots) == 0 || len(i.ScratchRoots) == 0 {
-		return sum, errors.New("no owner and scratch roots to compare")
+		return "", errors.New("no owner and scratch roots to compare")
 	}
-	hash := sha256.New()
-	for _, root := range i.OwnerRoots {
-		owner, err := resolvedRoot(root)
+	folded, err := ownerpath.Plain(root)
+	if err != nil {
+		return "", errors.New("not a plain absolute path")
+	}
+	owners := make([]string, 0, len(i.OwnerRoots))
+	for _, owner := range i.OwnerRoots {
+		plain, err := ownerpath.Plain(owner)
 		if err != nil {
-			return sum, err
+			return "", err
 		}
-		for _, other := range i.ScratchRoots {
-			scratch, err := resolvedRoot(other)
-			if err != nil {
-				return sum, err
-			}
-			sep := string(filepath.Separator)
-			if strings.HasPrefix(owner+sep, scratch+sep) || strings.HasPrefix(scratch+sep, owner+sep) {
-				return sum, errors.New("the tester and owner data roots overlap")
-			}
-			fmt.Fprintf(hash, "scratch %q\n", scratch)
-		}
-		fmt.Fprintf(hash, "owner %q\n", owner)
-		if _, err := os.Lstat(root); os.IsNotExist(err) {
-			fmt.Fprintln(hash, "absent")
+		owners = append(owners, plain)
+	}
+	if ownerpath.Overlaps(folded, owners) {
+		return "", errors.New("the tester and owner data roots overlap")
+	}
+	return ownerpath.Real(root), nil
+}
+
+// admit decides whether a session may begin. Every path of the config is judged as
+// text before the disk is asked about any, so a refusal has touched nothing.
+func (c Config) admit() error {
+	if c.Isolation == nil {
+		return errors.New("a session without Isolation runs on a copy of the owner's data, which QA may not read: give Config.SuiteRoot & Config.Isolation")
+	}
+	for what, path := range map[string]string{"right-ctl": c.RightCtl, "the app": c.AppExe, "the evidence folder": c.EvidenceRoot, "the event log": c.EventLog} {
+		if path == "" && what == "the event log" {
 			continue
 		}
-		var dirs []struct {
-			path string
-			info fs.FileInfo
-		}
-		err = filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			// Not d.Info(): on Windows the walk reads a folder's size as 0 and its time late, so it would not match below.
-			info, err := os.Lstat(path)
-			if err != nil {
-				return err
-			}
-			if info.Mode()&os.ModeSocket != 0 {
-				// Socket contents are not file data. Never open the endpoint.
-				fmt.Fprintf(hash, "%q socket\n", path)
-				return nil
-			}
-			fmt.Fprintf(hash, "%q %d %d %d\n", path, info.Mode(), info.Size(), info.ModTime().UnixNano())
-			if info.IsDir() {
-				dirs = append(dirs, struct {
-					path string
-					info fs.FileInfo
-				}{path, info})
-				return nil
-			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				target, err := os.Readlink(path)
-				if err != nil {
-					return err
-				}
-				current, err := os.Lstat(path)
-				if err != nil || !sameState(info, current) {
-					return errors.New("owner entry changed")
-				}
-				fmt.Fprintf(hash, "link %q\n", target)
-				return nil
-			}
-			if !info.Mode().IsRegular() {
-				return errors.New("unexpected entry in owner data")
-			}
-			return observeRegular(path, info, hash)
-		})
-		if err == nil {
-			for _, dir := range dirs {
-				current, statErr := os.Lstat(dir.path)
-				if statErr != nil || !sameState(dir.info, current) {
-					err = errors.New("owner directory changed")
-					break
-				}
-			}
-		}
-		if err != nil {
-			return sum, errors.New("owner data could not be compared")
+		if _, err := c.Isolation.scratch(path); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
 		}
 	}
-	copy(sum[:], hash.Sum(nil))
-	return sum, nil
+	if c.EventLog != "" && !c.Isolation.holds(c.EventLog) {
+		return errors.New("the event log is not in a scratch root")
+	}
+	if err := c.checkSuiteRoot(); err != nil {
+		return err
+	}
+	for _, dir := range append([]string{c.EvidenceRoot}, c.Isolation.ScratchRoots...) {
+		if _, err := ownFolder(dir); err != nil {
+			return err
+		}
+	}
+	for what, path := range map[string]string{"right-ctl": c.RightCtl, "the app": c.AppExe} {
+		if info, err := ownerpath.Look(path); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		} else if info == nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a file", what)
+		}
+	}
+	if c.EventLog != "" {
+		if info, err := ownerpath.Look(c.EventLog); err != nil {
+			return fmt.Errorf("the event log: %w", err)
+		} else if info != nil && !info.Mode().IsRegular() {
+			return errors.New("the event log is not a file")
+		}
+	}
+	return nil
+}
+
+// holds reports whether path, as text, is a scratch root or in one.
+func (i *Isolation) holds(path string) bool {
+	path = ownerpath.Fold(path)
+	for _, root := range i.ScratchRoots {
+		if root = ownerpath.Fold(root); path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// bind proves that every scratch root is an existing private folder apart from
+// every owner root, and marks it. All roots are judged as text before the disk is
+// asked about any. Only scratch roots and the folders above them are asked about.
+func (i *Isolation) bind() ([]binding, error) {
+	var roots []string
+	if i != nil {
+		roots = i.ScratchRoots
+	}
+	if len(roots) == 0 {
+		return nil, errors.New("no owner and scratch roots to compare")
+	}
+	bound := make([]binding, 0, len(roots))
+	for _, root := range roots {
+		real, err := i.scratch(root)
+		if err != nil {
+			return nil, err
+		}
+		bound = append(bound, binding{root: real})
+	}
+	for n := range bound {
+		b := &bound[n]
+		var err error
+		if b.folder, err = ownFolder(b.root); err != nil {
+			return nil, err
+		}
+		// On Windows a FileInfo looks its file's identity up by name when it is first compared, so that is done now.
+		if !os.SameFile(b.folder, b.folder) {
+			return nil, errors.New("the tester's private folder has no identity")
+		}
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return nil, err
+		}
+		b.mark = ".rightctl-" + hex.EncodeToString(id[:])
+		mark, err := os.OpenFile(filepath.Join(b.root, b.mark), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, errors.New("the tester's private folder cannot be marked")
+		}
+		if err := mark.Close(); err != nil {
+			return nil, errors.New("the tester's private folder cannot be marked")
+		}
+	}
+	return bound, nil
+}
+
+// same reports whether every folder is still the one that bind marked.
+func same(bound []binding) bool {
+	for _, b := range bound {
+		now, err := ownFolder(b.root)
+		if err != nil || !os.SameFile(b.folder, now) {
+			return false
+		}
+		if mark, err := os.Lstat(filepath.Join(b.root, b.mark)); err != nil || !mark.Mode().IsRegular() {
+			return false
+		}
+	}
+	return len(bound) > 0
 }
 
 type closeReport struct {
@@ -219,14 +215,13 @@ func (s *Session) verifyClose(report []byte) error {
 		s.restoreState = observation.Verified
 		return nil
 	}
-	if !ok || r.Restore.Mode != "isolated" || r.Restore.Required == nil || *r.Restore.Required || r.Restore.Verified != nil || !s.observed {
+	if !ok || r.Restore.Mode != "isolated" || r.Restore.Required == nil || *r.Restore.Required || r.Restore.Verified != nil || len(s.bound) == 0 {
 		return errors.New("isolation was not independently verified")
 	}
-	after, err := s.config.Isolation.observe()
-	if err != nil || after != s.before {
-		return errors.New("owner data changed or its comparison failed")
+	if !same(s.bound) {
+		return errors.New("the tester's private folder changed during the session")
 	}
-	s.restoreState = observation.Unchanged
+	s.restoreState = observation.Separate
 	return nil
 }
 
@@ -246,30 +241,31 @@ func (c Config) checkSuiteRoot() error {
 		}
 		return nil
 	}
-	root, err := resolvedRoot(c.SuiteRoot)
-	if err != nil || filepath.Clean(c.SuiteRoot) != c.SuiteRoot {
+	root, err := ownerpath.Plain(c.SuiteRoot)
+	if err != nil {
 		return errors.New("the suite folder must be a dedicated absolute directory")
-	}
-	info, err := os.Lstat(c.SuiteRoot)
-	if err != nil || !info.IsDir() {
-		return errors.New("the private suite folder must already exist")
 	}
 	user, err := daemon.PerUserDefault()
 	if err != nil {
 		return errors.New("cannot establish the default suite folder")
 	}
-	normal, err := resolvedRoot(user.Root())
+	normal, err := ownerpath.Plain(filepath.Clean(user.Root()))
 	if err != nil || root == normal {
 		return errors.New("cannot establish a distinct private suite folder")
 	}
 	if c.Isolation == nil {
-		return nil
+		return errors.New("a private suite folder needs Isolation")
 	}
 	for _, dir := range c.Isolation.ScratchRoots {
-		scratch, err := resolvedRoot(dir)
-		if err == nil && (root == scratch || strings.HasPrefix(root, scratch+string(filepath.Separator))) {
-			return nil
+		if _, err := c.Isolation.scratch(dir); err != nil {
+			return err
 		}
 	}
-	return errors.New("the private suite folder must be inside a verified scratch root")
+	if !c.Isolation.holds(c.SuiteRoot) {
+		return errors.New("the private suite folder must be inside a verified scratch root")
+	}
+	if _, err := ownFolder(c.SuiteRoot); err != nil {
+		return errors.New("the private suite folder must already exist, and be no link")
+	}
+	return nil
 }

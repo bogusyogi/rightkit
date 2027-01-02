@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: `enter` and `run_session` refuse `--qa-session` and its restarts before the app's data is looked at. They ran on a copy of the owner's data, which QA may not read (Adrian, 2 January 2027). Give the dev entry its own folder with `isolated`. `--qa-restore`, `--qa-restore-now` and `--qa-keep-now` still finish a session that an earlier version left open.
+
 ## 0.4.9
 
 - Fixed (macOS 27): the tooltip of a hovered control showed on the screen in a hidden session again. macOS 27 shows it by another route, so its window is never ordered in now, which holds for every route.

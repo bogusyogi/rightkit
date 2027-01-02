@@ -1,23 +1,19 @@
 use crate::recovery::Recovery;
 use crate::QaApp;
 use rightkit_child_process::{command_std, find_processes, AdoptedIdentity, ProcessQuery};
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::num::NonZeroU32;
-use std::process::{ChildStdin, Stdio};
-use std::sync::OnceLock;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const GUARD_READY: &str = "guard ready";
 const EXIT_WAIT: Duration = Duration::from_secs(60);
 const NEXT_APP_WAIT: Duration = Duration::from_secs(60);
-const ACCEPT_WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(50);
 const OWNER_CHOICE: &str = "--qa-restore-now puts the earlier data back and keeps the present data beside it; --qa-keep-now keeps the present data in place";
 
-static GUARD: OnceLock<ChildStdin> = OnceLock::new();
-
 fn recovery<A: QaApp>() -> Recovery {
-    Recovery::new(A::recovery_folder()).leaving_out(A::LEFT_OUT)
+    Recovery::new(A::recovery_folder())
 }
 
 fn processes(program: &str) -> Result<Vec<AdoptedIdentity>, String> {
@@ -55,76 +51,6 @@ fn key_print<A: QaApp>() -> Result<String, String> {
 
 pub fn pending<A: QaApp>() -> bool {
     recovery::<A>().pending()
-}
-
-pub fn begin<A: QaApp>() -> Result<crate::OwnerSession, String> {
-    A::use_production_data();
-    refuse_if_running::<A>()?;
-    if pending::<A>() {
-        return Err("an earlier session is not restored yet".to_string());
-    }
-    A::ready()?;
-    let instance = A::hold_single_instance()?;
-    let session = crate::admit_dev_entry()?;
-    start_guard()?;
-    recovery::<A>().snapshot(&A::data_roots(), key_print::<A>()?, &A::newest_work)?;
-    drop(instance);
-    Ok(session)
-}
-
-/// Starts the app again inside the open session: no new snapshot, and the session's guard, which has
-/// waited since the last app ended, takes this process over before the data is opened.
-pub fn resume<A: QaApp>() -> Result<crate::OwnerSession, String> {
-    A::use_production_data();
-    let recovery = recovery::<A>();
-    if !recovery.pending() || !recovery.restart_asked() {
-        return Err("no open session asked for a restart".to_string());
-    }
-    if live_app_runs::<A>()? {
-        return Err(format!("{} is running", A::NAME));
-    }
-    wait_for_helpers::<A>()?;
-    let instance = A::hold_single_instance()?;
-    let session = crate::admit_dev_entry()?;
-    let own = std::process::id();
-    recovery.offer_app(own)?;
-    let deadline = Instant::now() + ACCEPT_WAIT;
-    while recovery.guarded_app() != Some(own) {
-        if Instant::now() >= deadline {
-            return Err("the restore guard did not take the restarted app over".to_string());
-        }
-        std::thread::sleep(POLL);
-    }
-    drop(instance);
-    Ok(session)
-}
-
-fn start_guard() -> Result<(), String> {
-    let failed = |error: std::io::Error| format!("cannot start the restore guard: {error}");
-    let program = std::env::current_exe().map_err(failed)?;
-    let mut command = command_std(program);
-    command
-        .args(["--qa-guard-start", &std::process::id().to_string()])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut starter = command.spawn().map_err(failed)?;
-    let (Some(input), Some(output)) = (starter.stdin.take(), starter.stdout.take()) else {
-        return Err("the restore guard has no pipes".to_string());
-    };
-    let mut line = String::new();
-    BufReader::new(output)
-        .read_line(&mut line)
-        .map_err(failed)?;
-    if line.trim() != GUARD_READY {
-        return Err("the restore guard did not start".to_string());
-    }
-    starter.wait().map_err(failed)?;
-    GUARD
-        .set(input)
-        .map_err(|_| "a restore guard already runs".to_string())
 }
 
 pub fn start_guard_outside_the_app_tree(app: u32) -> i32 {
@@ -308,15 +234,6 @@ pub fn settle<A: QaApp>(how: Settle) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{begin, restore_now};
-    use crate::QaApp;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-    static READY_CALLS: AtomicUsize = AtomicUsize::new(0);
-    static HOLDS: AtomicUsize = AtomicUsize::new(0);
-    static READY_REFUSES: AtomicBool = AtomicBool::new(false);
-
     #[test]
     fn normal_use_during_a_restart_blocks_restore_even_after_the_app_exits() {
         let root = tempfile::tempdir().unwrap();
@@ -334,60 +251,5 @@ mod tests {
         assert!(recovery.restore("k", false, &|_| None).is_err());
         assert_eq!(std::fs::read(live.join("work")).unwrap(), b"normal");
         assert!(recovery.pending());
-    }
-
-    struct Probe;
-
-    impl QaApp for Probe {
-        const NAME: &'static str = "Probe";
-        const LIVE_PROGRAM: &'static str = "rightkit-qa-host-probe-live";
-        const DEV_PROGRAM: &'static str = "rightkit-qa-host-probe-dev";
-        type Instance = ();
-
-        fn use_production_data() {}
-
-        fn data_roots() -> Vec<PathBuf> {
-            Vec::new()
-        }
-
-        fn recovery_folder() -> PathBuf {
-            std::env::temp_dir().join(format!("rightkit-qa-host-ready-{}", std::process::id()))
-        }
-
-        fn data_key() -> Result<String, String> {
-            Ok("probe".to_string())
-        }
-
-        fn newest_work(_root: &Path) -> Option<i64> {
-            None
-        }
-
-        fn ready() -> Result<(), String> {
-            READY_CALLS.fetch_add(1, Ordering::SeqCst);
-            if READY_REFUSES.load(Ordering::SeqCst) {
-                Err("not ready".to_string())
-            } else {
-                Ok(())
-            }
-        }
-
-        fn hold_single_instance() -> Result<(), String> {
-            HOLDS.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn only_a_new_session_asks_ready() {
-        READY_REFUSES.store(true, Ordering::SeqCst);
-        // A refused new session stops before the instance is held.
-        assert_eq!(begin::<Probe>().err().as_deref(), Some("not ready"));
-        assert_eq!(READY_CALLS.load(Ordering::SeqCst), 1);
-        assert_eq!(HOLDS.load(Ordering::SeqCst), 0);
-        // The restore holds the instance but does not ask ready, even when ready would refuse.
-        let _ = restore_now::<Probe>();
-        assert_eq!(READY_CALLS.load(Ordering::SeqCst), 1);
-        assert_eq!(HOLDS.load(Ordering::SeqCst), 1);
-        let _ = std::fs::remove_dir_all(Probe::recovery_folder());
     }
 }

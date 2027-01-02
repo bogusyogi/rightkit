@@ -15,12 +15,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
+	"github.com/bogusyogi/rightkit/qa/go/internal/ownerpath"
 	"github.com/bogusyogi/rightkit/qa/go/owner"
 	"github.com/bogusyogi/rightkit/qa/go/proc"
 )
@@ -59,6 +60,8 @@ type IdentityProof struct {
 	DoctorArgs []string
 	// RealDataRoot is the owner's real data folder, which the disposable folder must not overlap.
 	RealDataRoot string
+	// EngineSHA256 is the SHA-256 of the engine that Gate stored. No other file is started.
+	EngineSHA256 string
 	Timeout      time.Duration
 }
 
@@ -66,6 +69,9 @@ type IdentityProof struct {
 // target is apart from the owner's real data folder. The doctor opens no user data.
 func Prove(t testing.TB, engine string, target *Disposable, proof IdentityProof) error {
 	t.Helper()
+	if err := admit(engine, proof.EngineSHA256, proof.RealDataRoot, target.root); err != nil {
+		return err
+	}
 	out, err := doctor(t, engine, proof.DoctorArgs, target.Env(proof.EnvKey), proof.Timeout)
 	if err != nil {
 		return err
@@ -83,6 +89,8 @@ type TesterProof struct {
 	DoctorArgs []string
 	// RealDataRoot is the owner's real data folder, which the tester's folder must not overlap.
 	RealDataRoot string
+	// EngineSHA256 is the SHA-256 of the engine that Gate stored. No other file is started.
+	EngineSHA256 string
 	Timeout      time.Duration
 }
 
@@ -90,11 +98,47 @@ type TesterProof struct {
 // folder of the tester's own, apart from the owner's real one. Every other answer is an error that starts with BLOCKED.
 func ProveTester(t testing.TB, engine string, proof TesterProof) (string, error) {
 	t.Helper()
+	if err := admit(engine, proof.EngineSHA256, proof.RealDataRoot, ""); err != nil {
+		return "", err
+	}
 	out, err := doctor(t, engine, proof.DoctorArgs, nil, proof.Timeout)
 	if err != nil {
 		return "", fmt.Errorf("BLOCKED: %w", err)
 	}
 	return judgeTester(out.code, out.exited, out.stdout, proof)
+}
+
+// admit decides, before engine is started or read, that its path and target are plain, apart from the owner's data and
+// reached through no link; then that engine is the file that Gate stored.
+func admit(engine, sum, owned, target string) error {
+	if _, err := apart(engine, owned); err != nil {
+		return fmt.Errorf("BLOCKED: the engine: %w", err)
+	}
+	if target != "" {
+		if info, err := apart(target, owned); err != nil || info == nil || !info.IsDir() {
+			return errors.New("BLOCKED: the disposable folder is absent, is reached through a link or overlaps the owner's real data")
+		}
+	}
+	if got, err := observation.Digest(engine); err != nil || sum == "" || got != sum {
+		return errors.New("BLOCKED: the engine is not the file that Gate stored; nothing was started")
+	}
+	return nil
+}
+
+// apart is what is at path, nil when nothing is, once its text alone shows that it is apart from the owner's folder.
+func apart(path, owned string) (fs.FileInfo, error) {
+	owner, err := ownerpath.Plain(owned)
+	if err != nil {
+		return nil, fmt.Errorf("the owner's real folder has no plain path, so the two cannot be compared: %w", err)
+	}
+	folded, err := ownerpath.Plain(path)
+	if err != nil {
+		return nil, errors.New("its path is not a plain absolute path")
+	}
+	if ownerpath.Overlaps(folded, []string{owner}) {
+		return nil, errors.New("it overlaps the owner's real data")
+	}
+	return ownerpath.Look(path)
 }
 
 type answer struct {
@@ -146,54 +190,30 @@ func report(code int, exited bool, stdout []byte, identity, otherwise string) (s
 	return reply.AppData, nil
 }
 
-// overlaps ignores letter case where the file system does, so a differently cased path cannot pass it.
-func overlaps(a, b string) bool {
-	fold := runtime.GOOS != "linux"
-	return within(a, b, fold) || within(b, a, fold)
-}
-
 func judge(code int, exited bool, stdout []byte, target *Disposable, proof IdentityProof) error {
 	reported, err := report(code, exited, stdout, proof.Identity,
 		"the installed engine ignores "+proof.EnvKey+" and would use the owner's real data")
 	if err != nil {
 		return err
 	}
-	root, err := canonical(target.root)
-	if err != nil {
-		return err
+	for _, path := range []string{target.root, reported} {
+		if _, err := apart(path, proof.RealDataRoot); err != nil {
+			return fmt.Errorf("BLOCKED: the disposable folder or the engine's data root: %w; nothing was written", err)
+		}
 	}
-	data, err := canonical(reported)
-	if err != nil {
-		return err
-	}
-	if !within(data, root, false) {
+	if !within(ownerpath.Fold(reported), ownerpath.Fold(target.root)) {
 		return errors.New("BLOCKED: the engine's data root is not the disposable folder; nothing was written")
-	}
-	owned, err := canonical(proof.RealDataRoot)
-	if err != nil {
-		return err
-	}
-	if overlaps(root, owned) {
-		return errors.New("BLOCKED: the disposable folder overlaps the owner's real data; nothing was written")
 	}
 	return nil
 }
 
 func judgeTester(code int, exited bool, stdout []byte, proof TesterProof) (string, error) {
-	reported, err := report(code, exited, stdout, proof.Identity, "it may be serving the owner's real data")
+	data, err := report(code, exited, stdout, proof.Identity, "it may be serving the owner's real data")
 	if err != nil {
 		return "", err
 	}
-	data, err := canonical(reported)
-	if err != nil {
-		return "", fmt.Errorf("BLOCKED: %w", err)
-	}
-	owned, err := canonical(proof.RealDataRoot)
-	if err != nil {
-		return "", fmt.Errorf("BLOCKED: the owner's real folder cannot be resolved, so the two cannot be compared: %w", err)
-	}
-	if overlaps(data, owned) {
-		return "", errors.New("BLOCKED: the tester's data folder overlaps the owner's real data; nothing was written")
+	if _, err := apart(data, proof.RealDataRoot); err != nil {
+		return "", fmt.Errorf("BLOCKED: the tester's data folder: %w; nothing was written", err)
 	}
 	for _, part := range strings.Split(data, string(filepath.Separator)) {
 		if proof.Folder != "" && part == proof.Folder {
@@ -204,42 +224,7 @@ func judgeTester(code int, exited bool, stdout []byte, proof TesterProof) (strin
 		proof.Folder)
 }
 
-// canonical is path made absolute with its links resolved. A part that does not exist yet (a tester folder before its
-// first launch) is kept as named under the nearest folder that does.
-func canonical(path string) (string, error) {
-	if path == "" {
-		return "", errors.New("resolve: no path was given")
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", path, err)
-	}
-	missing := ""
-	for at := abs; ; {
-		resolved, err := filepath.EvalSymlinks(at)
-		if err == nil {
-			return filepath.Join(resolved, missing), nil
-		}
-		if _, statErr := os.Lstat(at); !errors.Is(statErr, fs.ErrNotExist) || filepath.Dir(at) == at {
-			return "", fmt.Errorf("resolve %s: %w", path, err)
-		}
-		missing = filepath.Join(filepath.Base(at), missing)
-		at = filepath.Dir(at)
-	}
-}
-
-// within reports whether path is root or lies under it, component by component.
-func within(path, root string, fold bool) bool {
-	separator := string(filepath.Separator)
-	p := strings.Split(strings.TrimRight(path, separator), separator)
-	r := strings.Split(strings.TrimRight(root, separator), separator)
-	if len(p) < len(r) {
-		return false
-	}
-	for i := range r {
-		if p[i] != r[i] && !(fold && strings.EqualFold(p[i], r[i])) {
-			return false
-		}
-	}
-	return true
+// within reports whether path is root or lies under it. Both are spelled by ownerpath.Fold.
+func within(path, root string) bool {
+	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }

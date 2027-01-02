@@ -30,6 +30,7 @@ import (
 
 	"github.com/bogusyogi/rightkit/qa/go/eventlog"
 	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
+	"github.com/bogusyogi/rightkit/qa/go/internal/ownerpath"
 	"github.com/bogusyogi/rightkit/qa/go/proc"
 )
 
@@ -39,7 +40,7 @@ type Config struct {
 	// Isolated runs require it under a declared scratch root. Snapshot runs may
 	// leave it empty and must still prove restoration.
 	SuiteRoot string
-	// Isolation names independently checked owner and scratch roots. Without it a verified snapshot is mandatory.
+	// Isolation names independently checked owner and scratch roots. Without it a session is refused: it would copy the owner's data.
 	Isolation *Isolation
 	control   *supervision
 
@@ -76,8 +77,7 @@ type Config struct {
 
 // Session is one tester session. A failed step ends the test.
 type Session struct {
-	before                   [32]byte
-	observed                 bool
+	bound                    []binding // the scratch roots at the launch
 	closeState, restoreState string
 	closeTook                time.Duration
 	helpers                  int
@@ -217,15 +217,16 @@ func refusedStep(printed []byte) bool {
 // begin is a session for journey that is not open yet: its evidence folder is EvidenceRoot/journey.
 func begin(t testing.TB, config Config, journey string) *Session {
 	t.Helper()
-	for _, path := range []string{config.RightCtl, config.AppExe, config.EvidenceRoot} {
-		if !filepath.IsAbs(path) {
-			t.Fatalf("not an absolute path: %q", path)
-		}
-		if _, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		}
+	if err := config.admit(); err != nil {
+		t.Fatal(err)
 	}
 	s := &Session{t: t, config: config, evidence: filepath.Join(config.EvidenceRoot, journey)}
+	if !filepath.IsLocal(journey) {
+		t.Fatalf("%q does not name a folder in the evidence root", journey)
+	}
+	if info, err := ownerpath.Look(s.evidence); err != nil || info != nil && !info.IsDir() {
+		t.Fatal("the journey's evidence folder is not a plain folder in the evidence root")
+	}
 	if err := os.MkdirAll(s.evidence, 0o755); err != nil {
 		t.Fatalf("evidence folder: %v", err)
 	}
@@ -241,16 +242,13 @@ func begin(t testing.TB, config Config, journey string) *Session {
 
 // launch sends `qa open`. After an error s.open says whether there can be something to close.
 func (s *Session) launch() error {
-	if err := s.config.checkSuiteRoot(); err != nil {
+	// Again at each launch: a folder can have been replaced since the last one.
+	err := s.config.admit()
+	if err != nil {
 		return err
 	}
-	if s.config.Isolation != nil {
-		var err error
-		s.before, err = s.config.Isolation.observe()
-		if err != nil {
-			return err
-		}
-		s.observed = true
+	if s.bound, err = s.config.Isolation.bind(); err != nil {
+		return err
 	}
 	if c := s.config.control; c != nil {
 		c.mu.Lock()
@@ -259,7 +257,15 @@ func (s *Session) launch() error {
 			return errors.New("controller disconnected before open")
 		}
 	}
-	args := []string{"--exe", s.config.AppExe}
+	// right-ctl starts this file and no other, now and at every restart.
+	sum, err := s.config.stored()
+	if err != nil {
+		return err
+	}
+	if s.suite != nil && s.suite.observation != nil && sum != s.suite.observation.AppSHA256 {
+		return errors.New("the private app is not the file this run was given")
+	}
+	args := []string{"--exe", s.config.AppExe, "--sha256", sum}
 	if s.config.Visible {
 		args = append(args, "--visible")
 	} else {

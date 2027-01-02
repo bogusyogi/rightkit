@@ -99,11 +99,12 @@ The old `--features qa-native` approach flipped a Cargo feature flag on shared c
 
 ## 6. Session Flow & App-Owned Data Protection
 
+Since 2 January 2027 a session never runs on the owner's data or a copy of it. Rules below that speak of a snapshot or a restore apply only to finishing a session that an earlier version left open.
+
 ```text
-right-ctl qa open --app <name> --exe <absolute-path-to-private-dev-binary>
-    <app>-dev acquires exclusive profile lock & checks pending recovery BEFORE either app can write;
-    starts hidden & muted; refuses if owner's live app is running or prior recovery is pending;
-    app-owned hook snapshots local data (hash-journalled) and Keychain (encrypted / in-Keychain only);
+right-ctl --suite-root <private folder> qa open --app <name> --exe <absolute-path-to-private-dev-binary> --sha256 <digest Gate stored>
+    refuses without a private folder, a file with another digest, or a dev entry with no data folder of its own;
+    starts hidden & muted on that folder; the owner's data is never read, listed or copied (Adrian, 2 January 2027);
     opens local QA door ONLY for the admitted session (bound to app, process, and user)
 
 right-ctl qa do --app <name> < orders.json
@@ -111,12 +112,10 @@ right-ctl qa do --app <name> < orders.json
 
 right-ctl qa restart --app <name>   (optional: same session, same data)
 right-ctl qa second --app <name>    (optional: a second start beside the running app, `--qa-session-second`)
-    tells the app's restore guard first, then stops the app and starts it again;
-    the guard follows the new process and restores the data if none comes within 60 s
+    stops the app and starts the same file again on the same folder
 
 right-ctl qa close --app <name>
-    closes door, quits, restores local data + Keychain, verifies snapshot hashes,
-    reports verified: true or exact differences
+    closes door, quits, and reports that the session was isolated and that no process is left
 ```
 
 ### Session & Safety Rules

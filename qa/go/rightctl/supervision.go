@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,35 @@ func (c *supervision) disconnect(config Config) {
 	}
 }
 
+// approved reports whether the runner named sum, or code, the digest of a Mac program without its signature, in variable env.
+func approved(env, sum, code string) bool {
+	given := strings.Split(os.Getenv(env), ",")
+	return sum != "" && slices.Contains(given, sum) || code != "" && slices.Contains(given, code)
+}
+
+// stored reports the app's digest once it and right-ctl are the files that Gate stored. qa-journeys takes both from Gate's
+// records and names them; without a name, as in a run by hand, nothing is started.
+func (c Config) stored() (string, error) {
+	var app string
+	for _, one := range []struct{ what, path, env string }{
+		{"right-ctl", c.RightCtl, observation.HelperEnv}, {"the private app", c.AppExe, observation.AppEnv},
+	} {
+		sum, err := observation.Digest(one.path)
+		if err != nil {
+			return "", fmt.Errorf("cannot identify %s", one.what)
+		}
+		code := ""
+		if runtime.GOOS == "darwin" {
+			code, _ = observation.CodeDigest(one.path)
+		}
+		if !approved(one.env, sum, code) {
+			return "", fmt.Errorf("%s is not a file that Gate stored for this run; start it through qa-journeys", one.what)
+		}
+		app = sum
+	}
+	return app, nil
+}
+
 func (u *Suite) supervise(file string) error {
 	reset := os.Getenv(observation.ResetEnv)
 	if !filepath.IsAbs(file) || (reset != "verified" && reset != "restart") || u.config.Visible && os.Getenv(observation.SurfaceEnv) != "native" {
@@ -43,6 +73,9 @@ func (u *Suite) supervise(file string) error {
 	}
 	if _, err := os.Lstat(file); !os.IsNotExist(err) {
 		return errors.New("session evidence path already exists or cannot be checked")
+	}
+	if err := u.config.admit(); err != nil {
+		return err
 	}
 	app, err := observation.Digest(u.config.AppExe)
 	if err != nil {

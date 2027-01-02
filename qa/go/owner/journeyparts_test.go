@@ -1,6 +1,7 @@
 package owner
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,26 +37,28 @@ func TestTheInstalledAppIsNeverTakenForTheTesterBuild(t *testing.T) {
 	}
 }
 
-func TestAnAbsentDataFileIsNotAnErrorAndTheSubfolderIsTakenOnlyWhenItExists(t *testing.T) {
-	dir := t.TempDir()
-	got, err := appDataDir(SnapshotConfig{ExtraPaths: []string{dir}}, snapAccountFolders)
-	if err != nil || got != dir {
-		t.Fatalf("got %q, %v", got, err)
-	}
-	if subdirOrSelf(dir, "data") != dir {
-		t.Fatal("a missing subfolder was taken")
-	}
-	nested := filepath.Join(dir, "data")
-	if err := os.Mkdir(nested, 0o700); err != nil {
+// The config names a folder that is there, so an answer other than the refusal would mean it was looked at.
+func TestEveryWayToTheOwnersDataIsRefused(t *testing.T) {
+	dir, managed := t.TempDir(), filepath.Join(t.TempDir(), "managed")
+	if err := os.WriteFile(filepath.Join(dir, "state"), []byte("private"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if subdirOrSelf(dir, "data") != nested {
-		t.Fatal("the subfolder was not taken")
+	snapshot := SnapshotConfig{ExtraPaths: []string{dir}, ProcessNames: []string{"no-such-app"}}
+	config := QaConfig{Snapshot: &snapshot}
+	if got, err := config.RealDataDir(""); got != "" || !errors.Is(err, errOwnerData) {
+		t.Errorf("the folder was given: %q, %v", got, err)
 	}
-	if _, present, err := readIfPresent(filepath.Join(nested, "absent")); present || err != nil {
-		t.Fatalf("present=%v err=%v", present, err)
+	if text, present, err := config.ReadRealDataFile("", "state"); text != "" || present || !errors.Is(err, errOwnerData) {
+		t.Errorf("the file was read: %v, %v", present, err)
 	}
-	if _, _, err := readIfPresent(nested); err == nil {
-		t.Fatal("an unreadable entry passed")
+	if armed, err := ArmSnapshot("sample", snapshot, managed); armed != nil || !errors.Is(err, errOwnerData) {
+		t.Errorf("the data was copied: %v", err)
+	}
+	if _, err := os.Stat(managed); !os.IsNotExist(err) {
+		t.Errorf("a refused snapshot left its folder: %v", err)
+	}
+	live := defaultLiveArming()
+	if live.required() == nil || live.declared(snapshot, nil) == nil {
+		t.Error("the live harness still runs on the owner's data")
 	}
 }

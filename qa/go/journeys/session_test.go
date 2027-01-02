@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,12 +23,18 @@ var realSuite *rightctl.Suite
 func TestMain(m *testing.M) {
 	bin := os.Getenv(realBin)
 	switch {
-	case bin != "" && len(os.Args) > 1 && os.Args[1] == "qa":
-		fmt.Printf(`{"open":true,"hidden":%v,"pid":41,"closed":true,"helpers_stopped":true,"helpers":3,"restore":{"mode":"snapshot","restore_required":true,"verified":%s,"pending":false}}`+"\n",
+	case bin != "" && slices.Contains(os.Args, "qa"):
+		fmt.Printf(`{"open":true,"hidden":%v,"pid":41,"closed":true,"helpers_stopped":true,"helpers":3,"restore":{"mode":%q,"restore_required":false,"pending":false}}`+"\n",
 			os.Getenv(observation.SurfaceEnv) != "native", os.Getenv(realRestore))
 		os.Exit(0)
 	case bin != "" && os.Getenv(observation.FileEnv) != "":
-		realSuite = rightctl.NewSuite(rightctl.Config{App: "made-up", RightCtl: realProgram(bin, "right-ctl"), AppExe: realProgram(bin, "made-up-dev"),
+		scratch, err := os.MkdirTemp(bin, "suite")
+		if err != nil {
+			panic(err)
+		}
+		realSuite = rightctl.NewSuite(rightctl.Config{App: "made-up", SuiteRoot: scratch,
+			Isolation: &rightctl.Isolation{OwnerRoots: []string{filepath.Join(filepath.Dir(bin), "owner")}, ScratchRoots: []string{scratch}},
+			RightCtl:  realProgram(bin, "right-ctl"), AppExe: realProgram(bin, "made-up-dev"),
 			EvidenceRoot: bin, Visible: os.Getenv(observation.SurfaceEnv) == "native"})
 		os.Exit(realSuite.Run(m))
 	}
@@ -74,14 +81,14 @@ func TestTheRunnerReadsWhatARealSuiteWrites(t *testing.T) {
 	}
 	for _, surface := range []string{"dev", "native"} {
 		t.Run(surface, func(t *testing.T) {
-			f := real(t, surface, "true")
+			f := real(t, surface, "isolated")
 			code, out := f.run("--id", "J-001", "--id", "J-002")
 			r := f.result(t)
 			if len(r.Programs) != 1 || r.Programs[0].Session == nil {
 				t.Fatalf("exit %d, no session: %+v\n%s", code, r.Programs, out)
 			}
 			a, s := r.Programs[0], r.Programs[0].Session
-			if code != 1 || a.SessionState != "recorded" || a.Reason != "" || s.Close != "closed" || s.Restore != "verified" || s.Reopen != "not-checked" || s.AppPID != 41 || s.HelpersEnded != 3 {
+			if code != 1 || a.SessionState != "recorded" || a.Reason != "" || s.Close != "closed" || s.Restore != "separate" || s.Reopen != "not-required" || s.AppPID != 41 || s.HelpersEnded != 3 {
 				t.Fatalf("exit %d %+v %+v\n%s", code, a, s, out)
 			}
 			for _, other := range a.Unproven {
@@ -92,7 +99,7 @@ func TestTheRunnerReadsWhatARealSuiteWrites(t *testing.T) {
 			if r.Journeys[0].Status != Skipped || r.Journeys[1].Status != Blocked || r.Journeys[0].AppBuild != "matched" {
 				t.Fatalf("%+v", r.Journeys)
 			}
-			if !strings.Contains(out, "restore verified, reopen not-checked") || !strings.Contains(out, "login session") {
+			if !strings.Contains(out, "restore separate, reopen not-required") || !strings.Contains(out, "login session") {
 				t.Fatalf("the verdict hides what was not checked:\n%s", out)
 			}
 			data, err := json.Marshal(r)
@@ -102,7 +109,7 @@ func TestTheRunnerReadsWhatARealSuiteWrites(t *testing.T) {
 		})
 	}
 	t.Run("not restored", func(t *testing.T) {
-		f := real(t, "dev", "false")
+		f := real(t, "dev", "unknown")
 		f.run()
 		a := f.result(t).Programs[0]
 		if a.Session == nil || a.Session.Restore != "failed" || a.Status != Failed || !strings.Contains(a.Reason, "restore") {
@@ -110,7 +117,7 @@ func TestTheRunnerReadsWhatARealSuiteWrites(t *testing.T) {
 		}
 	})
 	t.Run("another program beside the app", func(t *testing.T) {
-		f := real(t, "dev", "true")
+		f := real(t, "dev", "isolated")
 		bin := filepath.Join(f.root, "bin")
 		record, err := os.ReadFile(f.stored)
 		if err != nil {

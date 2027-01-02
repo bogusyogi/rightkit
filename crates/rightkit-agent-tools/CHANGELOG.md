@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Breaking: `right-ctl qa open` refuses a session without `--suite-root`, and a dev entry that has no data folder of its own (`rightkit_qa_host::isolated`), before it starts or writes anything. It needs `--sha256`, the digest of the file Gate stored, and checks it again before every later start of that file. Such a session copied the owner's data, which QA may not read (Adrian, 2 January 2027). A session that an earlier version opened can still be closed and restored.
+
 ## 0.5.5
 
 - `right-ctl qa do` answers a failed order with the cause as its code: the door's own (`request_timeout`, `connection_closed`, a refusal by the app), `qa_no_session`, `qa_app_ended` or `qa_door_closed`. Every one of them was `qa_session`, which is all a tester shows.

@@ -2,9 +2,9 @@
 //! (docs/design/SUITE-QA-ARCHITECTURE.md section 6). It is eyes and hands: it starts the dev app,
 //! passes orders to it and closes it. It judges nothing, and it reads no result as pass or fail.
 //!
-//! The dev app itself refuses to start while the live app runs or a recovery is pending, takes the
-//! snapshot before it opens anything when started with [`SESSION_FLAG`], and restores it once it has
-//! ended; started with [`RESTORE_FLAG`] it reports whether that restore is verified. A restart is
+//! A session has its own suite folder and a dev entry that works on a folder of its own; any other is refused before it is
+//! started. Started with [`RESTORE_FLAG`] the dev app says which cleanup applies, so that a session an earlier version
+//! opened on the owner's data can still be closed and restored. A restart is
 //! asked for with [`RESTART_FLAG`] before the app is stopped, then [`AGAIN_FLAG`] starts it on the
 //! same session data. [`SECOND_FLAG`] starts it once more beside the running one, which is the start a
 //! single-instance app hands over and ends.
@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 const TOKEN_ENV: &str = "RIGHTKIT_QA_CONTROL_TOKEN_FILE";
 const TOKEN_PARAM: &str = "rkAuth";
 const TESTER: &str = "right-qa";
+/// What a dev entry on a folder of its own answers to [`RESTORE_FLAG`] (`rightkit_qa_host::isolated::RESTORE_ANSWER`).
+/// Only such an entry has this text in its program, so it is known before the program is ever started.
+const ISOLATED_ANSWER: &str = r#"{"mode":"isolated","restore_required":false,"pending":false}"#;
 const SESSION_FLAG: &str = "--qa-session";
 const RESTORE_FLAG: &str = "--qa-restore";
 const RESTART_FLAG: &str = "--qa-restart";
@@ -62,6 +65,9 @@ struct Session {
     started: (u64, u64),
     exe: PathBuf,
     token: String,
+    /// The SHA-256 the session's program was opened with. Empty in the record of an earlier version.
+    #[serde(default)]
+    sha256: String,
     #[serde(default)]
     visible: bool,
     /// The processes the app had started when it was last stopped. None may outlive the session.
@@ -94,6 +100,7 @@ impl Helper {
 struct Request {
     app: String,
     exe: Option<PathBuf>,
+    sha256: Option<String>,
     visible: bool,
 }
 
@@ -108,6 +115,7 @@ fn failed(message: impl Into<String>) -> ToolError {
 fn request(args: &[String]) -> Result<Request, ToolError> {
     let mut app = None;
     let mut exe = None;
+    let mut sha256 = None;
     let mut visible = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -118,6 +126,7 @@ fn request(args: &[String]) -> Result<Request, ToolError> {
         match arg.as_str() {
             "--app" => app = Some(value()?.clone()),
             "--exe" => exe = Some(PathBuf::from(value()?)),
+            "--sha256" => sha256 = Some(value()?.clone()),
             "--visible" => visible = true,
             other => return Err(bad(format!("unknown option {other}"))),
         }
@@ -132,7 +141,12 @@ fn request(args: &[String]) -> Result<Request, ToolError> {
             "--app is the app's lowercase control name, such as heardright",
         ));
     }
-    Ok(Request { app, exe, visible })
+    Ok(Request {
+        app,
+        exe,
+        sha256,
+        visible,
+    })
 }
 
 fn door(app: &str) -> String {
@@ -237,6 +251,39 @@ impl Session {
             .map(drop)
             .map_err(|e| failed(format!("the dev app did not stop: {e}")))
     }
+}
+
+/// Is `exe` still the file with digest `sha256`? Asked before every start of it, for it is all that says which program runs.
+fn is_file_with(exe: &Path, sha256: &str) -> Result<(), ToolError> {
+    let found = rightkit_fs::digest::sha256_file(exe)
+        .map_err(|e| failed(format!("cannot read {}: {e}", exe.display())))?;
+    if sha256.is_empty() || found != sha256 {
+        return Err(bad(
+            "the dev entry is not the file this session was given, so it was not started",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a session that could reach the owner's data, before anything is started or written: one in the user's own
+/// suite folder, one of a program the caller did not name by digest, and one of a dev entry that would work on a copy of
+/// that data (Adrian, 2 January 2027). The text in the program is no proof by itself: the caller vouches for the file.
+fn refuse_owner_data(suite: &Suite, exe: &Path, sha256: &str) -> Result<(), ToolError> {
+    if private_suite(suite)?.is_none() {
+        return Err(bad(
+            "a session needs its own folder: name it with `right-ctl --suite-root <absolute folder>`",
+        ));
+    }
+    is_file_with(exe, sha256)?;
+    let program =
+        std::fs::read(exe).map_err(|e| failed(format!("cannot read {}: {e}", exe.display())))?;
+    let answer = ISOLATED_ANSWER.as_bytes();
+    if !program.windows(answer.len()).any(|part| part == answer) {
+        return Err(bad(
+            "this dev entry has no folder of its own, so it would open the owner's data; QA may not read that",
+        ));
+    }
+    Ok(())
 }
 
 /// How long a held session lock is waited for. A command holds it far longer; a lock gone within this is the copy of the
@@ -367,6 +414,10 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             exe.display()
         )));
     }
+    let sha256 = req.sha256.as_deref().ok_or_else(|| {
+        bad("open needs --sha256 <digest of the dev app's executable>, as Gate stored it")
+    })?;
+    refuse_owner_data(suite, exe, sha256)?;
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
     if read_session(&dir)?.is_some() {
@@ -379,7 +430,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         suite,
         &req.app,
         &dir,
-        exe,
+        (exe, sha256),
         req.visible,
         SESSION_FLAG,
         Vec::new(),
@@ -416,11 +467,12 @@ fn launch(
     suite: &Suite,
     app: &str,
     dir: &Path,
-    exe: &Path,
+    (exe, sha256): (&Path, &str),
     visible: bool,
     flag: &str,
     helpers: Vec<Helper>,
 ) -> Result<Value, ToolError> {
+    refuse_owner_data(suite, exe, sha256)?;
     let own_suite = private_suite(suite)?;
     let (token, token_file) = write_launch(dir, "launch.token", visible, own_suite)?;
     let log = dir.join("app.log");
@@ -439,6 +491,7 @@ fn launch(
         started: (started.major, started.minor),
         exe: exe.to_path_buf(),
         token,
+        sha256: sha256.to_string(),
         visible,
         helpers,
     };
@@ -570,6 +623,7 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
     let mut session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    refuse_owner_data(suite, &session.exe, &session.sha256)?;
     let answer = rightkit_child_process::run(
         &session.exe,
         [RESTART_FLAG],
@@ -589,7 +643,7 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         suite,
         &req.app,
         &dir,
-        &session.exe,
+        (&session.exe, &session.sha256),
         session.visible,
         AGAIN_FLAG,
         session.helpers,
@@ -607,6 +661,7 @@ fn second(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             "the session's app does not run, so a second start would be its first",
         ));
     }
+    refuse_owner_data(suite, &session.exe, &session.sha256)?;
     let own_suite = private_suite(suite)?;
     let (_, token_file) = write_launch(&dir, "second.token", session.visible, own_suite)?;
     let log = open_log(&dir.join("app.log"), SECOND_FLAG)
@@ -732,6 +787,14 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     // A failure to list them must not keep the app running and its data away; it is reported after the restore.
     let listed = session.note_helpers(&dir);
     session.stop()?;
+    // An earlier version's session has no digest: its data is still to be put back, and only its program can do that.
+    if !session.sha256.is_empty() {
+        if let Err(changed) = is_file_with(&session.exe, &session.sha256) {
+            // The app is stopped and worked on its own folder, so nothing is left to restore.
+            clear_session(&dir)?;
+            return Err(changed);
+        }
+    }
     let (status, report, printed) = ask_restore(suite, &session.exe, None)?;
     let report = report.unwrap_or_else(|| json!({"verified": false, "error": printed}));
     if !status.success() || !terminal_cleanup(&report) {
@@ -856,6 +919,7 @@ mod tests {
             started: (started.major, started.minor),
             exe,
             token: String::new(),
+            sha256: String::new(),
             visible: false,
             helpers: Vec::new(),
         };
@@ -881,8 +945,19 @@ mod tests {
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
+        let text = format!("{text}\n# {ISOLATED_ANSWER}\n");
         std::io::Write::write_all(&mut writer.stdin.take().unwrap(), text.as_bytes()).unwrap();
         assert!(writer.wait().unwrap().success());
+    }
+
+    /// The order that opens `exe` as it is now.
+    #[cfg(unix)]
+    fn opening(exe: &Path) -> Vec<String> {
+        let sha256 = rightkit_fs::digest::sha256_file(exe).unwrap();
+        args(&format!(
+            "open --app heardright --exe {} --sha256 {sha256}",
+            exe.display()
+        ))
     }
 
     #[cfg(unix)]
@@ -892,12 +967,11 @@ mod tests {
         let root = root.path().canonicalize().unwrap();
         let suite = Suite::at(root.clone()).unwrap();
         let exe = root.join("dev-app");
-        let script = |restore: &str| {
-            let text = format!("#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then echo '{restore}'; exit 0; fi\necho 'live app is running' >&2\nexit 3\n");
-            write_script(&exe, &text);
-        };
+        // The program stays the file the session was opened with; only its answer changes.
+        write_script(&exe, "#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then cat \"$0.answer\"; exit 0; fi\necho 'live app is running' >&2\nexit 3\n");
+        let script = |restore: &str| std::fs::write(root.join("dev-app.answer"), restore).unwrap();
         script(r#"{"verified":false}"#);
-        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        let open = opening(&exe);
         let error = run(&suite, &open, || None).unwrap_err();
         assert!(
             error.message.contains("live app is running"),
@@ -945,7 +1019,7 @@ mod tests {
             asked.display()
         );
         write_script(&exe, &body);
-        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        let open = opening(&exe);
         assert!(run(&suite, &open, || None).is_err());
         assert!(!asked.exists());
         let dir = session_dir(&suite, "heardright").unwrap();
@@ -959,9 +1033,9 @@ mod tests {
         let root = root.path().canonicalize().unwrap();
         let suite = Suite::at(root.clone()).unwrap();
         let exe = root.join("dev-app");
-        let open = args(&format!("open --app heardright --exe {}", exe.display()));
         // It lives long enough to be identified first.
         write_script(&exe, "#!/bin/sh\nsleep 0.3\nkill -9 $$\n");
+        let open = opening(&exe);
         let refused = run(&suite, &open, || None).unwrap_err();
         assert!(
             refused.message.contains("cannot run"),
@@ -982,7 +1056,7 @@ mod tests {
             &exe,
             "#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then echo '{\"pending\":true,\"verified\":false}'; exit 1; fi\nexit 3\n",
         );
-        assert!(run(&suite, &open, || None).is_err());
+        assert!(run(&suite, &opening(&exe), || None).is_err());
         assert!(read_session(&dir).unwrap().is_some());
         assert!(run(&suite, &args("close --app heardright"), || None).is_err());
         assert!(read_session(&dir).unwrap().is_some());
@@ -1025,7 +1099,7 @@ mod tests {
         let root = root.path().canonicalize().unwrap();
         let suite = Suite::at(root.clone()).unwrap();
         let exe = dev_app(&root, "echo \"out $1\"\necho \"err $1\" >&2\nexit 3");
-        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        let open = opening(&exe);
         let log = session_dir(&suite, "heardright").unwrap().join("app.log");
         assert!(run(&suite, &open, || None).is_err());
         assert!(run(&suite, &args("restart --app heardright"), || None).is_err());
@@ -1069,6 +1143,7 @@ mod tests {
             started: (started.major, started.minor),
             exe,
             token: String::new(),
+            sha256: String::new(),
             visible: false,
             helpers: Vec::new(),
         };
@@ -1117,6 +1192,7 @@ mod tests {
             started: (started.major, started.minor),
             exe,
             token: String::new(),
+            sha256: String::new(),
             visible: false,
             helpers: Vec::new(),
         };
@@ -1172,6 +1248,7 @@ mod tests {
             started: (started.major, started.minor),
             exe,
             token: String::new(),
+            sha256: String::new(),
             visible: false,
             helpers: Vec::new(),
         };
