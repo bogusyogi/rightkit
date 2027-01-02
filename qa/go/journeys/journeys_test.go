@@ -182,8 +182,11 @@ func madeUpSession(t *testing.T) {
 		t.Skip("made up")
 	}
 	s := observation.Session{Schema: observation.Schema, App: "made-up", WorkerPID: os.Getpid(), AppPID: 1, AppSHA256: os.Getenv(madeUpApp),
-		HelperSHA256: os.Getenv(madeUpHelper), Reset: os.Getenv(observation.ResetEnv), Baselines: strings.Split(os.Getenv(madeUpTests), ","), Profile: "snapshot", Close: observation.Closed,
-		Restore: os.Getenv(madeUpClose), Reopen: observation.NotChecked}
+		HelperSHA256: os.Getenv(madeUpHelper), Reset: os.Getenv(observation.ResetEnv), Baselines: strings.Split(os.Getenv(madeUpTests), ","), Profile: observation.Isolated, Close: observation.Closed,
+		Restore: os.Getenv(madeUpClose), Reopen: observation.NotRequired}
+	if s.Restore != observation.Separate {
+		s.Reopen = observation.NotChecked
+	}
 	if err := s.Write(os.Getenv(observation.FileEnv)); err != nil {
 		t.Fatal(err)
 	}
@@ -651,9 +654,9 @@ func TestAFailedSessionKeepsWhatEachTestReported(t *testing.T) {
 	for name, c := range map[string]struct{ close, app, helper, reason string }{
 		"close not verified": {"failed", app0, helper, "the restore of the owner's data is not verified"},
 		"no such state":      {"restored", app0, helper, "no matching session or baseline observation"},
-		"another app":        {"verified", programSum("other"), helper, "the session did not run the app and right-ctl that Gate stored"},
-		"another right-ctl":  {"verified", app0, programSum("other"), "the session did not run the app and right-ctl that Gate stored"},
-		"verified":           {"verified", app0, helper, ""},
+		"another app":        {"separate", programSum("other"), helper, "the session did not run the app and right-ctl that Gate stored"},
+		"another right-ctl":  {"separate", app0, programSum("other"), "the session did not run the app and right-ctl that Gate stored"},
+		"separate":           {"separate", app0, helper, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(madeUpTests, "TestMadeUpSessionPass,TestMadeUpSessionFail")
@@ -675,7 +678,7 @@ func TestAFailedSessionKeepsWhatEachTestReported(t *testing.T) {
 		t.Setenv(madeUpTests, "TestMadeUpSessionPass")
 		t.Setenv(madeUpApp, app0)
 		t.Setenv(madeUpHelper, helper)
-		for closed, verdict := range map[string]string{"verified": Passed, "failed": Failed} {
+		for closed, verdict := range map[string]string{"separate": Passed, "failed": Failed} {
 			t.Setenv(madeUpClose, closed)
 			f := app(t, head+programs+session("J-001", "TestMadeUpSessionPass"))
 			code, out := f.run()

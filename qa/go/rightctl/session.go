@@ -216,10 +216,10 @@ func refusedStep(printed []byte) bool {
 // begin is a session for journey that is not open yet: its evidence folder is EvidenceRoot/journey.
 func begin(t testing.TB, config Config, journey string) *Session {
 	t.Helper()
-	for _, path := range []string{config.RightCtl, config.AppExe, config.EvidenceRoot} {
-		if !filepath.IsAbs(path) {
-			t.Fatalf("not an absolute path: %q", path)
-		}
+	if err := config.admit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{config.RightCtl, config.AppExe} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}
@@ -240,13 +240,11 @@ func begin(t testing.TB, config Config, journey string) *Session {
 
 // launch sends `qa open`. After an error s.open says whether there can be something to close.
 func (s *Session) launch() error {
-	if err := s.config.checkSuiteRoot(); err != nil {
+	// Again at each launch: a folder can have been replaced since the last one.
+	err := s.config.admit()
+	if err != nil {
 		return err
 	}
-	if s.config.Isolation == nil {
-		return errors.New("a session without Isolation runs on a copy of the owner's data, which QA may not read: give Config.SuiteRoot & Config.Isolation")
-	}
-	var err error
 	if s.bound, err = s.config.Isolation.bind(); err != nil {
 		return err
 	}

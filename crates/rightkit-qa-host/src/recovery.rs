@@ -464,11 +464,6 @@ impl Recovery {
         serde_json::from_slice(&fs::read(self.folder.join(name)).ok()?).ok()
     }
 
-    /// The restarted app names itself, then waits until the guard names it too.
-    pub fn offer_app(&self, pid: u32) -> Result<(), String> {
-        self.write(NEXT_APP, &pid)
-    }
-
     pub fn offered_app(&self) -> Option<u32> {
         self.read_pid(NEXT_APP)
     }
@@ -478,10 +473,9 @@ impl Recovery {
         self.write(GUARDED_APP, &pid)
     }
 
-    pub fn guarded_app(&self) -> Option<u32> {
-        self.read_pid(GUARDED_APP)
-    }
-
+    /// Only the restore's tests make one: a session on the owner's data is refused, and what is left here puts back
+    /// the data of a session that an earlier version opened.
+    #[allow(dead_code)]
     pub fn snapshot(&self, live: &[PathBuf], key: String, newest: Newest) -> Result<(), String> {
         if self.pending() {
             return Err("an earlier session is not restored yet".to_string());

@@ -133,6 +133,48 @@ func TestAReplacedPrivateFolderIsNoticed(t *testing.T) {
 	}
 }
 
+// Nothing is made or read before every path is judged: not the evidence folder, not the event log.
+func TestARefusedSessionTouchesNothing(t *testing.T) {
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, owner := t.TempDir(), t.TempDir()
+	good := isolated(t, Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: evidence})
+	good.Isolation.OwnerRoots = []string{owner}
+	good.EventLog = filepath.Join(good.SuiteRoot, "events.jsonl")
+	if err := good.admit(); err != nil {
+		t.Fatalf("a good session is refused: %v", err)
+	}
+	for name, change := range map[string]func(*Config){
+		"on a copy of the owner's data": func(c *Config) { c.Isolation = nil },
+		"evidence in the owner's data":  func(c *Config) { c.EvidenceRoot = filepath.Join(owner, "evidence") },
+		"the owner's event log":         func(c *Config) { c.EventLog = filepath.Join(owner, "events.jsonl") },
+		"an event log elsewhere":        func(c *Config) { c.EventLog = filepath.Join(evidence, "events.jsonl") },
+		"the owner's app":               func(c *Config) { c.AppExe = filepath.Join(owner, "app") },
+		"a relative program":            func(c *Config) { c.RightCtl = "right-ctl" },
+		"no evidence folder":            func(c *Config) { c.EvidenceRoot = "" },
+		"no suite folder":               func(c *Config) { c.SuiteRoot = "" },
+	} {
+		c := good
+		change(&c)
+		run, done := &journey{TB: t}, make(chan struct{})
+		go func() {
+			defer close(done)
+			begin(run, c, "journey")
+		}()
+		<-done
+		if !run.failed {
+			t.Errorf("%s: a session began", name)
+		}
+	}
+	for _, folder := range []string{evidence, owner} {
+		if left, err := os.ReadDir(folder); err != nil || len(left) != 0 {
+			t.Errorf("a refused session left %d entries, %v", len(left), err)
+		}
+	}
+}
+
 func TestASessionOnACopyOfTheOwnersDataIsRefusedBeforeRightCtl(t *testing.T) {
 	program, err := os.Executable()
 	if err != nil {

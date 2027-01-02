@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -95,6 +96,48 @@ func TestDefaultBuildNeverNamesTheFixtureApp(t *testing.T) {
 	for _, name := range []string{"demo-fixture", "rightkit.agent.demo"} {
 		if strings.Contains(out.Stdout+out.Stderr, name) {
 			t.Errorf("a default build names %s: %s%s", name, out.Stdout, out.Stderr)
+		}
+	}
+}
+
+// A dev entry that would work on the owner's data is refused before it is started and before a session folder is made. None
+// of these files can run, so an order that got as far as the start says so.
+func TestDefaultQaOpenRefusesADevEntryWithoutItsOwnFolder(t *testing.T) {
+	entry := func(text string) string {
+		path := filepath.Join(t.TempDir(), "fixture-dev")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const isolated = `no program {"mode":"isolated","restore_required":false,"pending":false}`
+	for name, c := range map[string]struct {
+		entry    string
+		shared   bool
+		says     string
+		folder   bool
+	}{
+		"works on the owner's data": {entry(`{"mode":"snapshot","restore_required":true}`), false, "no folder of its own", false},
+		"in the shared folder":      {entry(isolated), true, "a session needs its own folder", false},
+		"isolated":                  {entry(isolated), false, "cannot start", true},
+	} {
+		suite := t.TempDir()
+		args := []string{"qa", "open", "--app", "fixture", "--exe", c.entry}
+		if !c.shared {
+			args = append([]string{"--suite-root", suite}, args...)
+		}
+		cmd := exec.Command(programs.Path(t, "right-ctl"), args...)
+		// The user's own folder, for this process: the real one is never named.
+		if c.shared {
+			cmd.Env = append(os.Environ(), "RIGHTKIT_SUITE_ROOT="+suite)
+		}
+		out := programs.Run(t, cmd)
+		if out.Code == 0 || !strings.Contains(out.Stdout+out.Stderr, c.says) {
+			t.Errorf("%s: exit %d, want %q: %s%s", name, out.Code, c.says, out.Stdout, out.Stderr)
+		}
+		_, err := os.Stat(filepath.Join(suite, "runtime", "control-fixture-owner"))
+		if made := err == nil; made != c.folder {
+			t.Errorf("%s: a session folder was made: %v", name, made)
 		}
 	}
 }

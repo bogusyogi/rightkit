@@ -23,7 +23,7 @@ func verifiable(t *testing.T) fixture {
 	t.Helper()
 	t.Setenv(madeUp, "1")
 	t.Setenv(madeUpTests, "TestMadeUpSessionPass")
-	t.Setenv(madeUpClose, "verified")
+	t.Setenv(madeUpClose, "separate")
 	t.Setenv(madeUpApp, programSum("made-up-dev"))
 	t.Setenv(madeUpHelper, programSum("right-ctl"))
 	f := app(t, head+programs+goEntry("J-001", "TestMadeUpSessionPass")+"surface = \"dev\"\nbatch = \"hidden\"\nreset = \"verified\"\n"+

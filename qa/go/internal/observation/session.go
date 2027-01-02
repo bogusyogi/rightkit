@@ -38,6 +38,9 @@ const (
 	Unsuccessful = "failed"
 )
 
+// Isolated is the one Profile a record may have.
+const Isolated = "isolated"
+
 type Session struct {
 	Schema    string `json:"schema"`
 	App       string `json:"app"`
@@ -55,7 +58,7 @@ type Session struct {
 	Beside map[string]Program `json:"beside,omitempty"`
 	// HelpersEnded counts the processes the app had started, all gone at the close.
 	HelpersEnded int `json:"helpers_ended"`
-	// Profile is snapshot, the owner's own data copied first, or isolated.
+	// Profile is Isolated. A session on a copy of the owner's data, snapshot, is refused.
 	Profile string `json:"profile"`
 	// Restarts are the process ids the app had after its first.
 	Restarts []int  `json:"restarts,omitempty"`
@@ -180,13 +183,24 @@ func Read(file, app, reset string, pid int, tests, passed []string) (*Session, e
 	return &s, nil
 }
 
+// possible reports whether the profile, close, restore and reopen can be true together. Only an isolated session has a
+// record: one on a copy of the owner's data is never a test run. It is good as a whole, or its separate folder is not proved.
+func (s *Session) possible() bool {
+	if s.Profile != Isolated {
+		return false
+	}
+	if s.Restore == Separate {
+		return s.Close == Closed && s.Reopen == NotRequired
+	}
+	return s.Restore == Unsuccessful && s.Reopen == NotChecked && (s.Close == Closed || s.Close == Unsuccessful)
+}
+
 // Check says whether s is a complete record of the session in which the process pid ran tests, as Read describes.
 func (s *Session) Check(app, reset string, pid int, tests, passed []string) error {
 	bad := errors.New("no matching session or baseline observation")
 	if s.Schema != Schema || s.WorkerPID != pid || pid <= 0 ||
 		s.App != app || s.AppPID <= 0 || s.Reset != reset || len(tests) == 0 ||
-		s.Profile == "" || !slices.Contains([]string{Closed, Unsuccessful}, s.Close) || !slices.Contains([]string{Verified, Separate, Unsuccessful}, s.Restore) ||
-		!slices.Contains([]string{Opened, NotChecked, NotRequired, Unsuccessful}, s.Reopen) {
+		!s.possible() {
 		return bad
 	}
 	for _, sum := range []string{s.AppSHA256, s.HelperSHA256} {

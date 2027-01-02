@@ -2,9 +2,9 @@
 //! (docs/design/SUITE-QA-ARCHITECTURE.md section 6). It is eyes and hands: it starts the dev app,
 //! passes orders to it and closes it. It judges nothing, and it reads no result as pass or fail.
 //!
-//! The dev app itself refuses to start while the live app runs or a recovery is pending, takes the
-//! snapshot before it opens anything when started with [`SESSION_FLAG`], and restores it once it has
-//! ended; started with [`RESTORE_FLAG`] it reports whether that restore is verified. A restart is
+//! A session has its own suite folder and a dev entry that works on a folder of its own; any other is refused before it is
+//! started. Started with [`RESTORE_FLAG`] the dev app says which cleanup applies, so that a session an earlier version
+//! opened on the owner's data can still be closed and restored. A restart is
 //! asked for with [`RESTART_FLAG`] before the app is stopped, then [`AGAIN_FLAG`] starts it on the
 //! same session data. [`SECOND_FLAG`] starts it once more beside the running one, which is the start a
 //! single-instance app hands over and ends.
@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 const TOKEN_ENV: &str = "RIGHTKIT_QA_CONTROL_TOKEN_FILE";
 const TOKEN_PARAM: &str = "rkAuth";
 const TESTER: &str = "right-qa";
+/// What a dev entry on a folder of its own answers to [`RESTORE_FLAG`] (`rightkit_qa_host::isolated::RESTORE_ANSWER`).
+/// Only such an entry has this text in its program, so it is known before the program is ever started.
+const ISOLATED_ANSWER: &str = r#"{"mode":"isolated","restore_required":false,"pending":false}"#;
 const SESSION_FLAG: &str = "--qa-session";
 const RESTORE_FLAG: &str = "--qa-restore";
 const RESTART_FLAG: &str = "--qa-restart";
@@ -239,6 +242,25 @@ impl Session {
     }
 }
 
+/// Refuses a session that could reach the owner's data, before anything is started or written: one in the user's own
+/// suite folder, and one of a dev entry that would work on a copy of that data (Adrian, 2 January 2027).
+fn refuse_owner_data(suite: &Suite, exe: &Path) -> Result<(), ToolError> {
+    if private_suite(suite)?.is_none() {
+        return Err(bad(
+            "a session needs its own folder: name it with `right-ctl --suite-root <absolute folder>`",
+        ));
+    }
+    let program =
+        std::fs::read(exe).map_err(|e| failed(format!("cannot read {}: {e}", exe.display())))?;
+    let answer = ISOLATED_ANSWER.as_bytes();
+    if !program.windows(answer.len()).any(|part| part == answer) {
+        return Err(bad(
+            "this dev entry has no folder of its own, so it would open the owner's data; QA may not read that",
+        ));
+    }
+    Ok(())
+}
+
 /// How long a held session lock is waited for. A command holds it far longer; a lock gone within this is the copy of the
 /// descriptor that a child forked by this process has until it execs.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -367,6 +389,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             exe.display()
         )));
     }
+    refuse_owner_data(suite, exe)?;
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
     if read_session(&dir)?.is_some() {
@@ -881,6 +904,7 @@ mod tests {
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
+        let text = format!("{text}\n# {ISOLATED_ANSWER}\n");
         std::io::Write::write_all(&mut writer.stdin.take().unwrap(), text.as_bytes()).unwrap();
         assert!(writer.wait().unwrap().success());
     }

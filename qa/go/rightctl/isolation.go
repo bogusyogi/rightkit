@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -56,15 +57,15 @@ func ownFolder(path string) (fs.FileInfo, error) {
 	return info, nil
 }
 
-// scratch is root spelled without the Mac's own links, once its text alone shows
-// that it is plain and apart from every owner root.
+// scratch is the path of a tester spelled without the Mac's own links, once its text
+// alone shows that it is plain and apart from every owner root.
 func (i *Isolation) scratch(root string) (string, error) {
 	if i == nil || len(i.OwnerRoots) == 0 || len(i.ScratchRoots) == 0 {
 		return "", errors.New("no owner and scratch roots to compare")
 	}
 	folded, err := ownerpath.Plain(root)
 	if err != nil {
-		return "", errors.New("a scratch root is not a plain absolute path")
+		return "", errors.New("not a plain absolute path")
 	}
 	owners := make([]string, 0, len(i.OwnerRoots))
 	for _, owner := range i.OwnerRoots {
@@ -78,6 +79,45 @@ func (i *Isolation) scratch(root string) (string, error) {
 		return "", errors.New("the tester and owner data roots overlap")
 	}
 	return ownerpath.Real(root), nil
+}
+
+// admit decides whether a session may begin. Every path of the config is judged as
+// text before the disk is asked about any, so a refusal has touched nothing.
+func (c Config) admit() error {
+	if c.Isolation == nil {
+		return errors.New("a session without Isolation runs on a copy of the owner's data, which QA may not read: give Config.SuiteRoot & Config.Isolation")
+	}
+	for what, path := range map[string]string{"right-ctl": c.RightCtl, "the app": c.AppExe, "the evidence folder": c.EvidenceRoot, "the event log": c.EventLog} {
+		if path == "" && what == "the event log" {
+			continue
+		}
+		if _, err := c.Isolation.scratch(path); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+	}
+	if c.EventLog != "" && !c.Isolation.holds(c.EventLog) {
+		return errors.New("the event log is not in a scratch root")
+	}
+	if err := c.checkSuiteRoot(); err != nil {
+		return err
+	}
+	for what, path := range map[string]string{"right-ctl": filepath.Dir(c.RightCtl), "the app": filepath.Dir(c.AppExe), "the evidence folder": c.EvidenceRoot} {
+		if _, err := ownFolder(ownerpath.Real(path)); err != nil {
+			return fmt.Errorf("%s: its folder is absent, or is a link or under one", what)
+		}
+	}
+	return nil
+}
+
+// holds reports whether path, as text, is a scratch root or in one.
+func (i *Isolation) holds(path string) bool {
+	path = ownerpath.Fold(path)
+	for _, root := range i.ScratchRoots {
+		if root = ownerpath.Fold(root); path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // bind proves that every scratch root is an existing private folder apart from
@@ -211,16 +251,12 @@ func (c Config) checkSuiteRoot() error {
 	if c.Isolation == nil {
 		return errors.New("a private suite folder needs Isolation")
 	}
-	inside := false
 	for _, dir := range c.Isolation.ScratchRoots {
-		real, err := c.Isolation.scratch(dir)
-		if err != nil {
+		if _, err := c.Isolation.scratch(dir); err != nil {
 			return err
 		}
-		scratch := ownerpath.Fold(real)
-		inside = inside || root == scratch || strings.HasPrefix(root, scratch+string(filepath.Separator))
 	}
-	if !inside {
+	if !c.Isolation.holds(c.SuiteRoot) {
 		return errors.New("the private suite folder must be inside a verified scratch root")
 	}
 	if _, err := ownFolder(ownerpath.Real(c.SuiteRoot)); err != nil {
