@@ -19,7 +19,7 @@ type runs func() int
 
 func (r runs) Run() int { return r() }
 
-func TestASuiteCopiesAndRestoresOnceAndRestartsAfterAFailure(t *testing.T) {
+func TestASuiteOpensAndClosesOnceAndRestartsAfterAFailure(t *testing.T) {
 	program, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -30,8 +30,8 @@ func TestASuiteCopiesAndRestoresOnceAndRestartsAfterAFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(calls, sent)
-	t.Setenv(answer, `{"log":"`+filepath.ToSlash(log)+`","closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`)
-	suite := NewSuite(Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder})
+	t.Setenv(answer, `{"log":"`+filepath.ToSlash(log)+`","closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":false}}`)
+	suite := NewSuite(isolated(t, Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder}))
 	one := func(name string, fails bool) (fresh bool, said string) {
 		run, done := &journey{TB: t}, make(chan struct{})
 		go func() {
@@ -70,7 +70,8 @@ func TestASuiteCopiesAndRestoresOnceAndRestartsAfterAFailure(t *testing.T) {
 	}
 	var verbs []string
 	for _, line := range strings.Split(strings.TrimSpace(string(text)), "\n") {
-		verbs = append(verbs, strings.Fields(line)[1])
+		words := strings.Fields(line)
+		verbs = append(verbs, words[slices.Index(words, "qa")+1])
 	}
 	if want := []string{"open", "restart", "close"}; !slices.Equal(verbs, want) {
 		t.Errorf("right-ctl was asked for %v, not %v", verbs, want)
@@ -144,26 +145,20 @@ func TestAManagedSuiteRecordsEachFactApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const verified = `{"helpers":2,"open":true,"hidden":true,"pid":41,"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`
+	const separate = `{"helpers":2,"open":true,"hidden":true,"pid":41,"closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":false}}`
 	for name, c := range map[string]struct {
-		answer                   string
-		reopen                   func(context.Context) error
-		code                     int
-		close, restore, reopened string
+		answer         string
+		code           int
+		close, restore string
 	}{
-		"no reopen given": {verified, nil, 0, "closed", "verified", "not-checked"},
-		"reopened":        {verified, func(context.Context) error { return nil }, 0, "closed", "verified", "opened"},
-		"does not reopen": {verified, func(context.Context) error { return errors.New("private text") }, 1, "closed", "verified", "failed"},
-		"not restored": {strings.Replace(verified, `"verified":true`, `"verified":false`, 1),
-			func(context.Context) error {
-				t.Error("the product was started on data that is not restored")
-				return nil
-			}, 1, "closed", "failed", "not-checked"},
+		"separate":     {separate, 0, "closed", "separate"},
+		"not isolated": {strings.Replace(separate, `"isolated"`, `"snapshot"`, 1), 1, "closed", "failed"},
+		"not closed":   {strings.Replace(separate, `"pending":false`, `"pending":true`, 1), 1, "failed", "failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := t.TempDir()
 			t.Setenv(answer, c.answer)
-			suite := NewSuite(Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder, Reopen: c.reopen, control: &supervision{}})
+			suite := NewSuite(isolated(t, Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder, control: &supervision{}}))
 			sum, err := observation.Digest(program)
 			if err != nil {
 				t.Fatal(err)
@@ -201,10 +196,30 @@ func TestAManagedSuiteRecordsEachFactApart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Close != c.close || got.Restore != c.restore || got.Reopen != c.reopened || got.Profile != "snapshot" || got.HelpersEnded != 2 || !slices.Equal(got.Restarts, []int{41}) {
+			if got.Close != c.close || got.Restore != c.restore || got.Profile != "isolated" || got.HelpersEnded != 2 || !slices.Equal(got.Restarts, []int{41}) {
 				t.Fatalf("%+v", got)
 			}
 		})
+	}
+}
+
+func TestTheNormalProductIsReopenedOnlyWhereItsDataWasTaken(t *testing.T) {
+	works, fails := func(context.Context) error { return nil }, func(context.Context) error { return errors.New("private text") }
+	for name, c := range map[string]struct {
+		config Config
+		want   string
+		failed bool
+	}{
+		"no reopen given": {Config{}, "not-checked", false},
+		"reopened":        {Config{Reopen: works}, "opened", false},
+		"does not reopen": {Config{Reopen: fails}, "failed", true},
+		"isolated":        {isolated(t, Config{Reopen: fails}), "not-required", false},
+	} {
+		suite := NewSuite(c.config)
+		suite.observation = &observation.Session{}
+		if err := suite.reopen(); (err != nil) != c.failed || suite.observation.Reopen != c.want {
+			t.Errorf("%s: %v, %s", name, err, suite.observation.Reopen)
+		}
 	}
 }
 
@@ -214,15 +229,15 @@ func TestAFailedCloseIsNeverReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const bad = `{"open":true,"hidden":true,"pid":41,"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":false,"pending":false}}`
+	const bad = `{"open":true,"hidden":true,"pid":41,"closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":true}}`
 	t.Setenv(answer, bad)
 	folder := t.TempDir()
-	suite := NewSuite(Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder, control: &supervision{}})
+	suite := NewSuite(isolated(t, Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder, control: &supervision{}}))
 	sum, err := observation.Digest(program)
 	if err != nil {
 		t.Fatal(err)
 	}
-	suite.observation = &observation.Session{Schema: observation.Schema, App: "app", WorkerPID: 1, Reset: "verified", AppSHA256: sum, HelperSHA256: sum, Profile: "snapshot"}
+	suite.observation = &observation.Session{Schema: observation.Schema, App: "app", WorkerPID: 1, Reset: "verified", AppSHA256: sum, HelperSHA256: sum, Profile: "isolated"}
 	if suite.observation.Beside, err = observation.Beside(program); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +258,7 @@ func TestAFailedCloseIsNeverReplaced(t *testing.T) {
 		suite.baseline, suite.observation.Baselines = true, []string{"TestA"}
 		s.Close()
 	})
-	t.Setenv(answer, strings.Replace(bad, `"verified":false`, `"verified":true`, 1))
+	t.Setenv(answer, strings.Replace(bad, `"pending":true`, `"pending":false`, 1))
 	second := one("TestB", func(*Session) { t.Error("a journey ran after a failed restore") })
 	file := filepath.Join(folder, "session.json")
 	err = errors.Join(suite.Close(), suite.complete(file))

@@ -261,7 +261,7 @@ func TestTheEndClosesWhatWasOpenedAndNothingElse(t *testing.T) {
 		how, reply string
 		closes     int
 	}{
-		"opened":            {answer, `{"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`, 1},
+		"opened":            {answer, `{"closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":false}}`, 1},
 		"failed half way":   {failure, "the app did not start", 1},
 		"of someone else":   {failure, "a session is already recorded", 0},
 		"another one opens": {failure, "another qa open is at work", 0},
@@ -271,7 +271,7 @@ func TestTheEndClosesWhatWasOpenedAndNothingElse(t *testing.T) {
 			t.Setenv(calls, log)
 			t.Setenv(open.how, open.reply)
 			run := &journey{TB: t}
-			config := Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: t.TempDir()}
+			config := isolated(t, Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: t.TempDir()})
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -288,7 +288,7 @@ func TestTheEndClosesWhatWasOpenedAndNothingElse(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasPrefix(string(made), opened) || strings.Count(string(made), closed) != open.closes {
+			if !strings.Contains(string(made), opened) || strings.Count(string(made), closed) != open.closes {
 				t.Fatalf("right-ctl was started with: %s", made)
 			}
 		})
@@ -310,7 +310,7 @@ func TestLogIsTheFileThatOpenNamed(t *testing.T) {
 	} {
 		t.Setenv(answer, reply)
 		run := &journey{TB: t}
-		config := Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: t.TempDir()}
+		config := isolated(t, Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: t.TempDir()})
 		got, done := "", make(chan struct{})
 		go func() {
 			defer close(done)
@@ -337,31 +337,31 @@ func TestAnIsolationClaimCannotPretendToHaveRestoredOwnerData(t *testing.T) {
 	}
 }
 
-func TestIsolatedSessionChecksActualOwnerData(t *testing.T) {
-	owner, scratch := t.TempDir(), t.TempDir()
-	target := filepath.Join(owner, "state")
-	if err := os.WriteFile(target, []byte("before"), 0o600); err != nil {
+// The close says that the two folders are separate. It never says that the owner's data is unchanged.
+func TestAnIsolatedCloseClaimsOnlySeparateFolders(t *testing.T) {
+	root := t.TempDir()
+	scratch := filepath.Join(root, "scratch")
+	if err := os.Mkdir(scratch, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	policy := &Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}
-	before, err := policy.observe()
+	policy := &Isolation{OwnerRoots: []string{t.TempDir()}, ScratchRoots: []string{scratch}}
+	before, err := policy.separate()
 	if err != nil {
 		t.Fatal(err)
 	}
 	reply := []byte(`{"closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":false}}`)
-	s := Session{config: Config{Isolation: policy}, before: before, observed: true}
-	if err := s.verifyClose(reply); err != nil || s.closeState != "closed" || s.restoreState != "unchanged" {
-		t.Fatalf("unchanged owner data: %v", err)
+	s := Session{config: Config{Isolation: policy}, scratch: before}
+	if err := s.verifyClose(reply); err != nil || s.closeState != "closed" || s.restoreState != "separate" {
+		t.Fatalf("a separate session: %v, %s, %s", err, s.closeState, s.restoreState)
 	}
-	if err := os.WriteFile(target, []byte("edited"), 0o600); err != nil {
+	if err := (&Session{config: Config{Isolation: policy}}).verifyClose(reply); err == nil {
+		t.Fatal("a session that never proved its folder was accepted")
+	}
+	if err := os.Remove(scratch); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.verifyClose(reply); err == nil {
-		t.Fatal("same-length edit to owner data was accepted")
-	}
-	policy.ScratchRoots = []string{filepath.Join(owner, "run-scratch")}
-	if _, err := policy.observe(); err == nil {
-		t.Fatal("overlapping roots accepted")
+		t.Fatal("a private folder that is gone was accepted")
 	}
 	if restored(reply) {
 		t.Fatal("isolation counted as snapshot recovery")

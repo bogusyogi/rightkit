@@ -577,15 +577,11 @@ func (a *Armed) Restore() (RestoreReport, error) {
 	return a.report, a.err
 }
 
-// ArmSnapshot is snapshot::arm: take the snapshot for app under managedRoot ("" = the default
-// managed root), recovering a leftover marker first and refusing while the app runs. The snapshot
-// is registered as this process's armed snapshot (RequireArmed, ArmedMarkerPath).
-func ArmSnapshot(app string, cfg SnapshotConfig, managedRoot string) (*Armed, error) {
-	if managedRoot == "" {
-		managedRoot = snapManagedRoot()
-	}
-	return armSnapshot(defaultSnapEnv(), app, cfg, managedRoot)
-}
+// errOwnerData is every refusal to touch the owner's data, given before anything is looked up on the disk.
+var errOwnerData = errf("QA may not read, list or copy the owner's data. Run the app's private dev entry on its own folder through rightctl with Isolation. Nothing was read.")
+
+// ArmSnapshot refuses: a snapshot is a copy of the owner's data. Recovery of one taken earlier still works.
+func ArmSnapshot(string, SnapshotConfig, string) (*Armed, error) { return nil, errOwnerData }
 
 func snapCfgUnsupported(cfg SnapshotConfig) string {
 	switch {

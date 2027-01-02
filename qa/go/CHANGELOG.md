@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Breaking: QA no longer touches the owner's data (Adrian, 2 January 2027). `rightctl.Isolation` compares `OwnerRoots` as text and never opens, lists, resolves or stats them; an isolated session is recorded as `separate`, no longer `unchanged`, and the session record is `rightkit.journey-session/3`. Use this library and its `qa-journeys` together. A session without `Isolation` is refused before `right-ctl` starts, because it copies the owner's data. An owner root must be a clean absolute path: a share, an 8.3 name or `..` is refused.
+- Breaking: `owner.ArmSnapshot`, `QaConfig.RealDataDir`, `QaConfig.ReadRealDataFile` and `LiveHarness` refuse. `QaConfig.ReadDataState` is gone. `testrun.Guard` no longer reads the owner's data or asks whether the installed app runs. A snapshot taken earlier can still be restored.
+- `disposable`: the owner's folder is compared as text, and a tester that reports a folder inside it is refused before that folder is resolved.
+
 - `e2e`: a tester sandbox sets `RIGHTKIT_NO_KEYCHAIN=1`, so a tester engine reads a journey's made-up provider key from the sandbox environment and never opens the machine's credential store. On Windows and a Mac the engine took keys from the store only, and every journey that gave its key in the environment failed with no key.
 - Fixed (macOS): `PickByKeyboard` and `vaultscreen` opened a native select's menu on the screen in a hidden session, by the space in a label or by a click. They type the first word of the label (`OptionKeys`), which must name one option.
 - `rightctl`: `Session.SecondStart` starts the app once more beside the running one and returns its exit code. It needs a `right-ctl` of rightkit-agent-tools 0.5.5.

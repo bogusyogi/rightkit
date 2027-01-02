@@ -1,96 +1,114 @@
 package rightctl
 
 import (
-	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
-func TestIsolationObservesLinksWithoutFollowingThem(t *testing.T) {
-	owner, scratch, outside := t.TempDir(), t.TempDir(), t.TempDir()
-	link := filepath.Join(owner, "link")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	p := Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}
-	before, err := p.observe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(outside, "state"), []byte("changed"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	after, err := p.observe()
-	if err != nil || before != after {
-		t.Fatalf("outside data affected observation: %v", err)
-	}
-	if err := os.Remove(link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(outside, "other"), link); err != nil {
-		t.Fatal(err)
-	}
-	after, err = p.observe()
-	if err != nil || before == after {
-		t.Fatalf("changed link target was not observed: %v", err)
-	}
-	p.OwnerRoots = []string{link}
-	if _, err := p.observe(); err == nil {
-		t.Fatal("root alias accepted")
-	}
+// isolated gives c a private suite folder, and an owner root that is not there.
+func isolated(t testing.TB, c Config) Config {
+	t.Helper()
+	c.SuiteRoot = t.TempDir()
+	c.Isolation = &Isolation{OwnerRoots: []string{filepath.Join(t.TempDir(), "owner")}, ScratchRoots: []string{c.SuiteRoot}}
+	return c
 }
 
-func TestIsolationSocket(t *testing.T) {
-	owner, scratch := t.TempDir(), t.TempDir()
-	path := filepath.Join(owner, "socket")
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Skipf("Unix sockets unavailable: %v", err)
-	}
-	defer listener.Close()
-	p := Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}
-	before, err := p.observe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	after, err := p.observe()
-	if err != nil || before == after {
-		t.Fatalf("removed socket was not observed: %v", err)
-	}
-}
-
-func TestIsolationObservesAbsentAndChangingOwnerData(t *testing.T) {
+// An owner root that no one can open, that changes, or that is a link gives the same answer: nobody looked.
+func TestTheOwnersDataIsNeverTouched(t *testing.T) {
 	parent, scratch := t.TempDir(), t.TempDir()
 	owner := filepath.Join(parent, "owner")
 	p := Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}
-	absent, err := p.observe()
-	if err != nil {
-		t.Fatal(err)
+	absent, err := p.separate()
+	if err != nil || absent == "" {
+		t.Fatalf("an absent owner root was looked for: %v", err)
+	}
+	same := func(what string) {
+		t.Helper()
+		if now, err := p.separate(); err != nil || now != absent {
+			t.Errorf("%s: the owner root was looked at: %v", what, err)
+		}
 	}
 	if err := os.Mkdir(owner, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(owner, "state")
-	if err := os.WriteFile(path, []byte("first"), 0o600); err != nil {
+	same("created")
+	if err := os.WriteFile(filepath.Join(owner, "state"), []byte("private"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := p.observe()
-	if err != nil || first == absent {
-		t.Fatalf("created owner data was not observed: %v", err)
+	same("written")
+	// Neither the folder nor its parent can be opened, listed or, for the folder, asked about.
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		if err := os.Chmod(parent, 0); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Lstat(owner)
+		same("closed to us")
+		if chmod := os.Chmod(parent, 0o700); chmod != nil {
+			t.Fatal(chmod)
+		}
+		if !os.IsPermission(err) {
+			t.Fatalf("the owner root was still open to this test: %v", err)
+		}
 	}
-	stable, err := p.observe()
-	if err != nil || stable != first {
-		t.Fatalf("unchanged owner data was unstable: %v", err)
-	}
-	if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
+	if err := os.RemoveAll(owner); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := p.observe()
-	if err != nil || changed == first {
-		t.Fatalf("changed owner data was not observed: %v", err)
+	if err := os.Symlink(scratch, owner); err == nil {
+		same("a link")
+	}
+}
+
+func TestOverlappingAndUnclearRootsAreRefused(t *testing.T) {
+	owner, scratch := t.TempDir(), t.TempDir()
+	file, inside := filepath.Join(scratch, "file"), filepath.Join(owner, "run")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]Isolation{
+		"no owner":               {ScratchRoots: []string{scratch}},
+		"no scratch":             {OwnerRoots: []string{owner}},
+		"the same":               {OwnerRoots: []string{owner}, ScratchRoots: []string{owner}},
+		"scratch inside":         {OwnerRoots: []string{owner}, ScratchRoots: []string{inside}},
+		"owner inside":           {OwnerRoots: []string{filepath.Join(scratch, "app")}, ScratchRoots: []string{scratch}},
+		"the second one":         {OwnerRoots: []string{owner}, ScratchRoots: []string{scratch, inside}},
+		"a relative owner":       {OwnerRoots: []string{"owner"}, ScratchRoots: []string{scratch}},
+		"an owner with a detour": {OwnerRoots: []string{owner + string(filepath.Separator) + ".." + string(filepath.Separator) + "x"}, ScratchRoots: []string{scratch}},
+		"a scratch file":         {OwnerRoots: []string{owner}, ScratchRoots: []string{file}},
+		"an absent scratch":      {OwnerRoots: []string{owner}, ScratchRoots: []string{filepath.Join(scratch, "absent")}},
+	} {
+		if _, err := p.separate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), owner) || strings.Contains(err.Error(), scratch) {
+			t.Errorf("%s: the refusal names a path", name)
+		}
+	}
+	// A link beside the scratch folder that leads into the owner's data.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(owner, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, scratch := range []string{link, filepath.Join(link, "run")} {
+		if _, err := (&Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}).separate(); err == nil {
+			t.Error("a link into the owner's data was accepted")
+		}
+	}
+}
+
+func TestASessionOnACopyOfTheOwnersDataIsRefusedBeforeRightCtl(t *testing.T) {
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv(calls, log)
+	s := &Session{t: t, config: Config{App: "app", RightCtl: program, AppExe: program}}
+	if err := s.launch(); err == nil || !strings.Contains(err.Error(), "copy of the owner's data") {
+		t.Fatalf("launched: %v", err)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatal("right-ctl was asked")
 	}
 }

@@ -15,12 +15,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/bogusyogi/rightkit/qa/go/internal/ownerpath"
 	"github.com/bogusyogi/rightkit/qa/go/owner"
 	"github.com/bogusyogi/rightkit/qa/go/proc"
 )
@@ -146,12 +146,6 @@ func report(code int, exited bool, stdout []byte, identity, otherwise string) (s
 	return reply.AppData, nil
 }
 
-// overlaps ignores letter case where the file system does, so a differently cased path cannot pass it.
-func overlaps(a, b string) bool {
-	fold := runtime.GOOS != "linux"
-	return within(a, b, fold) || within(b, a, fold)
-}
-
 func judge(code int, exited bool, stdout []byte, target *Disposable, proof IdentityProof) error {
 	reported, err := report(code, exited, stdout, proof.Identity,
 		"the installed engine ignores "+proof.EnvKey+" and would use the owner's real data")
@@ -169,11 +163,11 @@ func judge(code int, exited bool, stdout []byte, target *Disposable, proof Ident
 	if !within(data, root, false) {
 		return errors.New("BLOCKED: the engine's data root is not the disposable folder; nothing was written")
 	}
-	owned, err := canonical(proof.RealDataRoot)
+	owned, err := ownerpath.Plain(proof.RealDataRoot)
 	if err != nil {
 		return err
 	}
-	if overlaps(root, owned) {
+	if ownerpath.Overlaps(ownerpath.Fold(root), []string{owned}) {
 		return errors.New("BLOCKED: the disposable folder overlaps the owner's real data; nothing was written")
 	}
 	return nil
@@ -184,15 +178,18 @@ func judgeTester(code int, exited bool, stdout []byte, proof TesterProof) (strin
 	if err != nil {
 		return "", err
 	}
+	owned, err := ownerpath.Plain(proof.RealDataRoot)
+	if err != nil {
+		return "", fmt.Errorf("BLOCKED: the owner's real folder has no plain path, so the two cannot be compared: %w", err)
+	}
+	if ownerpath.Overlaps(ownerpath.Fold(filepath.Clean(reported)), []string{owned}) {
+		return "", errors.New("BLOCKED: the tester's data folder overlaps the owner's real data; nothing was written")
+	}
 	data, err := canonical(reported)
 	if err != nil {
 		return "", fmt.Errorf("BLOCKED: %w", err)
 	}
-	owned, err := canonical(proof.RealDataRoot)
-	if err != nil {
-		return "", fmt.Errorf("BLOCKED: the owner's real folder cannot be resolved, so the two cannot be compared: %w", err)
-	}
-	if overlaps(data, owned) {
+	if ownerpath.Overlaps(ownerpath.Fold(data), []string{owned}) {
 		return "", errors.New("BLOCKED: the tester's data folder overlaps the owner's real data; nothing was written")
 	}
 	for _, part := range strings.Split(data, string(filepath.Separator)) {

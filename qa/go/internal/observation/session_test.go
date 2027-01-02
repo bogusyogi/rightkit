@@ -25,6 +25,11 @@ func TestOnlyAPassNeedsABaselineAndEachStateIsItsOwn(t *testing.T) {
 	if _, err := read(good(), "TestA", "TestB"); err == nil {
 		t.Fatal("TestB passed without a baseline")
 	}
+	separate := good()
+	separate.Profile, separate.Restore, separate.Reopen = "isolated", Separate, NotRequired
+	if s, err := read(separate, "TestA"); err != nil || s.Unqualified() != "" {
+		t.Fatalf("an isolated session does not qualify: %v", err)
+	}
 	for name, change := range map[string]func(*Session){
 		"close": func(s *Session) { s.Close = Unsuccessful }, "restore": func(s *Session) { s.Restore = Unsuccessful }, "reopen": func(s *Session) { s.Reopen = Unsuccessful },
 	} {
@@ -37,6 +42,8 @@ func TestOnlyAPassNeedsABaselineAndEachStateIsItsOwn(t *testing.T) {
 	for name, change := range map[string]func(*Session){
 		"twice": func(s *Session) { s.Baselines = []string{"TestA", "TestA"} }, "stranger": func(s *Session) { s.Baselines = append(s.Baselines, "TestZ") },
 		"no profile": func(s *Session) { s.Profile = "" }, "no reopen": func(s *Session) { s.Reopen = "" }, "no restore": func(s *Session) { s.Restore = "" },
+		// Receipts of runs that read the owner's data.
+		"unchanged": func(s *Session) { s.Restore = "unchanged" }, "an older record": func(s *Session) { s.Schema = "rightkit.journey-session/2" },
 	} {
 		s := good()
 		change(s)

@@ -39,7 +39,7 @@ type Config struct {
 	// Isolated runs require it under a declared scratch root. Snapshot runs may
 	// leave it empty and must still prove restoration.
 	SuiteRoot string
-	// Isolation names independently checked owner and scratch roots. Without it a verified snapshot is mandatory.
+	// Isolation names independently checked owner and scratch roots. Without it a session is refused: it would copy the owner's data.
 	Isolation *Isolation
 	control   *supervision
 
@@ -76,8 +76,7 @@ type Config struct {
 
 // Session is one tester session. A failed step ends the test.
 type Session struct {
-	before                   [32]byte
-	observed                 bool
+	scratch                  string // what Isolation.separate found at the launch
 	closeState, restoreState string
 	closeTook                time.Duration
 	helpers                  int
@@ -244,13 +243,12 @@ func (s *Session) launch() error {
 	if err := s.config.checkSuiteRoot(); err != nil {
 		return err
 	}
-	if s.config.Isolation != nil {
-		var err error
-		s.before, err = s.config.Isolation.observe()
-		if err != nil {
-			return err
-		}
-		s.observed = true
+	if s.config.Isolation == nil {
+		return errors.New("a session without Isolation runs on a copy of the owner's data, which QA may not read: give Config.SuiteRoot & Config.Isolation")
+	}
+	var err error
+	if s.scratch, err = s.config.Isolation.separate(); err != nil {
+		return err
 	}
 	if c := s.config.control; c != nil {
 		c.mu.Lock()
