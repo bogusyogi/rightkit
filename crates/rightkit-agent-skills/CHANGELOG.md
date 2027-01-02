@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- The command catalog lists `/warm`.
+
 ## 0.3.1
 
 - The output of an inline command is put in without the `\r\n` a Windows shell ends it with; `inline_shell::without_line_end`.

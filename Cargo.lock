@@ -11028,7 +11028,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-config"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "dirs",
  "rightkit-agent-policy",
@@ -12505,7 +12505,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-skills"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "flate2",
  "globset",
