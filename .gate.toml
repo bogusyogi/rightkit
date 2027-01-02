@@ -232,6 +232,11 @@ features = "sync-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-vault-sync-server]
 features = "selfhost,rightkit-db/bundled"
+extra_reads = ["qa/go/programs", "qa/go/go.mod"]
+extra_tests = [
+  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 ./programs/syncserver -args \"$GATE_TARGET_DIR\"" },
+  { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/syncserver -args \"%GATE_TARGET_DIR%\"" },
+]
 
 # The Worker itself exists only for Cloudflare's target; the native build is a stub.
 [workspace.rightkit-vault-sync-worker]
