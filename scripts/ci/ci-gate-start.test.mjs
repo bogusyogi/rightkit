@@ -126,15 +126,20 @@ const manyNpm = (count) => Array.from({ length: count }, (_, i) => `packages/pkg
 const tokensOf = (jobs) => jobs.flatMap((job) => job.tokens.split(" ")).sort();
 
 test("planHost deals closure jobs by cargo commands, so a heavy dependent does not share a native job (orthic#88, G16)", () => {
-  const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
-  const check = ["rightkit-agent-engine", "rightkit-agent-engine-mobile-runtime", "rightkit-agent-server"];
+  // Three made-up dependents with the feature rows that overran a job: one default, four, and a heavy one.
+  const sets = (count) => Array.from({ length: count }, (_, i) => ["--features", `f${i}`]);
+  const config = { rust: {
+    "rightkit-heavy": { featureSets: [[]], checkFeatureSets: [["--no-default-features"], ...sets(2)] },
+    "rightkit-middle": { featureSets: [[], ["--no-default-features"], ["--no-default-features", "--features", "a"], ["--all-features"]] },
+  } };
+  const check = ["rightkit-heavy", "rightkit-light", "rightkit-middle"];
   for (const [host, label, closure] of [["windows", "windows-2025", 4], ["macos", "xcode-27", 2]]) {
     const plan = planHost({ host, label, universe: { rust: [], npm: [] }, selection: { rust: { test: [], check } }, config, maxJobs: { closure } });
     assert.equal(plan.closure.length, 2, `${host}: three dependents with eight check commands are two jobs, not one`);
     assert.deepEqual(plan.closure.flatMap((job) => job.tokens.split(" ")).sort(), check.map((name) => `rust-check:${name}`).sort(), `${host}: every dependent exactly once`);
-    assert.ok(plan.closure.some((job) => job.tokens === "rust-check:rightkit-agent-server"), `${host}: the dependent with the most feature rows has a job of its own`);
+    assert.ok(plan.closure.some((job) => job.tokens === "rust-check:rightkit-heavy"), `${host}: the dependent with the most feature rows has a job of its own`);
   }
-  const one = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: [] }, selection: { rust: { test: [], check: ["rightkit-agent-engine"] } }, config, maxJobs: { closure: 2 } });
+  const one = planHost({ host: "macos", label: "xcode-27", universe: { rust: [], npm: [] }, selection: { rust: { test: [], check: ["rightkit-light"] } }, config, maxJobs: { closure: 2 } });
   assert.equal(one.closure.length, 1);
 });
 
@@ -152,8 +157,8 @@ test("#2337 fits both native matrices with identical Rust commands and no repeat
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
   const crates = crateWorkspaces(ROOT);
   const deps = pathDependencies(ROOT, {}, crates);
-  const rust = ["agent-coding-tools", "agent-engine-core", "agent-engine-mobile-runtime", "agent-engine-protocol",
-    "agent-orchestration", "agent-server", "dictation-text-pipeline", "hooks", "llm", "mcp", "shorts", "terminal-ui"].map((n) => `rightkit-${n}`);
+  const rust = ["agent-coding-tools", "agent-engine-core", "agent-engine-protocol", "db", "hooks", "job-queue", "license", "llm", "mcp",
+    "models", "sync", "tauri-shell"].map((n) => `rightkit-${n}`);
   const npm = ["agent-ui-approvals", "agent-ui-components", "agent-ui-core", "agent-ui-hooks", "agent-ui-settings",
     "agent-ui-workbench", "build-control-policy", "document-workspace", "legal", "mail-ui", "release", "terminal-ui", "video-ui"].map((n) => `packages/${n}`);
   const universe = { rust: crates.map((c) => c.name), npm };

@@ -1,11 +1,4 @@
 {
   "$comment": "G35 (scripts/ci/build-script-scope.mjs): build scripts that run git, climb out of their crate or watch a path outside it, each reviewed. A record holds only for the sha256 it was reviewed at; the list only shrinks.",
-  "exceptions": [
-    {
-      "file": "crates/rightkit-context-signals/data/probes/compile_control/build_marker/build.rs",
-      "sha256": "3399a1626556df395137c89065c9fdce1a8e822bd1e39affa90e35b6a6204621",
-      "kinds": ["climbs"],
-      "reason": "Data of a probe fixture, not a build script of any RightKit crate: it writes a marker to the file named in BP_MARKER_PATH so the probe can prove whether a build script ran. `.parent()` only creates that file's folder; it reads and watches nothing."
-    }
-  ]
+  "exceptions": []
 }

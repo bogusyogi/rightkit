@@ -9,19 +9,11 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 329 (56 with fingerprints, 273 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
-| adapt | `rightkit-adapt` | none | declaration-only | 0 | rightkit-adapt: published 0.2.2 (crates.io) |
-| adapt-taste | `rightkit-adapt-taste` | none | declaration-only | 0 | rightkit-adapt-taste: published 0.1.3 (crates.io) |
-| adaptive-learning | `rightkit-adapt-taste` | none | declaration-only | 0 | rightkit-adapt-taste: published 0.1.3 (crates.io) |
-| agent-api-integrations | `rightkit-agent-engine-api-integrations` | none | declaration-only | 0 | rightkit-agent-engine-api-integrations: published 0.2.0 (crates.io) |
-| agent-api-platform | `rightkit-agent-engine-api-platform` | none | declaration-only | 0 | rightkit-agent-engine-api-platform: published 0.1.3 (crates.io) |
-| agent-api-sessions | `rightkit-agent-engine-api-sessions` | none | declaration-only | 0 | rightkit-agent-engine-api-sessions: published 0.1.1 (crates.io) |
-| agent-api-workflows | `rightkit-agent-engine-api-workflows` | none | declaration-only | 0 | rightkit-agent-engine-api-workflows: published 0.3.0 (crates.io) |
 | agent-attention | `rightkit-agent-engine-attention` | none | declaration-only | 0 | rightkit-agent-engine-attention: published 0.2.8 (crates.io) |
-| agent-cli | `rightkit-agent-engine-cli` | none | declaration-only | 0 | rightkit-agent-engine-cli: published 0.1.1 (crates.io) |
 | agent-coding-tools | `rightkit-agent-coding-tools` | none | declaration-only | 0 | rightkit-agent-coding-tools: published 0.4.3 (crates.io) |
 | agent-config | `rightkit-agent-config` | none | declaration-only | 0 | rightkit-agent-config: published 0.2.2 (crates.io) |
 | agent-contracts | `rightkit-agent-task-contract` | none | declaration-only | 0 | rightkit-agent-task-contract: published 0.1.6 (crates.io) |
@@ -34,11 +26,7 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | agent-host-traits | `rightkit-agent-host-traits` | none | declaration-only | 0 | rightkit-agent-host-traits: published 0.1.3 (crates.io) |
 | agent-inbox | `rightkit-agent-inbox` | none | declaration-only | 0 | rightkit-agent-inbox: published 0.1.0 (crates.io) |
 | agent-local-models | `rightkit-agent-local-models` | none | declaration-only | 0 | rightkit-agent-local-models: published 0.1.8 (crates.io) |
-| agent-memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.5.0 (crates.io) |
 | agent-memory-client | `rightkit-memory-client` | none | declaration-only | 0 | rightkit-memory-client: published 0.5.0 (crates.io) |
-| agent-mobile-runtime | `rightkit-agent-engine-mobile-runtime` | none | declaration-only | 0 | rightkit-agent-engine-mobile-runtime: published 0.4.1 (crates.io) |
-| agent-orchestration | `rightkit-agent-orchestration` | none | declaration-only | 0 | rightkit-agent-orchestration: published 0.4.0 (crates.io) |
-| agent-orchestration-handoff | `rightkit-agent-orchestration-handoff` | none | declaration-only | 0 | rightkit-agent-orchestration-handoff: published 0.1.4 (crates.io) |
 | agent-plugins | `rightkit-agent-plugins` | none | declaration-only | 0 | rightkit-agent-plugins: published 0.2.2 (crates.io) |
 | agent-policy | `rightkit-agent-policy` | none | declaration-only | 0 | rightkit-agent-policy: published 0.2.7 (crates.io) |
 | agent-protocol | `rightkit-agent-engine-protocol` | none | declaration-only | 0 | rightkit-agent-engine-protocol: published 0.5.2 (crates.io) |
@@ -46,37 +34,11 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | agent-rpc-client | `@rightkit/agent-rpc-client` | none | declaration-only | 0 | @rightkit/agent-rpc-client: published 0.1.1 (npm) |
 | agent-runtime-middleware | `rightkit-agent-engine-runtime-middleware` | none | declaration-only | 0 | rightkit-agent-engine-runtime-middleware: published 0.1.9 (crates.io) |
 | agent-runtime-resources | `rightkit-agent-engine-runtime-resources` | none | declaration-only | 0 | rightkit-agent-engine-runtime-resources: published 0.1.5 (crates.io) |
-| agent-server | `rightkit-agent-server` | none | declaration-only | 0 | rightkit-agent-server: published 0.7.5 (crates.io) |
-| agent-server-access | `rightkit-agent-server-access` | none | declaration-only | 0 | rightkit-agent-server-access: published 0.1.4 (crates.io) |
-| agent-server-automation | `rightkit-agent-server-automation` | none | declaration-only | 0 | rightkit-agent-server-automation: published 0.1.3 (crates.io) |
-| agent-server-cli | `rightkit-agent-server-cli` | none | declaration-only | 0 | rightkit-agent-server-cli: published 0.1.0 (crates.io) |
-| agent-server-collaboration | `rightkit-agent-server-collaboration` | none | declaration-only | 0 | rightkit-agent-server-collaboration: published 0.1.1 (crates.io) |
-| agent-server-commands | `rightkit-agent-server-commands` | none | declaration-only | 0 | rightkit-agent-server-commands: published 0.1.1 (crates.io) |
-| agent-server-config | `rightkit-agent-server-config` | none | declaration-only | 0 | rightkit-agent-server-config: published 0.1.0 (crates.io) |
-| agent-server-console | `rightkit-agent-server-console` | none | declaration-only | 0 | rightkit-agent-server-console: published 0.1.3 (crates.io) |
-| agent-server-context | `rightkit-agent-server-context` | none | declaration-only | 0 | rightkit-agent-server-context: published 0.1.1 (crates.io) |
-| agent-server-driver | `rightkit-agent-server-driver` | none | declaration-only | 0 | rightkit-agent-server-driver: published 0.1.0 (crates.io) |
-| agent-server-extensions | `rightkit-agent-server-extensions` | none | declaration-only | 0 | rightkit-agent-server-extensions: published 0.2.0 (crates.io) |
-| agent-server-host | `rightkit-agent-server-host` | none | declaration-only | 0 | rightkit-agent-server-host: published 0.7.5 (crates.io) |
-| agent-server-log | `rightkit-agent-server-log` | none | declaration-only | 0 | rightkit-agent-server-log: published 0.1.0 (crates.io) |
-| agent-server-preferences | `rightkit-agent-server-preferences` | none | declaration-only | 0 | rightkit-agent-server-preferences: published 0.1.1 (crates.io) |
-| agent-server-projects | `rightkit-agent-server-projects` | none | declaration-only | 0 | rightkit-agent-server-projects: published 0.1.3 (crates.io) |
-| agent-server-runtime | `rightkit-agent-server-runtime` | none | declaration-only | 0 | rightkit-agent-server-runtime: published 0.2.0 (crates.io) |
-| agent-server-session | `rightkit-agent-server-session` | none | declaration-only | 0 | rightkit-agent-server-session: published 0.1.1 (crates.io) |
-| agent-server-session-routes | `rightkit-agent-server-session-routes` | none | declaration-only | 0 | rightkit-agent-server-session-routes: published 0.1.2 (crates.io) |
-| agent-server-state | `rightkit-agent-server-state` | none | declaration-only | 0 | rightkit-agent-server-state: published 0.1.3 (crates.io) |
-| agent-server-stdio | `rightkit-agent-server-stdio` | none | declaration-only | 0 | rightkit-agent-server-stdio: published 0.1.0 (crates.io) |
-| agent-server-supervision | `rightkit-agent-server-supervision` | none | declaration-only | 0 | rightkit-agent-server-supervision: published 0.1.1 (crates.io) |
-| agent-server-tools | `rightkit-agent-server-tools` | none | declaration-only | 0 | rightkit-agent-server-tools: published 0.1.1 (crates.io) |
-| agent-server-tui | `rightkit-agent-server-tui` | none | declaration-only | 0 | rightkit-agent-server-tui: published 0.1.0 (crates.io) |
-| agent-server-workflow | `rightkit-agent-server-workflow` | none | declaration-only | 0 | rightkit-agent-server-workflow: published 0.1.0 (crates.io) |
-| agent-server-workspace | `rightkit-agent-server-workspace` | none | declaration-only | 0 | rightkit-agent-server-workspace: published 0.1.1 (crates.io) |
 | agent-sessions | `rightkit-agents` | none | declaration-only | 0 | rightkit-agents: published 0.4.3 (crates.io) |
 | agent-skills | `rightkit-agent-skills` | none | declaration-only | 0 | rightkit-agent-skills: published 0.3.1 (crates.io) |
 | agent-storage | `rightkit-agent-engine-storage` | none | declaration-only | 0 | rightkit-agent-engine-storage: published 0.4.2 (crates.io) |
 | agent-syntax | `rightkit-agent-syntax` | none | declaration-only | 0 | rightkit-agent-syntax: published 0.1.0 (crates.io) |
 | agent-task-journal | `rightkit-agent-task-journal` | none | declaration-only | 0 | rightkit-agent-task-journal: published 0.2.0 (crates.io) |
-| agent-tasks | `rightkit-agent-engine-tasks` | none | declaration-only | 0 | rightkit-agent-engine-tasks: published 0.4.0 (crates.io) |
 | agent-telemetry | `rightkit-agent-telemetry` | none | declaration-only | 0 | rightkit-agent-telemetry: published 0.1.3 (crates.io) |
 | agent-tool-spi | `rightkit-agent-tool-spi` | none | declaration-only | 0 | rightkit-agent-tool-spi: published 0.2.1 (crates.io) |
 | agent-tools | `rightkit-agent-tools` | none | declaration-only | 0 | rightkit-agent-tools: published 0.5.4 (crates.io) |
@@ -134,13 +96,10 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | content-proof | `rightkit-content-proof` | none | declaration-only | 0 | rightkit-content-proof: published 0.1.2 (crates.io) |
 | content-records | `rightkit-content-records` | none | declaration-only | 0 | rightkit-content-records: published 0.1.0 (crates.io) |
 | content-review | `rightkit-review` | none | declaration-only | 0 | rightkit-review: published 0.6.2 (crates.io) |
-| context | `rightkit-context` | none | declaration-only | 0 | rightkit-context: published 0.5.0 (crates.io) |
 | context-budget | `rightkit-context-core` | none | declaration-only | 0 | rightkit-context-core: published 0.4.0 (crates.io) |
 | context-client | `rightkit-context-client` | none | declaration-only | 0 | rightkit-context-client: published 0.3.0 (crates.io) |
-| context-federation | `rightkit-context-federation` | none | declaration-only | 0 | rightkit-context-federation: published 0.5.0 (crates.io) |
 | context-protocol | `rightkit-context-protocol` | none | declaration-only | 0 | rightkit-context-protocol: published 0.4.0 (crates.io) |
 | context-provider-sdk | `rightkit-context-provider-sdk` | none | declaration-only | 0 | rightkit-context-provider-sdk: published 0.3.0 (crates.io) |
-| context-runtime | `rightkit-context-runtime` | none | declaration-only | 0 | rightkit-context-runtime: published 0.4.0 (crates.io) |
 | control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.7.0 (crates.io) |
 | crash-reporting | `rightkit-crash` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-crash: published 0.4.7 (crates.io) |
 | creator-acquisition | `rightkit-creator-acquisition` | none | declaration-only | 0 | rightkit-creator-acquisition: published 0.1.0 (crates.io) |
@@ -182,8 +141,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | document-workspace-ui | `@rightkit/document-workspace` | none | declaration-only | 0 | @rightkit/document-workspace: published 0.4.9 (npm) |
 | docx | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.13 (crates.io) |
 | docx-editor | `@rightkit/docx-editor` | none | declaration-only | 0 | @rightkit/docx-editor: published 0.2.5 (npm) |
-| durable-memory | `rightkit-memory-store` | none | declaration-only | 0 | rightkit-memory-store: published 0.4.1 (crates.io) |
-| durable-memory-core | `rightkit-memory-core` | none | declaration-only | 0 | rightkit-memory-core: published 0.4.0 (crates.io) |
 | edit-plan | `rightkit-edit-plan` | none | declaration-only | 0 | rightkit-edit-plan: published 0.1.1 (crates.io) |
 | elevated-runner-service | `rightkit-elevated-service` | none | declaration-only | 0 | rightkit-elevated-service: published 0.1.1 (crates.io) |
 | email-alias | `rightkit-email-alias` | none | declaration-only | 0 | rightkit-email-alias: published 0.1.1 (crates.io) |
@@ -210,7 +167,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | global-hotkeys | `rightkit-hotkeys` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-hotkeys: published 0.1.11 (crates.io) |
 | google-identity | `rightkit-google-identity` | none | declaration-only | 0 | rightkit-google-identity: published 0.4.0 (crates.io) |
 | google-workspace-apis | `rightkit-google-apis` | none | declaration-only | 0 | rightkit-google-apis: published 0.3.1 (crates.io) |
-| governed-behavioral-learning | `rightkit-adapt` | none | declaration-only | 0 | rightkit-adapt: published 0.2.2 (crates.io) |
 | gpu | `rightkit-gpu` | none | declaration-only | 0 | rightkit-gpu: published 0.1.2 (crates.io) |
 | html-editor | `@rightkit/html-editor` | none | declaration-only | 0 | @rightkit/html-editor: published 0.3.10 (npm) |
 | http-client | `rightkit-http` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-http: published 0.4.5 (crates.io) |
@@ -258,7 +214,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | media-services | `rightkit-media-services` | none | declaration-only | 0 | rightkit-media-services: published 0.3.2 (crates.io) |
 | media-session-control | `rightkit-media-control` | none | declaration-only | 0 | rightkit-media-control: published 0.1.4 (crates.io) |
 | media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.15 (npm) |
-| memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.5.0 (crates.io) |
 | mesh-ffi | `rightkit-mesh-ffi` | none | declaration-only | 0 | rightkit-mesh-ffi: none recorded |
 | ml-lab | `@rightkit/ml-lab` | none | declaration-only | 0 | @rightkit/ml-lab: none recorded |
 | model-installation | `rightkit-models` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-models: published 0.7.13 (crates.io) |
@@ -288,7 +243,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | platform-rules | `rightkit-platform-rules` | none | declaration-only | 0 | rightkit-platform-rules: published 0.2.0 (crates.io) |
 | platform-ui | `@rightkit/platform-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/platform-ui: published 0.4.9 (npm) |
 | policy-rules | `rightkit-policy-rules` | none | declaration-only | 0 | rightkit-policy-rules: published 0.1.2 (crates.io) |
-| post-session-agent-learning | `rightkit-agent-learning` | none | declaration-only | 0 | rightkit-agent-learning: published 0.2.1 (crates.io) |
 | power | `rightkit-power` | none | declaration-only | 0 | rightkit-power: published 0.2.1 (crates.io) |
 | presence | `rightkit-presence` | none | declaration-only | 0 | rightkit-presence: published 0.1.3 (crates.io) |
 | preview-player | `rightkit-preview` | none | declaration-only | 0 | rightkit-preview: published 0.1.1 (crates.io) |
@@ -299,7 +253,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | qa-evidence | `@rightkit/qa` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/qa: published 0.9.0 (npm) |
 | reddit-reader | `rightkit-reddit-reader` | none | declaration-only | 0 | rightkit-reddit-reader: published 0.1.0 (crates.io) |
 | relay-cloudflare-worker | `rightkit-relay-worker` | none | declaration-only | 0 | rightkit-relay-worker: none recorded |
-| remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.4.2 (crates.io) |
 | remote-compute | `rightkit-remote-compute` | none | declaration-only | 0 | rightkit-remote-compute: published 0.3.0 (crates.io) |
 | remote-desktop | `rightkit-remote-desktop` | none | declaration-only | 0 | rightkit-remote-desktop: published 0.1.0 (crates.io) |
 | remote-desktop-rtc | `rightkit-remote-desktop-rtc` | none | declaration-only | 0 | rightkit-remote-desktop-rtc: published 0.1.0 (crates.io) |
@@ -311,7 +264,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | research | `rightkit-research` | none | declaration-only | 0 | rightkit-research: published 0.1.3 (crates.io) |
 | research-digest | `rightkit-research-digest` | none | declaration-only | 0 | rightkit-research-digest: published 0.1.0 (crates.io) |
 | right-suite-api | `rightkit-license` | none | declaration-only | 0 | rightkit-license: published 0.3.7 (crates.io) |
-| rightkit-agent-engine | `rightkit-agent-engine` | none | declaration-only | 0 | rightkit-agent-engine: published 0.5.0 (crates.io) |
 | safe-filesystem | `rightkit-fs` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-fs: published 0.5.10 (crates.io) |
 | scenario-runtime | `rightkit-workflow` | none | declaration-only | 0 | rightkit-workflow: published 0.2.6 (crates.io) |
 | scheduler | `rightkit-scheduler` | none | declaration-only | 0 | rightkit-scheduler: published 0.4.1 (crates.io) |
@@ -350,7 +302,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | tauri-domain-bridges | `rightkit-tauri-domain-bridges` | none | declaration-only | 0 | rightkit-tauri-domain-bridges: published 0.1.0 (crates.io) |
 | tauri-host-adapters | `@rightkit/tauri`, `rightkit-device` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/tauri: published 0.4.10 (npm); rightkit-device: published 0.5.4 (crates.io) |
 | tauri-window | `rightkit-tauri-window` | none | declaration-only | 0 | rightkit-tauri-window: published 0.1.0 (crates.io) |
-| terminal-ui | `rightkit-terminal-ui` | none | declaration-only | 0 | rightkit-terminal-ui: published 0.4.1 (crates.io) |
 | terminal-ui-components | `@rightkit/terminal-ui` | none | declaration-only | 0 | @rightkit/terminal-ui: published 0.2.0 (npm) |
 | text-gate | `rightkit-text-gate` | none | declaration-only | 0 | rightkit-text-gate: published 0.1.0 (crates.io) |
 | text-polish | `rightkit-text-polish` | none | declaration-only | 0 | rightkit-text-polish: published 0.1.7 (crates.io) |
@@ -384,7 +335,6 @@ Capabilities: 379 (56 with fingerprints, 323 declaration-only). Internal owners 
 | voice-commands | `rightkit-voice-commands` | none | declaration-only | 0 | rightkit-voice-commands: published 0.1.4 (crates.io) |
 | wait | `rightkit-wait` | none | declaration-only | 0 | rightkit-wait: published 0.1.0 (crates.io) |
 | waitlist-worker | `@rightkit/waitlist-worker` | none | declaration-only | 0 | @rightkit/waitlist-worker: published 0.1.3 (npm) |
-| web-session | `rightkit-web-session` | none | declaration-only | 0 | rightkit-web-session: published 0.4.0 (crates.io) |
 | win32-ui-toolkit | `rightkit-win-ui` | none | declaration-only | 0 | rightkit-win-ui: published 0.1.5 (crates.io) |
 | windows-native-overlay-renderer | `rightkit-overlay-win` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-overlay-win: published 0.1.13 (crates.io) |
 | windows-remote-desktop-host | `rightkit-remote-desktop-win` | none | declaration-only | 0 | rightkit-remote-desktop-win: published 0.1.0 (crates.io) |

@@ -35,51 +35,6 @@
       ]
     },
     {
-      "package": "rightkit-adapt",
-      "capability": "governed-behavioral-learning",
-      "summary": "Governed behavioural learning from agent transcripts (taste preferences and insights), deterministic and model-free.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-adapt",
-      "capability": "adapt",
-      "summary": "Adaptive agent learning: outcome observation, guidance proposals, application receipts and scoring; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-adapt-taste",
-      "capability": "adapt-taste",
-      "summary": "Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
-        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
-      ]
-    },
-    {
-      "package": "rightkit-adapt-taste",
-      "capability": "adaptive-learning",
-      "summary": "Governed behavioural learning from agent transcripts (taste preferences and insights), deterministic and model-free.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-agent-coding-tools",
       "capability": "agent-coding-tools",
       "summary": "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`.; declaration-only detection (no precise implementation fingerprint)",
@@ -127,76 +82,9 @@
       ]
     },
     {
-      "package": "rightkit-agent-engine",
-      "capability": "rightkit-agent-engine",
-      "summary": "The agent engine: one facade over the turn loop (core), its protocol and storage, and the agent task contract.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
-        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
-      ]
-    },
-    {
-      "package": "rightkit-agent-engine-api-integrations",
-      "capability": "agent-api-integrations",
-      "summary": "Agent engine integrations HTTP API: plugin discovery, manifest projection and plugin middleware wiring; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-engine-api-platform",
-      "capability": "agent-api-platform",
-      "summary": "Agent engine platform HTTP API types; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-engine-api-sessions",
-      "capability": "agent-api-sessions",
-      "summary": "Agent engine session HTTP API routes; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-engine-api-workflows",
-      "capability": "agent-api-workflows",
-      "summary": "Agent engine workflow HTTP API: request/response types, error mapping and OpenAPI fragments; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-agent-engine-attention",
       "capability": "agent-attention",
       "summary": "Agent attention inbox: unread/needs-input items, snooze, density, quiet hours and deep links as axum routes; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-engine-cli",
-      "capability": "agent-cli",
-      "summary": "Agent engine command-line argument model; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -219,17 +107,6 @@
       "package": "rightkit-agent-engine-history",
       "capability": "agent-history",
       "summary": "Agent engine conversation history store helpers; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-engine-mobile-runtime",
-      "capability": "agent-mobile-runtime",
-      "summary": "Agent engine mobile runtime: in-process engine host for platforms without fork/exec (iOS), with journal, FFI-friendly session API and portable tool profile; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -292,17 +169,6 @@
       ]
     },
     {
-      "package": "rightkit-agent-engine-tasks",
-      "capability": "agent-tasks",
-      "summary": "Agent engine task model: task records, states and transitions for agent hosts; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-agent-gateway",
       "capability": "agent-gateway",
       "summary": "Core of a local agent gateway: agent registry, ordered gate checks, one audit row per call, door, refusal codes, untrusted-content wrapping and redaction.; declaration-only detection (no precise implementation fingerprint)",
@@ -335,17 +201,6 @@
       ]
     },
     {
-      "package": "rightkit-agent-learning",
-      "capability": "post-session-agent-learning",
-      "summary": "Post-session learning for a coding agent: proposal extraction, evaluation and promotion, instincts, workflow proposals and skill optimisation; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-agent-local-models",
       "capability": "agent-local-models",
       "summary": "Local model primitives for an agent host: hardware report, runtime detection, local model catalog and fit, provider route suggestion and a bounded local inference seam.; declaration-only detection (no precise implementation fingerprint)",
@@ -355,28 +210,6 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
         "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
-      ]
-    },
-    {
-      "package": "rightkit-agent-orchestration",
-      "capability": "agent-orchestration",
-      "summary": "Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-orchestration-handoff",
-      "capability": "agent-orchestration-handoff",
-      "summary": "Agent handoff packets, continuity gate and live state; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -410,262 +243,6 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server",
-      "capability": "agent-server",
-      "summary": "Agent server host: daemon API routes, CLI and interactive-session runtime; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-access",
-      "capability": "agent-server-access",
-      "summary": "Agent server authentication, permission checks and client leases.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Manages owner and guest credentials, workspace trust, client leases and idle eviction. The HTTP host controls which routes it mounts."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-automation",
-      "capability": "agent-server-automation",
-      "summary": "Workflow scheduling, triggers, recipes, toolsets and notifications.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns scheduled and triggered work. The HTTP host composes its routes and starts the background schedulers."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-cli",
-      "capability": "agent-server-cli",
-      "summary": "Agent CLI declarations, input options, command metadata and dry-run contract; agent daemon HTTP client, session replay, terminal streams, exports and remote actions; headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The command vocabulary and validation live here. The embedding server owns execution and process exit.",
-        "The HTTP client depends on the daemon contract, startup discovery and headless run options. The server owns routing, live state and inline execution.",
-        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-collaboration",
-      "capability": "agent-server-collaboration",
-      "summary": "Session handoff, teams, peer coordination and workspace collaboration routes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns session collaboration, contextual hooks and remote coordination. Session and driver lifecycles remain with the host and its session services."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-commands",
-      "capability": "agent-server-commands",
-      "summary": "Command execution, slash command rendering and instruction discovery.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Provides the shared daemon and interactive command catalog, command dispatch, formatting and capability discovery. The host composes the HTTP routes and supplies active sessions."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-config",
-      "capability": "agent-server-config",
-      "summary": "Agent server model selection, provider authentication and governed process launch; provider requests, inference routing, credential broker and background completions.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners.",
-        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-console",
-      "capability": "agent-server-console",
-      "summary": "Interactive and headless agent sessions, execution hosts and inline MCP.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns interactive and one-shot agent execution. Both modes use the same session and cancellation lifecycle. The inline MCP bridge shares that execution host. The parent server selects the command, starts the daemon and composes the HTTP services."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-context",
-      "capability": "agent-server-context",
-      "summary": "Agent memory host, binding decisions, context receipts and status projection.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The daemon and inline hosts share one resident backend and binding decision. No HTTP transport or session owner lives here."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-driver",
-      "capability": "agent-server-driver",
-      "summary": "Vendor driver process lifecycle, approval correlation and live CLI recovery.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "One owner tracks active process generations, event taps, recovery epochs and pending control requests. HTTP authority and daemon composition stay above it."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-extensions",
-      "capability": "agent-server-extensions",
-      "summary": "Agent settings, providers, plugins, model and execution routes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Provides the daemon configuration and extension endpoints. Runtime state and process ownership stay with the underlying services."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-host",
-      "capability": "agent-server-host",
-      "summary": "Agent server host identity, startup, licensing, logging and launch integrations.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "One installed host identity is shared by the CLI and the daemon. The host version fallback tracks the server release."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-log",
-      "capability": "agent-server-log",
-      "summary": "Agent server event storage, audit trail, observations and transcript export.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "SharedStorage keeps a single writer and its optional read pool together. Both event writers apply the same schema stamp and projection rules."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-preferences",
-      "capability": "agent-server-preferences",
-      "summary": "Local CLI settings, persistent model selection and provider setup.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns CLI configuration, local database paths, model visibility, provider setup and onboarding. Settings are shared by interactive sessions and command-line entry points."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-projects",
-      "capability": "agent-server-projects",
-      "summary": "Workspace files, specifications, worktrees, environments and delivery routes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Serves project data and coordinates delivery through the shared workspace services. The daemon host owns the route gates."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-runtime",
-      "capability": "agent-server-runtime",
-      "summary": "Daemon health, diagnostics, skills and optional evaluation routes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns runtime status and diagnostics, including the opt-in evaluation harness. The default build excludes benchmark routes and uses the same disabled responses as the host."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-session",
-      "capability": "agent-server-session",
-      "summary": "Sessions: transcript recovery, interrupted tool effects, reminders and turn commands; live session ownership, budgets and rewind; session preparation, skills, defaults and prompts.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Transcript reconstruction, reminders and cancellation replay serve live turns and startup recovery. Storage writes share the event authority. The server supplies plugin schemas, live permissions, transport and HTTP routes.",
-        "Live sessions own admission, cancellation guards, budget counters and transcript changes. The daemon manages the roster and HTTP leases.",
-        "The daemon and its configuration routes use the same session preparation code. Live session ownership, persistence and request authorization remain outside the setup path."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-session-routes",
-      "capability": "agent-server-session-routes",
-      "summary": "Session lifecycle, messages, approvals and driver routes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns the HTTP session lifecycle and its driver controls, including cloud workspace admission. Live execution and recovery stay in their existing lower-level crates."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-state",
-      "capability": "agent-server-state",
-      "summary": "Concrete agent daemon state, session lifecycle, routing and orchestration.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns the concrete daemon and its coordinated session transitions. HTTP handlers and executable composition remain in the server. The bundled role packs move with their router."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-stdio",
-      "capability": "agent-server-stdio",
-      "summary": "Agent Client Protocol and headless JSON-RPC over standard input and output.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Owns the ACP and RPC transports and their request and event framing. The host selects the adapter and supplies connection options. The inline MCP server remains with the console because it shares a live execution host."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-supervision",
-      "capability": "agent-server-supervision",
-      "summary": "Agent daemon discovery, process ownership, lifecycle and client presence.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The CLI and service share a single daemon decision and shutdown deadline. Idle eviction remains with live session state."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-tools",
-      "capability": "agent-server-tools",
-      "summary": "Session tool catalogs, role profiles, local approval bindings and inline shell policy.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The same capability filters and tool catalog serve interactive and noninteractive sessions. The server owns routes, live sessions and command dispatch."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-tui",
-      "capability": "agent-server-tui",
-      "summary": "Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The terminal session delegates server actions to its host and shares contract types."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-workflow",
-      "capability": "agent-server-workflow",
-      "summary": "Workflow supervision, queue processing, recovery, trigger admission and execution contracts.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Durable workers and trigger admission use the same storage and execution contract. The daemon supplies the runtime dispatcher, feature selection and HTTP routes."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-workspace",
-      "capability": "agent-server-workspace",
-      "summary": "Run-scoped change inventory, sandboxed workspace operations, Git and completion checks.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Workspace mutation inventory, undo and completion checks share one store. The daemon owns authorization, live session lookup, HTTP and OpenAPI."
       ]
     },
     {
@@ -1803,17 +1380,6 @@
       ]
     },
     {
-      "package": "rightkit-context",
-      "capability": "context",
-      "summary": "Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-context-client",
       "capability": "context-client",
       "summary": "Transport-injected client for canonical context v1 operation envelopes.; declaration-only detection (no precise implementation fingerprint)",
@@ -1836,17 +1402,6 @@
       ]
     },
     {
-      "package": "rightkit-context-federation",
-      "capability": "context-federation",
-      "summary": "Context federation coordinator: immutable provider registry, fan-out of context operations across providers, and skill ranking.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-context-protocol",
       "capability": "context-protocol",
       "summary": "Context protocol contract: typed scope-grant, candidate-set, packet, receipt and knowledge-emission shapes, their canonical JSON Schemas, and the canonical byte/digest contract.; declaration-only detection (no precise implementation fingerprint)",
@@ -1861,17 +1416,6 @@
       "package": "rightkit-context-provider-sdk",
       "capability": "context-provider-sdk",
       "summary": "Context provider SDK: the typed Provider trait, the canonical Fixture shape and the run_conformance harness for adapters implementing context operations.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-context-runtime",
-      "capability": "context-runtime",
-      "summary": "Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -3940,54 +3484,9 @@
       ]
     },
     {
-      "package": "rightkit-memory",
-      "capability": "memory",
-      "summary": "The RightKit memory engine (Pulse's Cortex): memory tiers, retrieval, planning and review from rightkit-memory-core, the durable SQLite store from rightkit-memory-store.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
-        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
-      ]
-    },
-    {
-      "package": "rightkit-memory",
-      "capability": "agent-memory",
-      "summary": "Agent memory: durable memory store, write screening, adaptive retrieval routing and a typed backend over an external membrane CLI; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-memory-client",
       "capability": "agent-memory-client",
       "summary": "Agent memory: durable memory store, write screening, adaptive retrieval routing and a typed backend over an external membrane CLI; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-memory-core",
-      "capability": "durable-memory-core",
-      "summary": "Durable-memory core primitives: memory records, token budgeting, ranking and embedding-backed recall helpers.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-memory-store",
-      "capability": "durable-memory",
-      "summary": "Durable memory store: SQLite memory store, installation identity, scopes and durable telemetry.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -4995,17 +4494,6 @@
       ]
     },
     {
-      "package": "rightkit-remote-gateway",
-      "capability": "remote-agent-gateway",
-      "summary": "Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-remote-terminal",
       "capability": "remote-terminal-client",
       "summary": "SSH terminal client over any byte stream with a pinned host key and named tmux sessions.; declaration-only detection (no precise implementation fingerprint)",
@@ -5740,17 +5228,6 @@
       ]
     },
     {
-      "package": "rightkit-terminal-ui",
-      "capability": "terminal-ui",
-      "summary": "Terminal UI for agent sessions: ratatui chat transcript, composer, approvals, diffs and status widgets; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "rightkit-text-gate",
       "capability": "text-gate",
       "summary": "The deterministic gate a text passes before it is published: review text rules, claim citation and unannotated-number rules, a versioned per-scope policy and stored verdict records.",
@@ -6163,17 +5640,6 @@
       "package": "rightkit-web-extract",
       "capability": "article-extraction",
       "summary": "Article extraction without transport: readable-text parsing, title and redirect resolution, blocked-page detection, BM25 fit filtering, and extraction-ladder decisions.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "rightkit-web-session",
-      "capability": "web-session",
-      "summary": "Agent browser logins: one owner-approved Chromium session at a time on the login profile, with a network policy limited to the approved sites, a live view for the owner and signed approvals.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
