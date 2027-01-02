@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Breaking: QA no longer touches the owner's data (Adrian, 2 January 2027). `rightctl.Isolation` compares `OwnerRoots` as text and never opens, lists, resolves or stats them; an isolated session is recorded as `separate`, no longer `unchanged`, and the session record is `rightkit.journey-session/3`. Use this library and its `qa-journeys` together. A session without `Isolation` is refused before `right-ctl` starts, because it copies the owner's data. An owner root must be a clean absolute path: a share, an 8.3 name or `..` is refused.
+- Breaking: QA no longer touches the owner's data (Adrian, 2 January 2027). `rightctl.Isolation` compares `OwnerRoots` as text and never opens, lists, resolves or stats them; an isolated session is recorded as `separate`, no longer `unchanged`, and the session record is `rightkit.journey-session/3`. Use this library and its `qa-journeys` together. A session without `Isolation` is refused before `right-ctl` starts, because it copies the owner's data. An owner root must be a clean absolute path: a share, an 8.3 name or `..` is refused. A scratch root must be one too, with no link in it; the launch marks it with a randomly named file, and the close fails if the folder was replaced.
 - Breaking: `owner.ArmSnapshot`, `QaConfig.RealDataDir`, `QaConfig.ReadRealDataFile` and `LiveHarness` refuse. `QaConfig.ReadDataState` is gone. `testrun.Guard` no longer reads the owner's data or asks whether the installed app runs. A snapshot taken earlier can still be restored.
 - `disposable`: the owner's folder is compared as text, and a tester that reports a folder inside it is refused before that folder is resolved.
 

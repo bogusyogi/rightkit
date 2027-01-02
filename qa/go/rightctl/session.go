@@ -76,7 +76,7 @@ type Config struct {
 
 // Session is one tester session. A failed step ends the test.
 type Session struct {
-	scratch                  string // what Isolation.separate found at the launch
+	bound                    []binding // the scratch roots at the launch
 	closeState, restoreState string
 	closeTook                time.Duration
 	helpers                  int
@@ -247,7 +247,7 @@ func (s *Session) launch() error {
 		return errors.New("a session without Isolation runs on a copy of the owner's data, which QA may not read: give Config.SuiteRoot & Config.Isolation")
 	}
 	var err error
-	if s.scratch, err = s.config.Isolation.separate(); err != nil {
+	if s.bound, err = s.config.Isolation.bind(); err != nil {
 		return err
 	}
 	if c := s.config.control; c != nil {

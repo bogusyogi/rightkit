@@ -345,19 +345,19 @@ func TestAnIsolatedCloseClaimsOnlySeparateFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := &Isolation{OwnerRoots: []string{t.TempDir()}, ScratchRoots: []string{scratch}}
-	before, err := policy.separate()
+	bound, err := policy.bind()
 	if err != nil {
 		t.Fatal(err)
 	}
 	reply := []byte(`{"closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":false}}`)
-	s := Session{config: Config{Isolation: policy}, scratch: before}
+	s := Session{config: Config{Isolation: policy}, bound: bound}
 	if err := s.verifyClose(reply); err != nil || s.closeState != "closed" || s.restoreState != "separate" {
 		t.Fatalf("a separate session: %v, %s, %s", err, s.closeState, s.restoreState)
 	}
 	if err := (&Session{config: Config{Isolation: policy}}).verifyClose(reply); err == nil {
 		t.Fatal("a session that never proved its folder was accepted")
 	}
-	if err := os.Remove(scratch); err != nil {
+	if err := os.RemoveAll(scratch); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.verifyClose(reply); err == nil {

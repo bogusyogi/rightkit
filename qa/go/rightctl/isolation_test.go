@@ -1,6 +1,7 @@
 package rightctl
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,31 +22,28 @@ func TestTheOwnersDataIsNeverTouched(t *testing.T) {
 	parent, scratch := t.TempDir(), t.TempDir()
 	owner := filepath.Join(parent, "owner")
 	p := Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}
-	absent, err := p.separate()
-	if err != nil || absent == "" {
-		t.Fatalf("an absent owner root was looked for: %v", err)
-	}
-	same := func(what string) {
+	accepted := func(what string) {
 		t.Helper()
-		if now, err := p.separate(); err != nil || now != absent {
+		if bound, err := p.bind(); err != nil || !same(bound) {
 			t.Errorf("%s: the owner root was looked at: %v", what, err)
 		}
 	}
+	accepted("absent")
 	if err := os.Mkdir(owner, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	same("created")
+	accepted("created")
 	if err := os.WriteFile(filepath.Join(owner, "state"), []byte("private"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	same("written")
+	accepted("written")
 	// Neither the folder nor its parent can be opened, listed or, for the folder, asked about.
 	if runtime.GOOS != "windows" && os.Getuid() != 0 {
 		if err := os.Chmod(parent, 0); err != nil {
 			t.Fatal(err)
 		}
 		_, err := os.Lstat(owner)
-		same("closed to us")
+		accepted("closed to us")
 		if chmod := os.Chmod(parent, 0o700); chmod != nil {
 			t.Fatal(chmod)
 		}
@@ -57,7 +55,7 @@ func TestTheOwnersDataIsNeverTouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(scratch, owner); err == nil {
-		same("a link")
+		accepted("a link")
 	}
 }
 
@@ -79,11 +77,14 @@ func TestOverlappingAndUnclearRootsAreRefused(t *testing.T) {
 		"a scratch file":         {OwnerRoots: []string{owner}, ScratchRoots: []string{file}},
 		"an absent scratch":      {OwnerRoots: []string{owner}, ScratchRoots: []string{filepath.Join(scratch, "absent")}},
 	} {
-		if _, err := p.separate(); err == nil {
+		if _, err := p.bind(); err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), owner) || strings.Contains(err.Error(), scratch) {
 			t.Errorf("%s: the refusal names a path", name)
 		}
+	}
+	if left, err := os.ReadDir(owner); err != nil || len(left) != 0 {
+		t.Errorf("a refused root was written to: %d entries, %v", len(left), err)
 	}
 	// A link beside the scratch folder that leads into the owner's data.
 	link := filepath.Join(t.TempDir(), "link")
@@ -91,8 +92,43 @@ func TestOverlappingAndUnclearRootsAreRefused(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	for _, scratch := range []string{link, filepath.Join(link, "run")} {
-		if _, err := (&Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}).separate(); err == nil {
+		if _, err := (&Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}).bind(); err == nil {
 			t.Error("a link into the owner's data was accepted")
+		}
+	}
+}
+
+// A folder put in the place of the private one is not that folder, whatever its name and its file number.
+func TestAReplacedPrivateFolderIsNoticed(t *testing.T) {
+	for name, replace := range map[string]func(scratch string) error{
+		"untouched": func(string) error { return nil },
+		"gone":      os.RemoveAll,
+		"made anew": func(scratch string) error { return errors.Join(os.RemoveAll(scratch), os.Mkdir(scratch, 0o700)) },
+		"swapped for a copy with the same mark": func(scratch string) error {
+			old := scratch + "-old"
+			if err := errors.Join(os.Rename(scratch, old), os.Mkdir(scratch, 0o700)); err != nil {
+				return err
+			}
+			marks, err := os.ReadDir(old)
+			if err != nil || len(marks) != 1 {
+				return errors.Join(err, errors.New("not one mark"))
+			}
+			return os.WriteFile(filepath.Join(scratch, marks[0].Name()), nil, 0o600)
+		},
+	} {
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		if err := os.Mkdir(scratch, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		bound, err := (&Isolation{OwnerRoots: []string{t.TempDir()}, ScratchRoots: []string{scratch}}).bind()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := replace(scratch); err != nil {
+			t.Fatal(err)
+		}
+		if same(bound) != (name == "untouched") {
+			t.Errorf("%s: taken for the same folder: %v", name, same(bound))
 		}
 	}
 }

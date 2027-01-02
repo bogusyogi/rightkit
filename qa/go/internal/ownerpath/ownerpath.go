@@ -54,6 +54,18 @@ func Fold(path string) string {
 	return path
 }
 
+// Real spells path through the folders that macOS's own links /var, /tmp & /etc lead to. Plain has taken it.
+func Real(path string) string {
+	if runtime.GOOS == "darwin" {
+		for _, name := range []string{"var", "tmp", "etc"} {
+			if path == "/"+name || strings.HasPrefix(path, "/"+name+"/") {
+				return "/private" + path
+			}
+		}
+	}
+	return path
+}
+
 // Overlaps reports whether scratch holds one of owners or lies under it. All are spelled by Fold.
 func Overlaps(scratch string, owners []string) bool {
 	const sep = string(filepath.Separator)
