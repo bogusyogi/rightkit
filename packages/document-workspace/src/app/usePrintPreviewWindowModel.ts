@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { getShell, printCurrentWebview } from "@rightkit/document-core/state/tauriBridge";
 import { takePrintPreviewPayload } from "@rightkit/document-core/app/nativePrintPreview";
-import { waitForApprovedMarkdownPrintImages } from "@rightkit/document-core/app/printPipelineShared";
+import {
+  waitForApprovedMarkdownPrintImages,
+  waitForSharedPrintImages,
+} from "@rightkit/document-core/app/printPipelineShared";
 import { hostScheme } from "@rightkit/document-core/host";
 
 export function isPrintPreviewWindow(): boolean {
@@ -33,6 +36,7 @@ export function usePrintPreviewWindowModel() {
         document.body.appendChild(host);
         document.body.setAttribute("data-vr-print-active", "");
 
+        await waitForSharedPrintImages(host);
         if (payload.waitForMarkdownImages) await waitForApprovedMarkdownPrintImages(host);
         if (disposed) return;
         await currentWindow.do("show");

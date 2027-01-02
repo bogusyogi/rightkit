@@ -4,11 +4,12 @@
 
 import type { ReactNode } from "react";
 
-export type PdfSidePanelKind = "notes" | "pages" | "forms" | "redact" | "searchable";
+export type PdfSidePanelKind = "notes" | "pages" | "crop" | "forms" | "redact" | "searchable";
 
 export const PDF_SIDE_PANEL_TITLE: Readonly<Record<PdfSidePanelKind, string>> = {
   notes: "Notes and highlights",
   pages: "Pages",
+  crop: "Crop pages",
   forms: "Fill form",
   redact: "Black out",
   searchable: "Make searchable",

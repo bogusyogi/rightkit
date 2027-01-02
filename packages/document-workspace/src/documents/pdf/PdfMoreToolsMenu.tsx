@@ -17,7 +17,7 @@ export function PdfMoreToolsMenu({
   currentPageScanned,
   onOpen,
 }: PdfMoreToolsMenuProps) {
-  const kinds: PdfSidePanelKind[] = ["pages", "redact"];
+  const kinds: PdfSidePanelKind[] = ["pages", "crop", "redact"];
   if (hasFormFields) kinds.push("forms");
   if (currentPageScanned) kinds.push("searchable");
   return (

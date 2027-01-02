@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.11
+
+- Added: crop PDF pages (More, Crop pages). Drag over the part to keep, adjust it by its handles, margins or arrow keys, then double-click or press Crop. Pages are chosen by click, Shift-click, presets or a typed list, and are cropped in one save. Remove crop brings the rest back. Needs `rightkit-pdf` 0.5.1 in the host.
+- Fixed: the print window waits for the page pictures and fails the print if one does not load. Needs `@rightkit/document-core` 0.4.5.
+- Fixed: page pictures in the Pages panel were drawn too small on high-density screens.
+
 ## 0.4.10
 
 - Fixed: typing in a line of 2,000 characters or more (JSON on one line) no longer freezes the page. The editor inserts the text itself there; the browser's insertion took 0.1 to 0.25 s a letter in a 12 KB line. Input methods, corrections and shorter lines are as before.

@@ -6556,7 +6556,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.1",
  "lopdf 0.47.0",
@@ -6570,7 +6570,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fontdb 0.24.0",
  "getrandom 0.4.3",

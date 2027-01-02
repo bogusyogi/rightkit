@@ -50,6 +50,66 @@ async function waitForPrintImage(img: HTMLImageElement, src: string): Promise<vo
   }
 }
 
+const SHARED_IMAGE_ATTR = "data-vr-print-shared";
+/** Long enough for the print window to load every page; the pictures it has loaded stay with it. */
+const SHARED_IMAGE_LIFETIME_MS = 10 * 60_000;
+let sharedImages: string[] = [];
+
+function releaseSharedImages(): void {
+  for (const url of sharedImages) URL.revokeObjectURL(url);
+  sharedImages = [];
+}
+
+/** The host's markup for the print window, with a short `blob:` address in place of each picture's
+ *  bytes. The markup travels through the app's window thread, which on Windows reads it 1 KB at a
+ *  time: 60 PDF pages as text were 53 MB, and the app stood still until they had passed. The print
+ *  window has the same origin, so it loads the pictures from the address. The host keeps its own. */
+export function markupWithSharedImages(host: HTMLElement): {
+  html: string;
+  shadowHtml: string | null;
+} {
+  releaseSharedImages();
+  const shadow = host.shadowRoot;
+  const images = [host, ...(shadow ? [shadow] : [])].flatMap((root) =>
+    Array.from(root.querySelectorAll("img")),
+  );
+  const restore: (() => void)[] = [];
+  try {
+    for (const image of images) {
+      const src = image.getAttribute("src") ?? "";
+      const head = /^data:(image\/(?:png|jpeg));base64,/.exec(src);
+      if (!head?.[1]) continue;
+      const bytes = Uint8Array.from(atob(src.slice(head[0].length)), (char) => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: head[1] }));
+      sharedImages.push(url);
+      image.setAttribute("src", url);
+      image.setAttribute(SHARED_IMAGE_ATTR, "");
+      restore.push(() => {
+        image.setAttribute("src", src);
+        image.removeAttribute(SHARED_IMAGE_ATTR);
+      });
+    }
+    return { html: host.innerHTML, shadowHtml: shadow?.innerHTML ?? null };
+  } finally {
+    for (const undo of restore) undo();
+    const mine = sharedImages;
+    window.setTimeout(() => {
+      if (sharedImages === mine) releaseSharedImages();
+    }, SHARED_IMAGE_LIFETIME_MS);
+  }
+}
+
+/** In the print window: waits for the pictures of `markupWithSharedImages`. One that does not load
+ *  fails the print, so that a blank page is never printed for it. */
+export async function waitForSharedPrintImages(host: HTMLElement): Promise<void> {
+  const roots: ParentNode[] = host.shadowRoot ? [host, host.shadowRoot] : [host];
+  await Promise.all(
+    roots
+      .flatMap((root) => Array.from(root.querySelectorAll<HTMLImageElement>(`img[${SHARED_IMAGE_ATTR}]`)))
+      .map((image) => waitForPrintImage(image, image.getAttribute("src") ?? "")),
+  );
+}
+
 /** Mount arbitrary content in a body-level, print-only host, then invoke the app's native print
  *  command. The host and the rest of the app are toggled via [data-vr-print-active] in
  *  src/styles/index.css so this never touches the normal (non-print) native path used by
@@ -119,8 +179,7 @@ export async function printHost(
     }
     const previewOpened = isWindows()
       ? await openPrintPreviewWindow({
-          html: host.innerHTML,
-          shadowHtml: host.shadowRoot?.innerHTML ?? null,
+          ...markupWithSharedImages(host),
           waitForMarkdownImages: isCurrent !== undefined,
         })
       : false;

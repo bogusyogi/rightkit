@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Fixed: printing a PDF on Windows no longer freezes the app. Page pictures go to the print window as short addresses, not as tens of megabytes of text through the window thread.
+
 ## 0.4.4
 
 - Added: the diagnostic event name `ui:blocked`.
